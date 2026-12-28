@@ -568,6 +568,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 notifyAdminsOf: (orgSlug, kind, payload, excludePersonId, options) =>
                     notifyAdminsOf(orgSlug, kind, payload, excludePersonId, options, job.tenantSlug),
                 notifyMemberOf,
+                enqueueWebhook: (kind, payload) => {
+                    if (job.orgSlug !== null)
+                        enqueueWebhookFor({ tenantSlug: job.tenantSlug, orgSlug: job.orgSlug }, kind, payload)
+                },
             }),
         )
     })

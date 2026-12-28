@@ -179,6 +179,43 @@ describe("useDemoWorld's onJobCompleted", () => {
         ])
     })
 
+    it("queues a job's webhook event for its own team in its own tenant, not for the team on screen", async () => {
+        const app = await renderApp({
+            teamSchedules: NIGHTLY,
+            onJobCompleted: ({ tenantSlug, orgSlug }, { enqueueWebhook }) =>
+                enqueueWebhook('docket.filed', {
+                    docketId: `${tenantSlug}/${orgSlug}`,
+                    label: 'swept',
+                    orgId: orgSlug!,
+                }),
+        })
+        const register = (url: string) => act(() => app.world.createEndpoint({ url, eventKinds: ['docket.filed'] }))
+        // The other tenant's team of `depot`'s slug, and the two of `harbor`'s own.
+        act(() => app.world.signIn(TWIN.id))
+        register('https://lakeside-depot.example.test/hook')
+        act(() => app.world.signIn('fixture-lead'))
+        act(() => app.world.setActiveOrgSlug('annex'))
+        register('https://annex.example.test/hook')
+        act(() => app.world.setActiveOrgSlug('depot'))
+        register('https://depot.example.test/hook')
+
+        act(() => app.world.clock.advance(DAY_MS))
+
+        // Every job ran while `depot` was on screen, `annex`'s among them.
+        expect(app.world.jobs.map((job) => `${job.tenantSlug}/${job.orgSlug}`)).toContain('harbor/annex')
+        const url = (id: string) => app.world.endpoints.find((endpoint) => endpoint.id === id)!.url
+        const queued = app.world.deliveries.map((d) => [
+            url(d.endpointId),
+            (d.payload as { docketId: string }).docketId,
+        ])
+        expect(queued.sort()).toEqual([
+            ['https://annex.example.test/hook', 'harbor/annex'],
+            ['https://depot.example.test/hook', 'harbor/depot'],
+        ])
+        // Lakeside's `depot` has no job of its own here, so it hears of none of harbor's.
+        expect(app.world.endpoints).toHaveLength(3)
+    })
+
     it('says who started a job a person did, and waits for one that is held', async () => {
         const app = await renderApp()
         act(() => app.world.setFeatureFlag('jobs-held', true))

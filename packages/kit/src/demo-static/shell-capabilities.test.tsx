@@ -9,7 +9,7 @@ import { mergeMessages } from '../i18n/messages'
 
 /**
  * The static demo offers only what the app declares it uses (safeinsights/sssb#515): an app with no webhook endpoints
- * and no SMS shows no endpoints card on its team page and no SMS tab in the Simulator. Each case loads the shell
+ * and no SMS shows no webhook cards on its team page and no SMS tab in the Simulator. Each case loads the shell
  * afresh over the declarations it names.
  */
 
@@ -81,19 +81,22 @@ async function teamPage(uses: { webhooks: boolean; sms: boolean }): Promise<HTML
 }
 
 const card = () => document.querySelector('[data-testid="webhook-endpoints-card"]')
+const deliveries = () => document.querySelector('[data-testid="webhook-deliveries-card"]')
 const smsTab = () => document.querySelector('[data-testid="simulator-tab-messages"]')
 
 describe("the static demo's team page and Simulator", () => {
-    it('show the endpoints card and the SMS tab to an app that uses both', async () => {
+    it('show the webhook cards and the SMS tab to an app that uses both', async () => {
         await teamPage({ webhooks: true, sms: true })
         expect(card()).not.toBeNull()
+        expect(deliveries()).not.toBeNull()
         expect(smsTab()).not.toBeNull()
     })
 
-    it('show neither to an app with no webhook endpoints and no SMS', async () => {
+    it('show none of them to an app with no webhook endpoints and no SMS', async () => {
         await teamPage({ webhooks: false, sms: false })
         expect(document.querySelector('[data-testid^="simulator-tab-"]')).not.toBeNull()
         expect(card()).toBeNull()
+        expect(deliveries()).toBeNull()
         expect(smsTab()).toBeNull()
     })
 })

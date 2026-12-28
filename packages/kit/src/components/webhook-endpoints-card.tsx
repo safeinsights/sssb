@@ -226,7 +226,8 @@ export function WebhookDeliveriesCard({
     hasMore: boolean
     loading: boolean
     onMore: () => void
-    onRefresh: () => void
+    /** Reads the newest page again. Left out where the list is already live, and then there is no button for it. */
+    onRefresh?: () => void
 }) {
     const t = useTranslations('webhooks')
     const locale = useLocale()
@@ -238,15 +239,17 @@ export function WebhookDeliveriesCard({
                     <Title order={2} size="h3">
                         {t('deliveriesTitle')}
                     </Title>
-                    <Button
-                        size="xs"
-                        variant="default"
-                        loading={loading}
-                        data-testid="webhook-deliveries-refresh"
-                        onClick={onRefresh}
-                    >
-                        {t('deliveriesRefresh')}
-                    </Button>
+                    {onRefresh ? (
+                        <Button
+                            size="xs"
+                            variant="default"
+                            loading={loading}
+                            data-testid="webhook-deliveries-refresh"
+                            onClick={onRefresh}
+                        >
+                            {t('deliveriesRefresh')}
+                        </Button>
+                    ) : null}
                 </Group>
                 {deliveries.length === 0 ? (
                     <Text size="sm" c="gray.7" data-testid="webhook-deliveries-empty">

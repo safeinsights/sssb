@@ -201,7 +201,7 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   own rows in `useDemoWorld`'s `onJobCompleted`, called once for each job that ends completed, whoever started it:
 
     ```ts
-    onJobCompleted: ({ kind, tenantSlug, orgSlug, at }, { logAudit, notifyAdminsOf }) => {
+    onJobCompleted: ({ kind, tenantSlug, orgSlug, at }, { logAudit, notifyAdminsOf, enqueueWebhook }) => {
         if (kind !== 'sweep-items' || orgSlug === null) return
         const late = items.filter((i) => i.tenantSlug === tenantSlug && i.orgSlug === orgSlug && isLate(i, at))
         if (late.length === 0) return
@@ -209,6 +209,8 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
         const by = { actorUserId: SCHEDULER_AUDIT_ACTOR, tenantSlug, orgSlug } // @sssb/kit/core/audit
         for (const item of late) logAudit('item.updated', 'Item', item.id, by)
         notifyAdminsOf(orgSlug, 'items.overdue', { count: late.length })
+        // To the job's team's endpoints: `world.enqueueWebhook` would send to the team on screen.
+        enqueueWebhook('items.overdue', { orgId: orgSlug, count: late.length })
     },
     ```
 
