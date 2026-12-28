@@ -20,17 +20,19 @@ const FAKE_GH = `#!/usr/bin/env node
 const { execFileSync } = require('node:child_process')
 const facts = JSON.parse(process.env.FAKE_GH_FACTS)
 const [command, ...args] = process.argv.slice(2)
-let jq, method, path
+let jq, method, path, paginate
 const fields = []
 for (let i = 0; i < args.length; i++) {
     if (args[i] === '--jq') jq = args[++i]
     else if (args[i] === '-X') method = args[++i]
     else if (args[i] === '-f') fields.push(args[++i])
-    else if (args[i] !== '--paginate') path = args[i]
+    else if (args[i] === '--paginate') paginate = true
+    else path = args[i]
 }
 const reads = {
     'repos/o/r/pulls/7': () => facts.base === null ? null : { base: { ref: facts.base } },
-    'repos/o/r/issues/7/timeline?per_page=100': () => facts.timeline,
+    // The timeline is oldest first: unpaginated, a long one would leave the newest base change out.
+    'repos/o/r/issues/7/timeline?per_page=100': () => (paginate ? facts.timeline : undefined),
     // A field without \`-X GET\` makes gh send a POST, so the query is answered only to a GET.
     'repos/o/fork/activity': () =>
         method === 'GET' && fields.join(' ') === 'ref=refs/heads/topic per_page=100' ? facts.activity : undefined,
@@ -45,7 +47,9 @@ if (data === null) {
     console.log('{"message":"Server Error"}')
     process.exit(1)
 }
-process.stdout.write(execFileSync('jq', ['-r', jq], { input: JSON.stringify(data) }))
+const out = execFileSync('jq', ['-r', jq], { input: JSON.stringify(data) }).toString()
+// gh prints a null as an empty line, where jq prints the word.
+process.stdout.write(out.replace(/^null$/gm, ''))
 `
 
 /** The environment that puts the fake first on PATH, with what the scripts are given to ask it by. */

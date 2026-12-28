@@ -6,12 +6,12 @@
 checks of one name the newer counts. The maintainer allowed a throwaway pull request to find out
 (safeinsights/sssb#1285, closed unmerged). The assumption was wrong, and the gate had a hole.
 
-**How it was read.** A pull request into `main` reads blocked for its missing review whatever its checks say, so every
-verdict below is GitHub's `mergeStateStatus` with an `int-*` branch as the base: that ruleset requires the same nine
-checks as `main`'s and no review. **The verdict on `main` itself was not observed**; it is taken to judge the same
-checks the same way. `gh pr checks --required` and the rollup are no verdict: both list checks of runs that no longer
-count, and `gh pr checks` reported a failure on a pull request GitHub called clean, and exit status 0 on one it called
-blocked.
+**How it was read.** A pull request into `main` reads blocked or behind for reasons of its own (its missing review, a
+base that moved) whatever its checks say, so every verdict below is GitHub's `mergeStateStatus` with an `int-*` branch
+as the base: that ruleset requires the same nine checks as `main`'s and no review. It does not require an up-to-date
+branch, as `main`'s does. **The verdict on `main` itself was not observed**; it is taken to judge the same checks the
+same way. `gh pr checks --required` and the rollup are no verdict: both list checks of runs that no longer count, and
+`gh pr checks` reported a failure on a pull request GitHub called clean, and exit status 0 on one it called blocked.
 
 ## The rule
 
@@ -39,25 +39,29 @@ what matters between two runs of one workflow is which was started, never which 
 - **A push, then a retarget two seconds later, took the fast path anyway.** Push at 06:36:32, base changed to `main` at
   06:36:34; the `checks` run for the new commit carried `int-p2-wave9` in its event, started its job at 06:36:56 and
   skipped. Only the `retarget` run's failure held it.
-- **A push and a retarget within the same second started no `retarget` run at all** (twice: the base change just before
-  the push arrived, and in the same second). The `checks` run then carried `main` and ran in full. A gate cannot count on
-  every base change starting a run.
+- **A base change need not start a `retarget` run at all.** Twice a push and a retarget within about a second of each
+  other started none; the `checks` run then carried `main` and took the full path (both cancelled before they finished).
+  And safeinsights/sssb#1211's retarget on 2026-12-25 has none either: that pull request conflicted with its new base, and
+  GitHub starts no `pull_request` run for a conflicted pull request. What holds that one is **`main`'s ruleset requiring
+  an up-to-date branch**: a conflicting pull request lacks `main`'s tip, so it needs a push before it can merge. The gate
+  depends on that setting.
 - **Re-runs were no hole by themselves.** A re-run of an older `retarget` run does not count, and a re-run of the older
   `checks` run (safeinsights/sssb#1180) posts passes that the latest `retarget` run's failure still stands against. That
   failure is all that stood there, which the title edit removed.
 - The rest held: the required names appear on a base change, red for `main` and green into an `int-*` branch; a title
-  edit on its own posts `edit (base unchanged)`; a push at `main` runs both jobs in full and leaves the red checks on the
-  old commit.
+  edit on its own posts `edit (base unchanged)`; a push at `main` takes both jobs down the full path (cancelled once
+  seen) and leaves the red checks on the old commit.
 
 ## Decisions
 
 - **`retarget.yml` reports under `adoption-probe` and `pack-and-consume` on every edit**, so its latest run always
   carries a verdict. The computed job names are gone. A pass there overrides nothing: the last row.
-- **`retarget.sh` judges the pull request as it is, not the edit that started it.** It passes on an integration base,
-  where the pull request's base never changed, or where the head commit was pushed strictly after the last base change.
-  Base changes come from the pull request's timeline (automatic ones included) and push times from the head branch's
-  activity, GitHub's own record; a commit's date is whatever its author chose. Anything it cannot read fails. No rule
-  that looks only at the current event could work: a title edit after a retarget looks like any title edit.
+- **`retarget.sh` fails the run of a base change**, on the event's own word, unless the base is an integration branch.
+  Any later edit it judges from the pull request's history: it passes on an integration base, where the base never
+  changed, or where the head commit was pushed strictly after the last base change. Base changes come from the pull
+  request's timeline (automatic ones included) and push times from the head branch's activity, GitHub's own record; a
+  commit's date is whatever its author chose. Anything it cannot read fails. No rule that looks only at the current
+  event could work: a title edit after a retarget looks like any title edit.
 - **`int-pr.sh` reads the pull request's current base** and takes the fast path only when that and the run's own base
   are both integration branches, failing to the full run on any error. It can only take a fast path away. It covers the
   race above and a base change that starts no `retarget` run, and it is what safeinsights/sssb#1180 asked for.
@@ -65,14 +69,21 @@ what matters between two runs of one workflow is which was started, never which 
 
 ## Accepted, and not covered
 
-- A retargeted pull request needs a push, then every later edit passes. A push in the same second as the base change
-  fails; push again. A read that failed is cured by re-running the latest `retarget` run.
-- A fork's activity is read with this repository's token as public data: not tried. If it cannot be read, a retargeted
-  fork pull request fails on each edit until a push, and the push's checks then stand until the next edit.
+- A retargeted pull request needs a push, then every later edit passes; closing and reopening it does not clear it. A
+  push in the same second as the base change fails; push again. A read that failed is cured by re-running the latest
+  `retarget` run.
+- **A retarget's run takes 2 to 3 seconds to exist.** A merge in that window, of a pull request already approved and up to
+  date with `main`, sees only the old passes. No workflow can close this; a `main` ruleset requiring a check name that
+  a fast-path run never posts would, and that is the maintainer's decision.
+- A re-run of an integration-base `checks` run after a retarget does the full work on the run's original merge commit,
+  which need not be a merge with `main`. The `retarget` failure still stands over it.
+- A fork's head activity is read with this repository's token as public data: read without any token on another public
+  repository's fork pull requests it answered; with the token it was not tried. Where it cannot be read, a retargeted
+  fork pull request fails on each edit until a push.
 - The docs-only fast path and `changeset-required` are still judged on the base their run had, as before.
-- **Two runs of `checks.yml` on one commit from different events or pull requests** (an integration branch's push run
-  beside its pull request into `main`; the stacked case of the earlier record) were not tried. If GitHub groups them as
-  it groups two runs of one pull request, only the later one counts, and reading the current base does not help a
-  stacked fast-path run. Filed as a follow-up.
-- A retarget that lands after the fast-path job read the base and that starts no run would slip through. Runs went
-  missing only beside a push, and the job reads the base many seconds after one.
+- **Two runs of one workflow on one commit from different events or pull requests** (an integration branch's push run
+  beside its pull request into `main`; two pull requests with one head, the stacked case of the earlier record) were not
+  tried, for `checks.yml` or for `retarget.yml`. If GitHub groups them as it groups two runs of one pull request, only
+  the later one counts. safeinsights/sssb#1296.
+- A retarget that lands after the fast-path job read the base and that starts no run would slip through, but for `main`'s
+  up-to-date requirement where it conflicts. Beside a push, the job reads the base many seconds after it.

@@ -10,8 +10,8 @@
 # by name, and of each workflow's runs there GitHub counts only the latest one's checks, so an edit whose run reported
 # under other names would drop the failure an earlier run of this workflow reported. Across workflows every latest
 # check of a name must pass, so a pass here overrides nothing checks.yml reported.
-# `.github/scripts/retarget.sh` is the verdict: red where the base changed since the head commit was pushed, unless the
-# base is an integration branch. (A job whose `if` is false still reports a check, concluded skipped, which satisfies a
+# `.github/scripts/retarget.sh` is the verdict: red on a base change, and on any later edit while the base has changed
+# since the head commit was pushed, unless the base is an integration branch. (A job whose `if` is false still reports a check, concluded skipped, which satisfies a
 # required check: so no job here has an `if`.)
 #
 # Pull requests only: no push may create a check of these names (tests/tooling/retarget-workflow.test.ts).
@@ -42,6 +42,7 @@ jobs:
               env:
                   EVENT_NAME: ${{ github.event_name }}
                   BASE_REF: ${{ github.base_ref }}
+                  BASE_CHANGED: ${{ github.event.changes.base != null }}
                   PR_NUMBER: ${{ github.event.pull_request.number }}
                   REPO: ${{ github.repository }}
                   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -64,6 +65,7 @@ jobs:
               env:
                   EVENT_NAME: ${{ github.event_name }}
                   BASE_REF: ${{ github.base_ref }}
+                  BASE_CHANGED: ${{ github.event.changes.base != null }}
                   PR_NUMBER: ${{ github.event.pull_request.number }}
                   REPO: ${{ github.repository }}
                   HEAD_SHA: ${{ github.event.pull_request.head.sha }}

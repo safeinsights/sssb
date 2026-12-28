@@ -93,6 +93,7 @@ describe('retarget.yml', () => {
             expect(last.env, id).toEqual({
                 EVENT_NAME: '${{ github.event_name }}',
                 BASE_REF: '${{ github.base_ref }}',
+                BASE_CHANGED: '${{ github.event.changes.base != null }}',
                 PR_NUMBER: '${{ github.event.pull_request.number }}',
                 REPO: '${{ github.repository }}',
                 HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
@@ -133,6 +134,7 @@ describe('retarget.sh', () => {
                 ...fakeGhPr(facts),
                 EVENT_NAME: 'pull_request',
                 BASE_REF: eventBase,
+                BASE_CHANGED: 'false',
                 GITHUB_OUTPUT: '',
                 ...env,
             },
@@ -162,6 +164,20 @@ describe('retarget.sh', () => {
         expectFailed(
             run({ ...facts, timeline: [changed('06:36:34'), { event: 'renamed', created_at: at('06:40:00') }] }),
         )
+    })
+
+    // The history may not show the change the event is about yet: the event's own word is enough to fail it.
+    it.each([
+        ['none yet', []],
+        ['only an older one, pushed after since', [changed('06:00:00')]],
+    ])('fails the run of a base change whose history shows %s', (_label, timeline) => {
+        const facts = { base: 'main', timeline, activity: [pushed('06:10:00')] }
+        expectPassed(run(facts))
+        expectFailed(run(facts, { BASE_CHANGED: 'true' }))
+    })
+
+    it('passes the run of a base change into an integration branch', () => {
+        expectPassed(run({ base: 'int-x' }, { BASE_CHANGED: 'true' }))
     })
 
     it('passes once a commit is pushed after the base change', () => {
@@ -212,7 +228,7 @@ describe('retarget.sh', () => {
     it.each([
         ['the history cannot be read', { ...retargeted, timeline: null }, {}],
         ['the pushes cannot be read', { ...retargeted, activity: null }, {}],
-        ['a time of a base change is not one', { ...retargeted, timeline: [{ event: 'base_ref_changed' }] }, {}],
+        ['a base change has no time', { ...retargeted, timeline: [{ event: 'base_ref_changed' }] }, {}],
         ['there is no pull request number', retargeted, { PR_NUMBER: '' }],
         ['there is no head commit', retargeted, { HEAD_SHA: 'HEAD' }],
     ])('fails when %s', (_label, facts, env) => {

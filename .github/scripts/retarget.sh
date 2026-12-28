@@ -12,13 +12,16 @@
 #
 # The verdict is exit 0 when
 #   - the pull request is into an integration branch, by the run's base AND its base now (int-pr.sh says so), where the
-#     fast path applies; or
-#   - its base has never changed, so whatever checked this commit checked it against this base; or
+#     fast path applies; or, for an edit that did not itself change the base,
+#   - its base has never changed, so this pull request's own runs checked this commit against this base; or
 #   - this commit was pushed after the last base change, so checks.yml ran on it against the new base.
 # Anything else is exit 1, asking for a push, an API that cannot be read included. A push makes checks.yml run both jobs
 # against the base; a re-run of this job reads the same facts again, so it cures only a read that failed.
 #
+# A RUN FOR A BASE CHANGE FAILS on the event's own word, without asking the history, which may not show the change yet.
+#
 # Inputs, all environment, never interpolated into the script: EVENT_NAME (github.event_name), BASE_REF (github.base_ref),
+# BASE_CHANGED (`true` when the event carries `changes.base`),
 # PR_NUMBER (github.event.pull_request.number), REPO (github.repository), HEAD_SHA, HEAD_REF and HEAD_REPO (the head
 # commit, its branch and that branch's repository, from github.event.pull_request.head) and GH_TOKEN (github.token, with
 # `pull-requests: read` for the timeline and the pull request, and `contents: read` for the branch's activity). Prints what
@@ -49,6 +52,8 @@ int-pr=false) why=${output#*$'\n'} ;;
 *) fail "int-pr.sh gave no answer ('${output%%$'\n'*}')." ;;
 esac
 
+[ "${BASE_CHANGED:-}" != true ] || fail "This edit changed the base ($why)."
+
 number=${PR_NUMBER:-}
 [[ $number =~ ^[0-9]+$ ]] || fail "There is no pull request number to read the history of."
 sha=${HEAD_SHA:-}
@@ -57,7 +62,7 @@ time_format='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 
 # Every base change, automatic ones included (GitHub moves a pull request when its base branch is deleted).
 changes=$(gh api --paginate "repos/${REPO:-}/issues/$number/timeline?per_page=100" \
-    --jq '.[] | select(.event == "base_ref_changed" or .event == "automatic_base_change_succeeded") | .created_at') ||
+    --jq '.[] | select(.event == "base_ref_changed" or .event == "automatic_base_change_succeeded") | .created_at // "unknown"') ||
     fail "The pull request's history could not be read from the API."
 if [ -z "$changes" ]; then
     echo "The pull request's base has never changed, so this commit was checked against it. ($why)"
@@ -69,7 +74,7 @@ changed=$(sort <<<"$changes" | tail -n 1)
 # When the head branch was moved to this commit, the last time it was: GitHub's own record of pushes, not the commit's
 # date, which whoever made it chose.
 pushes=$(gh api -X GET "repos/${HEAD_REPO:-}/activity" -f "ref=refs/heads/${HEAD_REF:-}" -f per_page=100 \
-    --jq ".[] | select(.after == \"$sha\") | .timestamp") ||
+    --jq ".[] | select(.after == \"$sha\") | .timestamp // \"unknown\"") ||
     fail "The head branch's pushes could not be read from the API."
 pushed=$(sort <<<"$pushes" | tail -n 1)
 [[ $pushed =~ $time_format ]] || fail "No push of this commit is on record for the head branch."
