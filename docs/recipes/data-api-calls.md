@@ -75,8 +75,12 @@ read-only transaction, and saves nothing there.
   cannot write the row, and a read answered without it is what the trail exists to prevent.
 - **Merging blocks saves nothing here**, since there is no begin or commit to share.
 - **Some reads are still made in a transaction**, with the same answer and the old number of calls: a text with a `;` in it,
-  even in a literal (`string_agg(name, '; ')`: pass the separator as a parameter), an `EXPLAIN`, a great many parameters (more than about 500 ids, fewer if they are long), and all of them on a database whose migrations have not run, or for a login that may not execute the function.
-- **A read that fails in the database costs both**, unless it was cancelled or timed out: the call, then a transaction, whose answer or error you get.
+  even in a literal (`string_agg(name, '; ')`: pass the separator as a parameter), an `EXPLAIN`, a great many parameters
+  (more than about 500 ids, fewer if they are long), and all of them on a database whose migrations have not run, or for
+  a login that may not execute the function. So keep to what a transaction takes: a `char(n)` column, which the Data API
+  refuses there, passes in one call and then fails in these cases. Cast it to `text`.
+- **A read that fails in the database costs both**, unless it was cancelled or timed out: the call, then a transaction,
+  whose answer or error you get.
 
 ## The session's team
 

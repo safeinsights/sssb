@@ -14,6 +14,9 @@ budget test on the contract suite's emulator, before this change and after it:
 | A session's first sighting   |          26 |       12 |                9 |
 | The list, four at once       |          64 |       25 |               20 |
 
+The one-call read of the same day (`2026-12-27-one-call-tenant-read.md`) lowers the three reads again: a list to 3 and 2, the
+bell's feed to 4 and 3, four lists at once to 9 and 8.
+
 "Before" is after safeinsights/sssb#1232, so it is lower than the counts in the issues. No AWS timing was taken here. An
 adopter's sandbox on the Data API, on 0.40.3, gives the scale (safeinsights/sssb#1230): a call takes 32 ms on a warm server,
 and 45 ms while types are looked up. A screen's data there is 12 to 22 calls warm (422 to 768 ms), and a first request on a

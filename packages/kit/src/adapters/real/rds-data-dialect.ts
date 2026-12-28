@@ -881,7 +881,8 @@ class RdsDataDriver implements Driver {
      *   pages do not say that a throttled statement did not run, so a throttled one is not sent again.
      * - A describe outside a transaction after anything a BeginTransaction is sent again after: it reads the catalog, runs
      *   nothing of the statement it asks about, and writes nothing. So is a tenant's read (`readTenant`), which the
-     *   database lets write nothing.
+     *   database lets write nothing, but not after a `BadRequestException`: that one is known by its words, and a read's
+     *   can quote a request's value.
      * - In a transaction, only until a statement has succeeded in it. After that the session existed, and a pause has
      *   ended it and the work in it: there is no transaction left to go on with.
      * - A rollback after a throttle (safeinsights/sssb#358). Sending a rollback twice changes nothing: if the first one
@@ -894,6 +895,7 @@ class RdsDataDriver implements Driver {
      */
     private mayResend(command: RdsDataCommand, error: unknown, kind: CallKind): boolean {
         const writesNothing = kind === 'read' || (kind === 'describe' && transactionIdOf(command) === undefined)
+        if (kind === 'read' && error instanceof Error && error.name === 'BadRequestException') return false
         if (command instanceof BeginTransactionCommand || writesNothing) {
             const reason = unavailableReason(error)
             return reason === 'resuming' || reason === 'throttled'

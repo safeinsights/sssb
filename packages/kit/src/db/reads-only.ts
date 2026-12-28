@@ -24,24 +24,25 @@ export class NotAReadError extends Error {
 
 const READS: ReadonlySet<string> = new Set(['select', 'with', 'values', 'table', 'explain', 'show'])
 
-/** The keyword a raw statement opens with, where its text says so; undefined when it opens with anything else. */
-function openingKeyword(node: RootOperationNode): string | undefined {
-    if (node.kind !== 'RawNode') return undefined
+/** The text a raw statement opens with; empty when it opens with something that has none. */
+function openingText(node: RootOperationNode): string {
+    if (node.kind !== 'RawNode') return ''
     const text = node.sqlFragments[0] ?? ''
-    if (text.trim() !== '') return /^[\s(]*([a-z]+)/i.exec(text)?.[1]?.toLowerCase()
+    if (text.trim() !== '') return text
     // `sql`${first} …``: the statement opens with what is put in.
     const first = node.parameters[0]
-    return first?.kind === 'RawNode' ? openingKeyword(first as RootOperationNode) : undefined
+    return first?.kind === 'RawNode' ? openingText(first as RootOperationNode) : ''
 }
 
 const plugin: KyselyPlugin = {
     transformQuery({ node }) {
         if (node.kind === 'SelectQueryNode') return node
         if (node.kind !== 'RawNode') throw new NotAReadError(`a ${node.kind.replace(/(?:Query)?Node$/, '')}`)
-        const keyword = openingKeyword(node)
+        const text = openingText(node)
+        const keyword = /^[\s(]*([a-z]+)/i.exec(text)?.[1]?.toLowerCase()
         if (keyword !== undefined && !READS.has(keyword)) throw new NotAReadError(`\`${keyword.toUpperCase()}\``)
         // A `SET LOCAL` by another name: a policy that reads it would find it on one engine and not on another.
-        if (/^\s*select\s+(?:pg_catalog\.)?set_config\s*\(/i.test(node.sqlFragments[0] ?? '')) {
+        if (/^[\s(]*select\s+(?:all\s+)?(?:pg_catalog\.)?set_config\s*\(/i.test(text)) {
             throw new NotAReadError('`set_config`, which no later statement of it would see')
         }
         return node

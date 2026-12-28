@@ -493,18 +493,20 @@ describe('what is sent again, and what never is', () => {
         expect(h.sent('insert into t values ((CAST(:kp1 AS text)))')).toBe(1)
     })
 
+    /** What `tenantReads` takes for its type alone. */
+    const unasked = new RdsDataDialect({
+        client: { send: () => Promise.reject(new Error('never asked')) },
+        resourceArn: 'r',
+        secretArn: 's',
+        database: 'd',
+    })
+
     it.each([
         ['a throttle', throttled],
         ['a resume', resuming],
     ])('a one-call tenant read is sent again after %s: it writes nothing', async (_label, error) => {
         const h = harness((_call, nth) => (nth === 1 ? error() : undefined))
-        const dialect = new RdsDataDialect({
-            client: { send: () => Promise.reject(new Error('never asked')) },
-            resourceArn: 'r',
-            secretArn: 's',
-            database: 'd',
-        })
-        const read = tenantReads(h.db as unknown as Kysely<DB>, dialect, 'harbor')
+        const read = tenantReads(h.db as unknown as Kysely<DB>, unasked, 'harbor')
             .selectFrom('jobs')
             .select('id')
         const done = read.execute()
@@ -512,6 +514,17 @@ describe('what is sent again, and what never is', () => {
         expect(await done).toEqual([])
         expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(2)
         expect(h.at('begin')).toEqual([])
+    })
+
+    it('a one-call tenant read is not sent again after a BadRequestException, whose words can quote its values', async () => {
+        const h = harness(() => named('BadRequestException', RESUMING))
+        const read = tenantReads(h.db as unknown as Kysely<DB>, unasked, 'harbor')
+            .selectFrom('jobs')
+            .select('id')
+        const done = outcome(read.execute())
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect((await done).error).toMatchObject({ name: 'DatabaseUnavailableError', reason: 'resuming' })
+        expect(h.calls.filter((call) => call.sql?.includes('public.sssb_tenant_read('))).toHaveLength(1)
     })
 
     it('a describe inside a transaction that is throttled is not sent again', async () => {
