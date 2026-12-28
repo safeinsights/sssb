@@ -72,6 +72,7 @@ describe('app-checks.yml, the reusable workflow', () => {
             'coverage',
             'docs-only',
             'e2e-browsers',
+            'e2e-shards',
             'node-version-file',
             'split-lint-typecheck',
             'synth',
@@ -84,6 +85,7 @@ describe('app-checks.yml, the reusable workflow', () => {
         const inputs = reusable.on.workflow_call?.inputs ?? {}
         expect(inputs['split-lint-typecheck']).toMatchObject({ type: 'boolean', default: false })
         expect(inputs['unit-shards']).toMatchObject({ type: 'number', default: 1 })
+        expect(inputs['e2e-shards']).toMatchObject({ type: 'number', default: 1 })
         expect(inputs['coverage']).toMatchObject({ type: 'boolean', default: true })
     })
 
@@ -184,8 +186,8 @@ describe('app-checks.yml, the reusable workflow', () => {
                 'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only unit --shard "$SHARD" ${NO_COVERAGE:+--no-coverage}',
             'unit-merge': 'pnpm exec sssb ci merge-unit --shards "$SHARDS" ${NO_COVERAGE:+--no-coverage}',
             contract: 'pnpm exec sssb ci contract',
-            discover: 'pnpm exec sssb ci matrix --apps "$APPS"',
-            e2e: 'pnpm exec sssb ci e2e --app "$APP" ${PROJECT:+--project "$PROJECT"}',
+            discover: 'pnpm exec sssb ci matrix --apps "$APPS" ${E2E_SHARDS:+--e2e-shards "$E2E_SHARDS"}',
+            e2e: 'pnpm exec sssb ci e2e --app "$APP" ${PROJECT:+--project "$PROJECT"} ${PART:+--shard "$PART"}',
             'demo-static': 'pnpm exec sssb ci demo-static --app "$APP"',
             synth: 'pnpm exec sssb ci synth --filter "$SYNTH"',
         }
@@ -278,10 +280,15 @@ describe('app-checks.yml, the reusable workflow', () => {
             },
             'unit-merge': { SHARDS: '${{ inputs.unit-shards }}', NO_COVERAGE: NO_COVERAGE_ENV },
             contract: { CONTRACT_DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/postgres' },
-            discover: { APPS: '${{ inputs.apps }}' },
+            discover: {
+                APPS: '${{ inputs.apps }}',
+                // Empty at 1; `format`, so that a 0 reaches the command, which refuses it, rather than reading as empty.
+                E2E_SHARDS: "${{ inputs.e2e-shards != 1 && format('{0}', inputs.e2e-shards) || '' }}",
+            },
             e2e: {
                 APP: '${{ matrix.shard.app }}',
                 PROJECT: '${{ matrix.shard.project }}',
+                PART: '${{ matrix.shard.part }}',
                 NEXT_TELEMETRY_DISABLED: '1',
                 E2E_BUILD: '1',
             },
