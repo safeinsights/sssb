@@ -90,6 +90,7 @@ interface SharedPool {
  * Different settings get different pools. Destroying one copy's Kysely (a script's last act) closes that handle, and
  * the pool ends with the last one, so neither copy can end it under the other. Under `next dev` a reloaded copy finds the
  * pool still open; its earlier self never closed its handle, so there the pool lives as long as the process.
+ * docs/decisions/2026-12-28-one-pg-pool-per-server.md, in SSSB's repository, has the counts.
  */
 export function createServerDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
     const pools = processState('pg-pools:v1', () => new Map<string, SharedPool>())

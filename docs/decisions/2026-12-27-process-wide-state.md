@@ -95,4 +95,5 @@ no such index, so its second write was a second audit row.
   does, under Vitest's default isolation. The kit's own tests call `forgetProcessState()`. Closing the simulated
   database (`closeFakeDb`) now makes both recorders forget, so a second world in one process is written afresh.
 - Left: with `DATABASE_TRANSPORT=pg` each copy still opens a pool of its own, so a server may hold twice the pool's
-  five connections and handshakes twice. A pool is a handle, not data (safeinsights/sssb#1253).
+  five connections and handshakes twice. A pool is a handle, not data (safeinsights/sssb#1253). (Settled the next day: the raw
+  pool alone is shared, `docs/decisions/2026-12-28-one-pg-pool-per-server.md`.)
