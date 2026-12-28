@@ -312,6 +312,38 @@ describe('the org-id-sources scan over an app', () => {
     })
 })
 
+// The generated jobs seam (safeinsights/sssb#1267): jobs.ts loads every handler and re-exports job-settings.ts.
+describe('the org-id-sources scan: the jobs seam, its settings apart from its handlers', () => {
+    const seam = (inJobs: string, inSettings: string) =>
+        scratchApp({
+            'src/jobs/sweep.ts':
+                "import { orgIdentityForId } from '@sssb/kit/db/org-lookup'\nexport const sweep = orgIdentityForId\n",
+            'src/app-config/jobs.ts': [
+                "import { sweep } from '@/jobs/sweep'",
+                "export const appJobKinds = ['fixture-sweep'] as const",
+                "export const appJobHandlers = { 'fixture-sweep': sweep }",
+                "export * from './job-settings'",
+                inJobs,
+            ].join('\n'),
+            'src/app-config/job-settings.ts': [
+                "import type { appJobKinds } from './jobs'",
+                inSettings,
+                'export type Kind = (typeof appJobKinds)[number]',
+            ].join('\n'),
+        })
+    const EMPTY = 'export const serviceManagedOrgSlugs: readonly string[] = []'
+
+    it('passes an empty constant declared in the settings module, though the handler calls a lookup', () => {
+        expect(orgIdSourceFindings(seam('', EMPTY))).toEqual([])
+    })
+
+    it('names the same constant declared in jobs.ts, beside the handler', () => {
+        expect(orgIdSourceFindings(seam(EMPTY, '')).map((f) => `${f.file} ${f.detail}`)).toEqual([
+            'src/app-config/jobs.ts serviceManagedOrgSlugs = []',
+        ])
+    })
+})
+
 describe("the org-id-sources check's tests, on scratch apps", () => {
     const [walked, sources, entries] = Object.values(orgIdSources.tests)
 

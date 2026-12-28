@@ -29,7 +29,7 @@ function seamTeamSchedules(): Record<string, unknown> {
     return ((jobsSeam as Record<string, unknown>)['teamSchedules'] as Record<string, unknown> | undefined) ?? {}
 }
 
-const SEAM = 'src/app-config/jobs.ts'
+const SEAM = 'the jobs seam (src/app-config/jobs.ts, or the job-settings.ts it re-exports)'
 
 /** One line per `teamSchedules` entry the scheduled tick would leave out, saying why and what to do. */
 export function teamScheduleProblems(teamSchedules: Record<string, unknown>, kinds: readonly string[]): string[] {

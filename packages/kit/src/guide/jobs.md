@@ -39,7 +39,10 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   load leaves it absent, with a warning in the server's log); under the `codebuild` runner your build harness sets it,
   from the seam's `appContext`, as it sets `notify`. A test that calls a handler directly passes its own `app`.
 - A recurring app job runs on a schedule that a deployment must have too, and a deployment has no seed. A kind every
-  team runs is named in the seam's optional `teamSchedules` export in `src/app-config/jobs.ts`, with its timing:
+  team runs is named in the jobs seam's optional `teamSchedules` export, with its timing. It, `jobNotify`, `jobRetry`
+  and `serviceManagedOrgSlugs` are declared in `src/app-config/job-settings.ts`, which `jobs.ts` re-exports and which
+  imports types and plain values only, never a handler or a db module; the static demo imports them from there, never
+  from `jobs.ts`, which would bundle every handler:
   `export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = { 'sweep-items': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }`,
   with `ScheduleSpec` from `@sssb/kit/core/schedules` (`interval` in minutes, `daily` or `weekly`, all UTC). The
   scheduled tick gives every team that has none of that kind its schedule, a team created later included, first due at
@@ -50,12 +53,12 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   suite's `job-schedules` check fails an app kind the seed alone schedules. If the static demo shows the kind, pass the
   same map as `useDemoWorld`'s `teamSchedules`.
 - A job kind's completion notifies its team's admins, whoever runs it and whatever it ends as. A routine kind, one a
-  schedule runs every hour, says otherwise in the seam's optional `jobNotify` export in `src/app-config/jobs.ts`:
+  schedule runs every hour, says otherwise in the seam's optional `jobNotify` export:
   `export const jobNotify: Partial<Record<AppJobKind, JobNotify>> = { 'sweep-items': 'failure' }`, with `JobNotify` from
   `@sssb/kit/core/jobs`. `'failure'` notifies only a failed job (one the in-process runner's sweep fails as lost included) and `'never'` nothing; a kind not
   named, and an app with no export, is `'always'`, and the framework's own kinds never notify. A refused run makes no
   `listMembers` call. If the static demo starts the kind, pass the same map as `useDemoWorld`'s `jobNotify`.
-- A job kind is tried once unless the seam's optional `jobRetry` export in `src/app-config/jobs.ts` lets it retry:
+- A job kind is tried once unless the seam's optional `jobRetry` export lets it retry:
   `export const jobRetry: Partial<Record<AppJobKind, JobRetry>> = { 'sweep-items': { attempts: 3, delaysMs: [60_000, 600_000] } }`,
   with `JobRetry` from `@sssb/kit/core/jobs` (at most 10 attempts and delays of at most 30 days, or the entry is ignored
   and the kind runs once; with no `delaysMs`, the webhook deliveries' backoff).

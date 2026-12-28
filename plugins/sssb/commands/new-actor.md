@@ -41,7 +41,7 @@ but an actor there needs routes and a page of the app's own, as the reference ap
       `ActorTickContext`, `builderTick` and `serviceTick` from `@sssb/kit/components/simulator/actor-runtime`:
       `context.manual` is true for a Step the operator pressed, false for the loop's own tick, which asked `held` first. Over the jobs subsystem, use the framework's shapes:
       `builderTick(world.builderDriver(serviceManagedOrgSlugs, log), log, tSimulator)` completes queued jobs as a
-      build service would (`serviceManagedOrgSlugs` is in `src/app-config/jobs.ts`), and `serviceTick` over
+      build service would (`serviceManagedOrgSlugs` is in `src/app-config/job-settings.ts`), and `serviceTick` over
       `world.serviceDriver(...)` claims one team's jobs, keeping a `ServiceMemory` ref you clear in
       `useDemoWorld({ onReset })`. An actor over anything else is your own tick over this file's rows: a driver over
       a surface SSSB doesn't own is a new twin beside it.
