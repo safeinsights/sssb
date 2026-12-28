@@ -2,7 +2,7 @@
 '@sssb/kit': patch
 ---
 
-### The guide's nightly sweep reads one clock
+### The guide's nightly sweep reads one clock, and `listJobs` can leave out scheduled jobs
 
 **Kind.** none
 

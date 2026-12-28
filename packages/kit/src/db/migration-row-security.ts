@@ -21,7 +21,8 @@ import type { DB } from './schema'
  *
  * What it does not see: a statement the migration never reaches on an empty database (the body of a loop over the
  * tenants, of which there are none, right or wrong; a branch on what a table holds; a trigger or a function that runs
- * once a row), and a refusal the migration catches and does not throw again (plpgsql's `EXCEPTION`).
+ * once a row), and a refusal the migration catches and does not throw again (plpgsql's
+ * `EXCEPTION`, or a `catch` that rolls back to a savepoint).
  *
  * `check_function_bodies` goes off with it: creating a function in the SQL language plans its body, which would refuse
  * one that names a forced table though the migration never runs it. The superuser's passes migrate with it on.

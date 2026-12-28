@@ -116,7 +116,7 @@ Read this before writing a query, a migration, a table, a database role or funct
 - A migration's own `UPDATE`, `DELETE` or `SELECT` on a table that already has `FORCE` reaches no row on a deployment,
   and reports no error: `FORCE` holds the table's owner, which is who migrates there, and a migration has no tenant. So
   lift it around the statement. The whole migration is one transaction, and the lift locks the table, so nobody reads it
-  unprotected:
+  unprotected; requests that use it wait, or are refused, until the migration ends:
 
     ```ts
     await sql`ALTER TABLE items ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now()`.execute(db)
@@ -134,9 +134,14 @@ Read this before writing a query, a migration, a table, a database role or funct
     `pnpm dev` and the unit tests migrate as a superuser, which reaches every row, so only the contract tests' owner
     pass fails such a statement, in an `up` or a `down`, on empty tables too, naming the migration and the table. It
     cannot see one the migration does not reach on an empty database: the body of a loop over the tenants, or a
-    branch on what a table holds. A migration that has run on a deployment is never edited: if it is right, since it
+    branch on what a table holds. Nor does it see one whose error the migration itself catches and rolls back to a
+    savepoint. A migration that has run on a deployment is never edited: if it is right, since it
     sets each tenant itself, or a later migration repairs the rows it missed, name it with that reason in
     `rlsMigrationExceptions` beside `rlsPolicyExceptions` (`RlsMigrationExceptions`, `@sssb/kit/db/rls-proofs`).
+    The exception repairs nothing. Before you write the repair, look at every deployment's rows: the owner's own
+    `SELECT` answers none, so lift `FORCE` to look, in one transaction that you roll back. A default of `now()` left each
+    deployment an instant of its own: take it as text (`updated_at::text`), since a JavaScript `Date` drops the
+    microseconds and matches no row.
 
 - A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
   PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;

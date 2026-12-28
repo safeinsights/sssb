@@ -4,7 +4,7 @@
 '@sssb/create': patch
 ---
 
-### The guide, the raw-db lint message and the plugin say what an agent trial missed
+### The guide says where tests name seed people, and the raw-db lint message covers tests
 
 **Kind.** none
 
