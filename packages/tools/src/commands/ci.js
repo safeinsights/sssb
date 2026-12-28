@@ -26,8 +26,9 @@
 //   sssb ci e2e [--app <dir>] [--project <p>]    run one shard (the app in the working directory by default);
 //       [--shard <i>/<n>]                        `--project '!<p>'` runs every project a bare run would but <p>;
 //                                                a teardown whose owner it runs is not named, and runs after it.
-//                                                `--shard` runs Playwright itself (not `test:e2e`), on the i-th of n
-//                                                shards, and fails a shard that has no test
+//                                                `--shard`, with n over 1, runs Playwright itself (not `test:e2e`) on the
+//                                                i-th of n shards, and fails a shard that has no test to run or that
+//                                                would run a `destructive` project
 //   sssb ci demo-static [--app <dir>]            build an app's static demo (each app's, with no --app), check its
 //                                                size, run its e2e
 //   sssb ci synth --filter <selector>            run `synth` in the infra package(s) a pnpm filter selects

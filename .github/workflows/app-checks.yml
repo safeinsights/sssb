@@ -24,7 +24,7 @@
 # `e2e-shards: <n>` (2 to 8) splits each app's browser tests (its `destructive` project aside, which stays one shard)
 # into n Playwright shards on runners of their own, named `e2e (<app>-<i>-of-<n>)`; an app's package.json may set its own
 # number, `"sssb": { "e2eShards": <n> }`. The shards run `playwright test` themselves, not the app's `test:e2e`. Left at
-# 1, each app's job and name are what they always were.
+# 1, and with no app setting a number of its own, the jobs and their names are what they always were.
 #
 # `unit-shards: <n>` (2 to 8) splits the unit tests into n Vitest shards on runners of their own, merged by `unit-merge`
 # (one report, and one coverage report from the coverage run), and moves lint, typecheck and the checks into
@@ -97,8 +97,9 @@ on:
                     its own with a world of its own (`e2e (<app>-<i>-of-<n>)`). A project named `destructive` stays a
                     shard of its own, never split, and an app's package.json `sssb.e2eShards` overrides this for that
                     app. Over 1, the shards run `playwright test` themselves rather than the app's `test:e2e`, and a shard
-                    left with no test fails. A project another depends on runs whole in every shard that has a test of a
-                    dependent, so split only suites whose dependencies are set-up projects. 1, the default, changes nothing.
+                    left with no test to run (none, or skipped ones alone) fails. A project another depends on runs whole
+                    in every shard that has a test of a dependent, so split only suites whose dependencies are set-up
+                    projects. 1, the default, changes nothing for an app that sets no number of its own.
                 type: number
                 default: 1
             unit-shards:

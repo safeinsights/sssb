@@ -815,8 +815,8 @@ process.exit(run.status ?? 1)
             expect(result.stderr).toMatch(reason)
         })
 
-        // The real Playwright, running the tests (none needs a browser): what each shard the matrix names would run is
-        // what it ran, and the union is the whole suite. `pnpm` here runs Playwright's CLI in the app.
+        // The real Playwright, running the tests (none needs a browser): each shard the matrix names is run as the
+        // workflow runs it, and each test writes its name. `pnpm` here runs Playwright's CLI in the app.
         const playwright = path.dirname(
             createRequire(path.join(ROOT, 'apps/starter/package.json')).resolve('@playwright/test/package.json'),
         )
