@@ -49,6 +49,14 @@ describe('the production fail-closed guard', () => {
         expect(adaptersIndex).toContain('console.warn(')
     })
 
+    it('keeps quiet only in a `next build` whose main process has already said it', () => {
+        // A server must say it for itself: the preset's mark silences the build's workers, nothing that runs after.
+        expect(adaptersIndex).toContain(
+            "process.env['NEXT_PHASE'] === 'phase-production-build' && process.env['SSSB_FAKE_ADAPTERS_SAID'] === '1'",
+        )
+        expect(adaptersIndex).toContain('if (!saidByTheBuild && !banner.said) {')
+    })
+
     it('reads each opt-in from its own explicit env var, never from a default', () => {
         expect(adaptersIndex).toContain("export const isDemoMode = process.env['DEMO_MODE'] === '1'")
         // Not exported: unlike isDemoMode (which the layout reads to render the badge), nothing

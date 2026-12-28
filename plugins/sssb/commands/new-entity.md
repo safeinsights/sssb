@@ -26,7 +26,8 @@ generated it: its subject in `src/app-config/abilities.ts`, its table in
 2. **Table**: its interface in `AppTables` (`src/app-config/db/schema.ts`); a migration numbered ≥1001 in
    `src/app-config/db/migrations/`, listed in `src/app-config/db/migrations/index.ts`; copy the RLS pattern of
    `src/app-config/db/migrations/1001_items.ts` (enable RLS + the tenant policy; an app table may reference a
-   framework table, never the reverse). Then write the table's section in `src/app-config/db/rls-proofs.ts`, using
+   framework table, never the reverse). A table a list pages through gets its index here too, on
+   `(tenant_id, org_id, created_at desc, id desc)` (the `data` topic). Then write the table's section in `src/app-config/db/rls-proofs.ts`, using
    BOTH tenants the proof runner hands that file (`alphaTenantId`, `demoTenantId`): reads isolated both ways under
    unfiltered selects, and a cross-tenant INSERT rejected by `WITH CHECK`. The coverage check only proves the table
    is protected; nothing else proves your proofs cross a tenant boundary

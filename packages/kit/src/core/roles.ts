@@ -46,6 +46,10 @@ export function isAssignableRole(value: string): value is Role {
     return (ORG_ASSIGNABLE_ROLES as readonly string[]).includes(value)
 }
 
+/**
+ * Whether a member with `role` manages their team: an admin or staff, who see its members and invite them. An app's rule
+ * for an act only they may do asks this, with `sameOrg` and `!actor.restricted`.
+ */
 export function canManageOrg(role: Role): boolean {
     return ORG_MANAGER_ROLES.includes(role)
 }

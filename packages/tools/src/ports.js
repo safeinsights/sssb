@@ -228,6 +228,17 @@ export function portForRoot(root, service, env = process.env) {
     return isLinkedWorktree(root) ? spec.derive(root) : spec.fallback
 }
 
+/** @type {import('./ports.d.ts').describePort} */
+export function describePort(appDir, service, env = process.env) {
+    const main = portForRoot(path.sep, service, {})
+    const variable = specFor(service).env
+    const root = findCheckoutRoot(appDir)
+    const port = portForRoot(root, service, env)
+    if (env[variable]) return `port ${port}, from ${variable} (${main} in a main checkout without it)`
+    if (port !== main) return `port ${port}, derived for this linked worktree (${main} in a main checkout)`
+    return `port ${port}, the slot's default in a main checkout`
+}
+
 // The `gitdir:` line `git worktree add` writes into a linked worktree's `.git` file: a directory under the main
 // repository's `.git/worktrees/`.
 const LINKED_GITDIR = /^gitdir:\s*(.+?)\s*$/m

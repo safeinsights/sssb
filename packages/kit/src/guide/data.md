@@ -35,8 +35,8 @@ Read this before writing a query, a migration, a table, a database role or funct
 - Work that only reads may say so: `db.withTenant(tenantId, fn, { readOnly: true })`. On the RDS Data API each of its
   statements is then one HTTPS call, where a transaction adds three (a few kinds are read in a transaction all the same),
   so use it for a read on a person's path; `keysetPage` and the bell do. On every engine a statement that opens as
-  something other than a read, or a raw `select set_config(`, is refused before it is sent (`NotAReadError`), and the database
-  refuses any other write or row lock. Its statements stand alone, so start independent ones together with `Promise.all`,
+  something other than a read, or a raw `select set_config(`, is refused before it is sent, and the database
+  refuses any other write or row lock (each error's `code` is `25006`, which a test can match). Its statements stand alone, so start independent ones together with `Promise.all`,
   and count on nothing one leaves for the next: no setting, no advisory lock (lost as soon as it is taken), no shared
   `now()`. A read that is audited, that must see your own write or that holds a lock stays in an ordinary `withTenant`.
   Reads that must agree with each other go in one statement: in an ordinary `withTenant` too, each statement sees what has
@@ -50,6 +50,10 @@ Read this before writing a query, a migration, a table, a database role or funct
   `orderBy` column per route, never from the client. The page is read-only, so its `build` neither writes nor locks. `orderBy` is optional for a table with a `created_at` and required
   for one without (one whose time column has another name); when you pass it, type `build`'s parameter
   (`(trx: Transaction<DB>) => …`) so TypeScript reads the table before it checks the column.
+- A paged table needs an index on what the page reads: `(tenant_id, org_id, created_at desc, id desc)`, the order column
+  in `created_at`'s place where `orderBy` names another, plus any column the list always filters by ahead of it. Create
+  it with the table (`1002_items_keyset_index.ts` adds the generated app's). Without it every page scans the team's whole
+  list, and no gate says so.
 - The keyset's order column is a NOT NULL `timestamptz` (`created_at` unless `orderBy` names another). A list in the
   order of a date of your own (a visit's day) keeps a `timestamptz` column for it, written with the date (its midnight
   UTC, say), and orders by that; ordering by `created_at` instead lists by when rows were written, not by that date.

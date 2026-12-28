@@ -29,8 +29,31 @@ import { resolveAppsKit, resolveFromApp } from './kit.js'
 /** @param {string[] | undefined} list @param {string[]} add */
 const union = (list, add) => [...new Set([...(list ?? []), ...add])]
 
+/**
+ * Says, once, that a `next build` is serving fake adapters (`DEMO_MODE=1` or `E2E_BUILD=1`), and marks the environment
+ * so the framework's registry stays quiet in the build's workers, which would each say it again (safeinsights/sssb#1272).
+ * The words are the registry's (`@sssb/kit`'s adapters/index.ts), which says them in every server, and in a build this
+ * did not speak for: nothing here can silence a warning that was not printed. A test holds the two copies to each other.
+ */
+function sayFakeAdaptersOnce() {
+    const building = process.argv[2] === 'build' && /[\\/]next(\.js)?$/.test(process.argv[1] ?? '')
+    if (!building || process.env.SSSB_FAKE_ADAPTERS_SAID === '1' || process.env.APP_MODE === 'real') return
+    const bypass = process.env.DEMO_MODE === '1' ? 'DEMO_MODE=1' : process.env.E2E_BUILD === '1' ? 'E2E_BUILD=1' : null
+    if (bypass === null) return
+    console.warn(
+        `\n${'!'.repeat(80)}\n` +
+            `FAKE ADAPTERS IN A PRODUCTION BUILD — bypass active: ${bypass}\n` +
+            `Sign-in is passwordless person switching; there is no real authentication.\n` +
+            `This is correct for a demo build or the e2e suite. If this is a real deployment,\n` +
+            `stop it now and set APP_MODE=real.\n` +
+            `${'!'.repeat(80)}\n`,
+    )
+    process.env.SSSB_FAKE_ADAPTERS_SAID = '1'
+}
+
 /** @type {import('./next.d.ts').withSssb} */
 export function withSssb(nextConfig = {}, { appDir = process.cwd() } = {}) {
+    sayFakeAdaptersOnce()
     // Real paths on both ends: the request config comes back as a real path (the shared check returns one), so the
     // app's directory must be one too, or a checkout behind a symlink (macOS's /tmp, a symlinked home or worktree)
     // gets a relative path that climbs out of one spelling and back in through the other, and a module graph that

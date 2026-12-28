@@ -14,7 +14,9 @@ and a create (after `pnpm exec sssb remove-items`, read it at
 your project's Claude Code settings pin the `sssb` marketplace to). A new entity, with its table, is `/sssb:new-entity` first.
 
 1. **Who may do it** is a rule on the entity's subject in `src/app-config/abilities.ts`, granted through the `sameOrg`
-   you are handed, never by a role alone. A new action or a new kind of person is a rule and a case in its test (create
+   you are handed, never by a role alone. A rule for the team's admins and staff is
+   `canManageOrg(actor.role) && !actor.restricted && sameOrg(subject)` (`canManageOrg`, `@sssb/kit/core/roles`), under the
+   `manage` action. A new action or a new kind of person is a rule and a case in its test (create
    `src/app-config/abilities.test.ts` if the app has none); everything is denied unless a rule allows it.
 2. **The route**, `src/app/api/<name>/route.ts` (and `src/app/api/<name>/[id]/route.ts` for one record). Every exported
    handler, a read as much as a write, is `return withPortErrors(request, async () => { … })` (from
@@ -41,9 +43,13 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
       factor after `authorize`, as the guide's `second-factor` topic says;
     - a read that is genuinely public (no org data) instead names an exemption, with its reason and a `reads-only` gate,
       in the app's `authz-exemptions.mjs`.
-3. **The page**, if any: `src/app/[locale]/(protected)/<name>/page.tsx`, a thin wrapper that sends a person
+3. **The page**, if any: `src/app/[locale]/(protected)/<name>/page.tsx`, or for one record
+   `src/app/[locale]/(protected)/<name>/[id]/page.tsx`. It is a thin wrapper that sends a person
    `canInActiveOrg` refuses elsewhere, authorizes before it reads anything (a page is a read), renders a
-   router-agnostic screen from `src/components/`, and hands it the data. A link to it goes in the frame's nav. Copy
+   router-agnostic screen from `src/components/`, and hands it the data. A record that is not there, or an `[id]` that is
+   not a UUID, is Next's `notFound()`: `requireUuidParam` is for routes, and a page has nothing to
+   turn what it throws into a 404. A link to a list page goes in the frame's nav (`tests/page-frame.ts` pins the nav's
+   links, so add it there); a link to one record's page goes on its row in the list. Copy
    goes in every locale's catalog (`messages/<locale>.json`) under the app's namespace, listed in `APP_NAMESPACES`
    (`src/app-config/messages.ts`). A page of the signed-in frame gets its twin in the static demo through `DemoShell`'s
    `appRoute` (`src/demo-static/app.tsx`; read the route with `matchHashRoute`, `@sssb/kit/demo-static/hash-route`).

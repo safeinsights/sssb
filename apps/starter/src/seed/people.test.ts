@@ -30,6 +30,14 @@ describe('tests/people.ts', () => {
         },
     )
 
+    test('teamAdmin invites in English, so the team spec finds the link it follows under /en/', () => {
+        expect(
+            people.find((p) => p.id === seedPeople.teamAdmin.id)?.locale,
+            `tests/people.ts: ${seedPeople.teamAdmin.id} (teamAdmin) needs the locale en: an invitation's link is in its ` +
+                "inviter's locale, and tests/e2e/team.spec.ts waits for /en/accept-invite",
+        ).toBe('en')
+    })
+
     test("the roles are three different people, the other tenant's admin in a tenant of their own", () => {
         const { teamAdmin, member, otherTenantAdmin } = seedPeople
         expect(new Set([teamAdmin.id, member.id, otherTenantAdmin.id]).size).toBe(3)

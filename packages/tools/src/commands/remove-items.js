@@ -30,7 +30,7 @@
 // that is not there is named, with what is wrong, and NOTHING is written. Adopter-written code is never deleted silently.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { takeAppDir, takeFlag, UsageError } from '../app.js'
+import { takeAppDir, takeFlag, UsageError, workspaceRootOf } from '../app.js'
 import { applyFilePatch, parsePatch } from '../remove-items/exact-patch.js'
 
 const USAGE = 'usage: sssb remove-items [--app <dir>] [--drop-migrations] [--dry-run]'
@@ -45,6 +45,12 @@ const TOOLS = JSON.parse(readFileSync(new URL('../../package.json', import.meta.
 const BY_HAND = `${String(TOOLS.repository.url)
     .replace(/^git\+/, '')
     .replace(/\.git$/, '')}/blob/v${TOOLS.version}/docs/adopting-reference.md`
+
+/**
+ * How the paragraph about the Items example opens in the README `@sssb/create` writes at the workspace root. This command
+ * changes the app only, so it names the paragraph, where it is still there, rather than leaving it to be found by grep.
+ */
+export const README_ITEMS_OPENING = 'The app starts with one worked example, an Items list'
 
 /** @param {string} name */
 const patchFile = (name) => readFileSync(new URL(`../remove-items/${name}.patch`, import.meta.url), 'utf8')
@@ -63,7 +69,7 @@ export async function run(args) {
                 "namespace, the dashboard's and the static demo's card, the specs that name Items).",
                 '',
                 '  --drop-migrations  also remove 1001_items, 1002_items_keyset_index, the table type and its RLS proofs. For an app whose',
-                '                     database has never run them: delete the local `.data` after. A database that ran a migration',
+                "                     database has never run them: delete the app's `.data` after. A database that ran a migration",
                 '                     records it, and the migrator refuses to start when it is gone from the code, so without this flag',
                 '                     they stay, registered, and the app stays green.',
                 '  --dry-run          say what would change, and change nothing.',
@@ -166,6 +172,14 @@ export async function run(args) {
     // is gone a leftover validator fails typecheck on a module that no longer exists. It is generated, ignored by git, and
     // written again by the next `pnpm dev`.
     rmSync(path.join(appDir, '.next/dev/types'), { recursive: true, force: true })
+    // Named from the workspace's root: a workspace also has a `.data` of its own there, which is not the app's.
+    const root = workspaceAbove(appDir)
+    const data =
+        root === appDir
+            ? `${path.join(where, '.data')}`
+            : `${path.relative(root, path.join(appDir, '.data'))} from the workspace root (not a \`.data\` at the root itself)`
+    const readme = path.join(root, 'README.md')
+    const readmeSaysItems = existsSync(readme) && readFileSync(readme, 'utf8').includes(README_ITEMS_OPENING)
     console.log(
         [
             `sssb remove-items: took the Items slice out of ${where}.`,
@@ -174,8 +188,8 @@ export async function run(args) {
             ...(drop
                 ? [
                       'The migrations and the table are gone too. This is only safe for a database that never ran 1001_items: delete the',
-                      `local data directory (${path.join(where, '.data')}) so the dev database starts from the new migration list, and number your`,
-                      'first table 1001, as an app with no migrations does.',
+                      `app's local data directory, ${data}, so the dev database starts from the new migration list, and number`,
+                      'your first table 1001, as an app with no migrations does.',
                   ]
                 : [
                       'The database half stayed: 1001_items, 1002_items_keyset_index, the `items` table type and its RLS proofs. A database',
@@ -183,10 +197,30 @@ export async function run(args) {
                       'restore the app and run `sssb remove-items --drop-migrations` instead: the two halves are one choice, made once.',
                   ]),
             '',
+            ...(readmeSaysItems
+                ? [
+                      `The workspace's README.md still describes the Items list: take out the paragraph that opens`,
+                      `"${README_ITEMS_OPENING}".`,
+                      '',
+                  ]
+                : []),
             'Then run `pnpm verify`.',
         ].join('\n'),
     )
     return 0
+}
+
+/**
+ * The workspace `appDir` is in, or `appDir` itself where it is in none: asked after the files are written, so it
+ * must not throw.
+ * @param {string} appDir
+ */
+function workspaceAbove(appDir) {
+    try {
+        return workspaceRootOf(appDir)
+    } catch {
+        return appDir
+    }
 }
 
 /**
