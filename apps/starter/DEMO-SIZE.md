@@ -7,8 +7,8 @@ holds no number, and says what to look at first when the gate goes red.
 
 ## What this number is for
 
-The starter ships it roomy on purpose, sized for an app's own screens and not as a pacing gate: about 100 KB of
-room for your own screens over what the starter's demo measures, before it asks anything of you. It still fails on
+The starter ships it sized for an app's own screens and not as a pacing gate: room for your own screens over what the
+starter's demo measures, which `pnpm check:demo-size` prints as headroom, before it asks anything of you. It still fails on
 gross bloat, and on the pruning of Mantine's stylesheet stopping: the number sits below what the starter's demo
 measures with that pruning taken out (the history below has the numbers). Bloat in the framework of any size shows up
 in SSSB's showcase first, which is why this one can be roomy. If you want a pacing gate, set the number to what your

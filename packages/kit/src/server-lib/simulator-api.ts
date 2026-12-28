@@ -49,6 +49,7 @@ import type { Person, PersonSighting } from '../components/simulator/people-app'
 import type { FeatureFlag, Snapshot, SnapshotAgreement } from '../components/simulator/snapshots-app'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
 import { isLocale } from '../core/locale'
+import { computeNextRunAt, parseScheduleSpec } from '../core/schedules'
 import { WORLD_START_NAME_PATTERN } from '../core/presets'
 import { sameOriginPath } from '../core/same-origin-path'
 import { WEBHOOK_SIGNATURE_HEADER } from '../core/webhook-signing'
@@ -58,6 +59,7 @@ import { listOrgsForWorld } from '../db/org-lookup'
 import { runPersonalDataTick } from './personal-data-tick'
 import { notifyRetryEnd, tickPersonalDataDeps } from './scheduled-tick'
 import { listSchedulesForWorld, runDueSchedules } from '../db/schedules'
+import { allTenantIds } from '../db/tenant-lookup'
 import { listDeliveriesForWorld, listEndpointsForWorld, runDueDeliveries } from '../db/webhooks'
 import { inboundHandlers } from '../inbound-email/handlers'
 import { intakeInboundEmail } from '../inbound-email/intake'
@@ -578,12 +580,41 @@ async function runDueAtWorldNow() {
     }
 }
 
+/**
+ * After a clock reset: an Advance moved every fired schedule's next run ahead with the world, where the real clock would
+ * not reach it for as long, so each enabled one due later than its next slot after `now` is pulled back to that slot
+ * (safeinsights/sssb#1339). None is moved later, so one already due stays due, and a spec that does not parse is left.
+ */
+async function rewindSchedules(now: Date): Promise<void> {
+    for (const { id: tenantId } of await allTenantIds(db)) {
+        await db.withTenant(tenantId, async (trx) => {
+            const ahead = await trx
+                .selectFrom('job_schedules')
+                .select(['id', 'spec', 'next_run_at'])
+                .where('enabled', '=', true)
+                .where('next_run_at', '>', now)
+                .execute()
+            for (const { id, spec, next_run_at } of ahead) {
+                let next: Date
+                try {
+                    next = computeNextRunAt(parseScheduleSpec(spec), now)
+                } catch {
+                    continue
+                }
+                if (next >= new Date(next_run_at)) continue
+                await trx.updateTable('job_schedules').set({ next_run_at: next }).where('id', '=', id).execute()
+            }
+        })
+    }
+}
+
 /** POST `clock` `{ action: 'advance', deltaMs }` or `{ action: 'reset' }`, then runs what is due. */
 async function clock(request: Request): Promise<Response> {
     const body = await jsonObject(request)
     if (!body) return badRequest('invalid-payload')
     if (body['action'] === 'reset') {
         resetClock()
+        await rewindSchedules(worldNow())
     } else if (body['action'] === 'advance') {
         const deltaMs = body['deltaMs']
         if (typeof deltaMs !== 'number' || !Number.isFinite(deltaMs) || deltaMs <= 0 || deltaMs > MAX_ADVANCE_MS) {

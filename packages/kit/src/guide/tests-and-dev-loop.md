@@ -11,6 +11,8 @@ Read this before writing tests, running the app in development, or ticking sched
   file sits in. Where a check that sets its own timeout (`rls-pglite`, `migration-order`, `app-roles`, `personal-data`,
   `demo-presets`) times out on a slow or loaded machine, raise the suite's `timeoutMs` (the least time each of those tests gets, in
   milliseconds; every other check keeps your Vitest `testTimeout`) rather than opting the check out.
+- A generated app's specs and tests name the seed's people and tenants only through `tests/people.ts`:
+  `src/seed/people.test.ts` fails one that writes an id, name or address, so add a role there.
 - A unit test runs over the simulated database, the app's own migrations and seed in it, in a directory of its own:
 
     ```ts

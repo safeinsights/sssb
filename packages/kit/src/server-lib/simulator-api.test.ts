@@ -408,6 +408,60 @@ describe('jobs and the clock', () => {
         expect(await (await call('schedules/run-due', { json: {} })).json()).toMatchObject({ ok: true, spawned: 0 })
     })
 
+    // safeinsights/sssb#1339: the schedule an advance moved ahead would otherwise wait out the advance again.
+    test('a reset pulls each schedule an advance moved back to its next slot, and leaves a due one due', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const db = fakeDb.getDb()
+        const tenant = await db
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        const org = await db
+            .selectFrom('organizations')
+            .select('id')
+            .where('tenant_id', '=', tenant.id)
+            .where('slug', '=', 'depot')
+            .executeTakeFirstOrThrow()
+        const add = (kind: string, spec: unknown, next: Date) =>
+            fakeDb.withTenant(tenant.id, (trx) =>
+                trx
+                    .insertInto('job_schedules')
+                    .values({ tenant_id: tenant.id, org_id: org.id, kind, spec, next_run_at: next, created_by: 'seed' })
+                    .returning('id')
+                    .executeTakeFirstOrThrow(),
+            )
+        const DAY = 86_400_000
+        const daily = { type: 'daily', atUtcHour: 2, atUtcMinute: 0 }
+        const ahead = await add('export-dockets', daily, new Date(Date.now() + 90 * DAY))
+        const unread = await add('sweep-dockets', { type: 'nightly' }, new Date(Date.now() + 90 * DAY))
+        const due = new Date(Date.now() - DAY)
+        const late = await add('flaky-dockets', daily, due)
+
+        expect((await call('clock', { json: { action: 'reset' } })).status).toBe(200)
+
+        const next = async (id: string) =>
+            new Date(
+                (
+                    await fakeDb.withTenant(tenant.id, (trx) =>
+                        trx
+                            .selectFrom('job_schedules')
+                            .select('next_run_at')
+                            .where('id', '=', id)
+                            .executeTakeFirstOrThrow(),
+                    )
+                ).next_run_at,
+            ).getTime()
+        expect(await next(ahead.id)).toBeLessThanOrEqual(Date.now() + DAY)
+        expect(await next(ahead.id)).toBeGreaterThan(Date.now())
+        expect(await next(unread.id)).toBeGreaterThan(Date.now() + 89 * DAY)
+        // The due one fired when the reset ran what is due, from its own slot.
+        expect(await next(late.id)).toBeGreaterThan(Date.now())
+        await fakeDb.withTenant(tenant.id, (trx) =>
+            trx.deleteFrom('job_schedules').where('id', 'in', [ahead.id, unread.id, late.id]).execute(),
+        )
+    })
+
     // safeinsights/sssb#135 through this host, which is what the Simulator moves time with since it took over the clock
     // and run-due routes: moving the clock past a failed attempt's backoff starts its next attempt.
     test("moving the clock past a failed attempt's backoff starts its next attempt, and run-due alone does not", async () => {

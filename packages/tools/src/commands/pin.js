@@ -14,8 +14,10 @@
 //   - A `.claude/settings.json` that is missing is not a refusal, as it is not one for doctor: a workspace whose people do
 //     not use Claude Code has no plugin and so no second pin. Its workflow pin is raised and the run says so.
 //
+// What is a pin or a floor is read from the workflow's parsed YAML (workflow-yaml.js), so a line of a script is neither.
 // The edit is made on the file's text, so what else is in the file, its formatting included, is untouched. The pin is a
-// commit's SHA, never the release's tag, which can be moved (ADR-0014 part 7).
+// commit's SHA, never the release's tag, which can be moved (ADR-0014 part 7). Everything printed goes through
+// `printable`: names and refs come out of the workspace's files.
 //
 // It also raises the secret scan's floor (`SSSB_TOOLS_FLOOR`, the lowest `@sssb/tools` the generated `secret-scan` job
 // runs `sssb check-gitleaks` from; safeinsights/sssb#1114) to the lower bound of the root `package.json`'s `@sssb/tools`
@@ -34,6 +36,7 @@ import {
     stampedCommit,
     WORKFLOW_USES,
 } from './doctor-checks.js'
+import { readWorkflowYaml, unboundJobs } from './workflow-yaml.js'
 import {
     nameWord,
     pluginUpdateCommands,
@@ -64,49 +67,60 @@ function withVersionComment(rest, version) {
 }
 
 /**
- * The workflow files' pins of `repository`'s reusable workflows, moved to `commit`.
+ * The workflow files' pins of `repository`'s reusable workflows, moved to `commit`: each job's `uses:` as the YAML reads
+ * it, rewritten on its line. A call this cannot rewrite, and a file that holds a pin's line and is not YAML, are
+ * refusals.
  * @param {SourceFile[]} workflows
  * @param {string} repository `owner/name`, lowercased
  * @param {string} commit
  * @param {string} version the kit's, for a comment that names it
- * @returns {Edited[]}
+ * @returns {{ edited: Edited[], refusals: string[] }}
  */
 function raiseWorkflowPins(workflows, repository, commit, version) {
     /** @type {Edited[]} */
     const edited = []
+    /** @type {string[]} */
+    const refusals = []
+    const pins = (/** @type {string} */ line) => WORKFLOW_USES.exec(line)?.[2]?.toLowerCase() === repository
     for (const { file, text } of workflows) {
+        const lines = text.split('\n')
+        const read = readWorkflowYaml(text)
+        if (read === null) {
+            if (lines.some(pins)) refusals.push(`${file} is not YAML this command can read, so it holds no pin to edit`)
+            continue
+        }
         /** @type {Change[]} */
         const changes = []
-        const lines = text.split('\n').map((line, index) => {
+        for (const call of read.calls) {
+            if (call.repository !== repository) continue
+            const line = /** @type {string} */ (lines[call.line - 1])
             const match = WORKFLOW_USES.exec(line)
-            if (match?.[2]?.toLowerCase() !== repository) return line
+            if (match === null || !pins(line) || match[4] !== call.ref) {
+                refusals.push(
+                    `${file}:${call.line}: the call of ${repository}'s ${call.workflow} is not written as ` +
+                        '`uses: <owner>/<name>/<workflow>@<ref>` on one line, which is what this command edits',
+                )
+                continue
+            }
             const [, prefix = '', , workflow = '', ref = '', rest = ''] = match
             const next = `${prefix}${commit}${withVersionComment(rest, version)}`
             changes.push({
                 file,
-                line: index + 1,
+                line: call.line,
                 what: workflow,
                 from: ref,
                 to: commit,
                 ...(ref === commit && next !== line ? { comment: true } : {}),
             })
-            return next
-        })
+            lines[call.line - 1] = next
+        }
         if (changes.length > 0) edited.push({ file, text: lines.join('\n'), changes })
     }
-    return edited
+    return { edited, refusals }
 }
 
 /** A `SSSB_TOOLS_FLOOR: x.y.z` line in a workflow's `env`: 1 up to the version, 2 the version, 3 what follows it. */
 const FLOOR_LINE = /^(\s*SSSB_TOOLS_FLOOR:[ \t]*['"]?)(\d{1,9}\.\d{1,9}\.\d{1,9})(['"]?[ \t]*(?:#.*)?\r?)$/
-
-/**
- * A line that declares the floor as a key, which `FLOOR_LINE` may still fail to read (a flow map, a space before the
- * colon, a placeholder). The step's own script names the variable too (`$SSSB_TOOLS_FLOOR`, its messages, `${...:?}`),
- * and those lines declare nothing: a key starts its line (after a list's dash), or sits in a flow map that opens the
- * line or its value.
- */
-const FLOOR_KEY = /^\s*(?:-\s+)?(?:(?:[\w-]+:\s*)?\{(?:[^}]*,)?\s*)?['"]?SSSB_TOOLS_FLOOR['"]?[ \t]*:/
 
 /** What the floor is called in the run's output. */
 const FLOOR = "SSSB_TOOLS_FLOOR (the secret scan's @sssb/tools floor)"
@@ -137,25 +151,34 @@ export function lowerBoundOf(toolsSpec) {
 }
 
 /**
- * Every line of a workflow that declares the floor: `floor` its version when the line is one `sssb pin` can edit, else
- * null (`text` is the line, for a message).
+ * Every line of a workflow that declares the floor, a `SSSB_TOOLS_FLOOR` key of an `env` map in the parsed YAML:
+ * `floor` its version when the line is one `sssb pin` can edit, else null (`text` is the line, for a message). None for
+ * a file that is not YAML.
  * @param {string} text
  * @returns {{ line: number, floor: string | null, text: string }[]}
  */
 export function floorLines(text) {
-    /** @returns {{ line: number, floor: string | null, text: string }[]} */
-    const read = (/** @type {string} */ line, /** @type {number} */ index) => {
-        const match = FLOOR_LINE.exec(line)
-        if (match) return [{ line: index + 1, floor: /** @type {string} */ (match[2]), text: line.trim() }]
-        return FLOOR_KEY.test(line) && !/^\s*#/.test(line) ? [{ line: index + 1, floor: null, text: line.trim() }] : []
-    }
-    return text.split('\n').flatMap(read)
+    const lines = text.split('\n')
+    return (readWorkflowYaml(text)?.floorKeys ?? []).map((number) => {
+        const line = /** @type {string} */ (lines[number - 1])
+        return { line: number, floor: FLOOR_LINE.exec(line)?.[2] ?? null, text: line.trim() }
+    })
 }
 
 /** What a workflow that runs the check with no floor is told to do, by `sssb pin` and `sssb doctor`. */
 export const NO_FLOOR_ADVICE =
     "replace that step with the one in SSSB's 0.40.0 release notes, its env and the script lines that read it (an env " +
     'alone checks nothing), so a pull request cannot run the check from an older @sssb/tools'
+
+/**
+ * What `sssb pin` and `sssb doctor` both say of a job that runs the check with no floor to hold it.
+ * @param {string} file
+ * @param {{ job: string, why: 'none' | 'unread' | 'assigned' }} job
+ */
+export const unboundJobNote = (file, { job, why }) =>
+    `${file} (job ${printable(job)}) runs sssb check-gitleaks ` +
+    (why === 'none' ? 'with no SSSB_TOOLS_FLOOR' : 'and no step of it reads SSSB_TOOLS_FLOOR') +
+    `: ${NO_FLOOR_ADVICE}`
 
 /**
  * -1, 0 or 1 as `a` is below, at or above `b`, both `x.y.z`.
@@ -184,13 +207,11 @@ export function raiseFloors(workflows, toolsSpec) {
     const changes = new Map()
     /** @type {string[]} */
     const notes = []
-    let found = false
     for (const { file, text } of workflows) {
         /** @type {Change[]} */
         const here = []
         const lines = text.split('\n')
         for (const { line: number, floor, text: written } of floorLines(text)) {
-            found = true
             const where = `${file}:${number}`
             if (floor === null) {
                 notes.push(
@@ -224,8 +245,13 @@ export function raiseFloors(workflows, toolsSpec) {
             changes.set(file, here)
         }
     }
-    if (!found && workflows.some(({ text }) => text.includes('check-gitleaks')))
-        notes.push(`no ${FLOOR} in .github/workflows, though a workflow runs sssb check-gitleaks: ${NO_FLOOR_ADVICE}`)
+    for (const { file, text } of workflows) {
+        if (!text.includes('check-gitleaks') && !text.includes('SSSB_TOOLS_FLOOR')) continue
+        const read = readWorkflowYaml(text)
+        if (read === null) notes.push(`${file}: not YAML this command can read, so ${FLOOR} was not looked for`)
+        // The jobs doctor calls unfloored; one whose script sets the name is its "not checked", and nothing to replace.
+        for (const job of unboundJobs(read?.value)) if (job.why !== 'assigned') notes.push(unboundJobNote(file, job))
+    }
     return { texts, changes, notes }
 }
 
@@ -402,12 +428,13 @@ export function planPins({ commit, version, repository, workflows, settings, too
             : raiseFloors(workflows, toolsSpec)
     /** @type {string[]} */
     const notes = [...floors.notes]
-    const pinned = raiseWorkflowPins(
+    const { edited: pinned, refusals: unedited } = raiseWorkflowPins(
         workflows.map(({ file, text }) => ({ file, text: floors.texts.get(file) ?? text })),
         repository,
         commit,
         version,
     )
+    refusals.push(...unedited)
     /** @type {Edited[]} */
     const files = workflows.flatMap(({ file }) => {
         const pins = pinned.find((edited) => edited.file === file)
@@ -415,7 +442,7 @@ export function planPins({ commit, version, repository, workflows, settings, too
         if (!pins && floor.length === 0) return []
         return [{ file, text: pins?.text ?? floors.texts.get(file), changes: [...floor, ...(pins?.changes ?? [])] }]
     })
-    if (pinned.length === 0)
+    if (pinned.length === 0 && unedited.length === 0)
         refusals.push(
             `no workflow under .github/workflows calls a reusable workflow of ${repository}, so there is no workflow pin to raise`,
         )
@@ -498,9 +525,9 @@ function pluginAdvice(settings, marketplaces, repository, commit) {
         'Then each person updates their installed plugin, from this workspace, and restarts Claude Code:',
         ...commands.map((command) => `  ${command}`),
         '`claude plugin marketplace add` moves the marketplace to that commit: without it the update can answer that the ' +
-            'old one is already the latest. Where `claude plugin list` shows an install at user scope, end its `plugin ' +
-            `update\` with \`--scope user\`: ${USER_SCOPE_NOTE}. ${REFUSED_ADD_NOTE}. \`pnpm exec sssb doctor\` says ` +
-            'if a plugin is still behind.',
+            'old one is already the latest. End each `plugin update` with the scope `claude plugin list` shows for the ' +
+            `install, such as \`--scope user\` (${USER_SCOPE_NOTE}). ${REFUSED_ADD_NOTE}. \`pnpm exec sssb doctor\` ` +
+            'says if a plugin is still behind.',
     ]
 }
 
@@ -571,7 +598,7 @@ export async function run(args) {
         throw new UsageError(
             [
                 `sssb pin: not raising any pin, because the workspace's files are not what this command edits (${kit}, release commit ${commit}):`,
-                ...plan.refusals.map((refusal) => `  ${refusal}`),
+                ...plan.refusals.map((refusal) => `  ${printable(refusal)}`),
                 "Nothing was changed. Edit the pins by hand, as the release notes say, and raise the secret scan's " +
                     "SSSB_TOOLS_FLOOR to the lower bound of package.json's @sssb/tools range, or put the files back in " +
                     'the shape `sssb doctor` reads, then run this again',
@@ -579,7 +606,8 @@ export async function run(args) {
         )
     }
 
-    console.log(`sssb pin: ${kit}, release commit ${commit}`)
+    const say = (/** @type {string} */ line) => console.log(printable(line))
+    say(`sssb pin: ${kit}, release commit ${commit}`)
     const before = new Map(
         [...workflows, ...(settingsText === null ? [] : [{ file: SETTINGS, text: settingsText }])].map((f) => [
             f.file,
@@ -597,41 +625,40 @@ export async function run(args) {
             const where = `${file}${change.line === undefined ? '' : `:${change.line}`} (${change.what})`
             const was = change.from === null ? 'no ref' : change.from
             if (change.floor) {
-                if (change.from === change.to) console.log(`  ${where}: already ${change.to}`)
+                if (change.from === change.to) say(`  ${where}: already ${change.to}`)
                 else {
-                    console.log(`  ${where}: ${was} -> ${change.to}`)
+                    say(`  ${where}: ${was} -> ${change.to}`)
                     floorRaised = change.to
                 }
             } else if (change.comment) {
-                console.log(`  ${where}: already ${change.to}; the version in its comment is now ${version}`)
+                say(`  ${where}: already ${change.to}; the version in its comment is now ${version}`)
                 moved++
-            } else if (change.from === change.to) console.log(`  ${where}: already ${change.to}`)
+            } else if (change.from === change.to) say(`  ${where}: already ${change.to}`)
             else {
-                console.log(`  ${where}: ${was} -> ${change.to}`)
+                say(`  ${where}: ${was} -> ${change.to}`)
                 moved++
             }
             if (change.what.startsWith('marketplace ')) marketplaces.push(change.what.slice('marketplace '.length))
         }
         if (changed) writeFileSync(path.join(root, ...file.split('/')), text)
     }
-    for (const note of plan.notes) console.log(`  ${note}`)
+    for (const note of plan.notes) say(`  ${note}`)
     if (floorRaised !== null)
-        console.log(
+        say(
             `Raised the secret scan's floor to @sssb/tools ${floorRaised}: a pull request that lowers the range below it ` +
                 'fails secret-scan.',
         )
     if (moved === 0)
-        console.log(
+        say(
             floorRaised === null
                 ? 'Every pin was already the release commit: nothing changed.'
                 : 'Every pin was already the release commit. Review the diff, then commit it with the package versions.',
         )
     else {
-        console.log(`Raised ${moved} pin(s) to ${commit}. Review the diff, then commit it with the package versions.`)
+        say(`Raised ${moved} pin(s) to ${commit}. Review the diff, then commit it with the package versions.`)
         const raised = plan.files.find(({ file }) => file === SETTINGS)
         if (raised !== undefined && marketplaces.length > 0)
-            for (const line of pluginAdvice(raised.text, [...new Set(marketplaces)], repository, commit))
-                console.log(line)
+            for (const line of pluginAdvice(raised.text, [...new Set(marketplaces)], repository, commit)) say(line)
     }
     return 0
 }

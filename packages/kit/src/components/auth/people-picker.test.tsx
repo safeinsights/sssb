@@ -201,6 +201,31 @@ describe('PeoplePicker, two picks in flight', () => {
     })
 })
 
+describe('PeoplePicker, what tells two people apart', () => {
+    const meta = async (teamName?: string) => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={enFramework}>
+                    <MantineProvider>
+                        <PeoplePicker people={[{ ...people[0]!, teamName }]} onPick={() => {}} />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => root.unmount())
+        return container.querySelector('[data-testid="person-p1"]')!.textContent
+    }
+
+    it('names their team where it is given, and only the role and tenant where not', async () => {
+        expect(await meta('Depot')).toContain('owner · Depot · Harbor')
+        expect(await meta()).toContain('owner · Harbor')
+    })
+})
+
 describe('pickerChallenge', () => {
     it("reads a dev sign-in route's challenge, keeping only the factors the picker takes a code for", () => {
         expect(
