@@ -2,7 +2,7 @@
     "rows": [
         {
             "id": "auth-dev",
-            "what": "Managed-auth **development** instance + keys"
+            "what": "Managed-auth **development** instance + keys. Where the app is served under a live Clerk instance's domain, open it in a browser signed in to the live one"
         },
         {
             "id": "auth-tenancy",
