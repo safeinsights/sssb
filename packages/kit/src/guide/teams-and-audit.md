@@ -13,12 +13,12 @@ Read this before touching team management, member roles, or anything that shows 
   per-subject rules (all but the few SSSB keeps for a person alone, their own personal tokens and the copy of their
   data), so a customer placed there is an operator and no rule's denial can be seen from it. Its powers stop at its
   tenant: operators in one tenant act in no other. The match is on the slug alone, so a team with that slug in any
-  tenant is that tenant's operator team, and no customer's team may take it. Keep the seed's slugs unique across its
-  tenants: the simulated sign-in and `findOrg` look a team up by slug alone, and `operator-team` judges only the first. Where every tenant is a customer's, which
+  tenant is that tenant's operator team, and no customer's team may take it. Where every tenant is a customer's, which
   tenant your operators sit in (and whether another needs a team of its own) is a product decision: ask its owner.
   The conformance suite's `operator-team` check fails a slug that names no seed team, or a seed team nobody has
   standing in or can act in; it passes under a fixed org source, where there are no operators, and an app that wants no operator
-  team opts out with its reason.
+  team opts out with its reason. Keep the seed's slugs unique across its tenants: the simulated sign-in and the seed's
+  `findOrg` look a team up by slug alone, and the check judges only the first team of that slug.
 - Team management is the kit's. Mount its handlers, one line each, from
   `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
     - `invites/route.ts`: `inviteToTeamPOST` as POST;

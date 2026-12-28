@@ -142,7 +142,7 @@ export async function runAuditRetention(
                 raw,
                 tenant.id,
                 { cutoff, limit: batch },
-                // One statement for every org, so a batch over many teams writes its rows in one round trip. Only where
+                // One call for every org, a statement for each 200, so a batch over many teams takes few round trips. Only where
                 // something besides the purge's own earlier rows went: otherwise each purge row, aging out, would write
                 // the next, and the team's trail would keep one per period forever.
                 (trx, byOrg) =>

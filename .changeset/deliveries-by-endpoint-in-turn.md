@@ -12,4 +12,4 @@
 endpoint they were for. So after one team queued 2,000 events, an event for another team of the tenant waited until the
 backlog was nearly gone. The tick now takes a tenant's endpoints in turn, one delivery from each before a second from
 any. A slow endpoint of a team no longer holds up the team's other endpoints either. Of one endpoint's deliveries the
-oldest due are still taken first, tenants still take turns with each other, and the retries' delays are as they were.
+oldest due are still the ones a tick picks from, in no fixed order among them, tenants still take turns with each other, and the retries' delays are as they were.

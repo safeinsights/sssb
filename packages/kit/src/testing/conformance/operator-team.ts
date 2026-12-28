@@ -90,9 +90,10 @@ export function operatorTeamProblem(slug: string, world: SeedTeams & { singleTen
         }
         const named = [...new Set(world.organizations.map((org) => org.slug))].join(', ') || 'none'
         return (
-            `${SLUG_FILE} is '${slug}', which names no team of ${SEED}, so the app has no operators. Name your ` +
-            `operators' team there (the seed's teams: ${named}), or add a team of that slug to the seed's ` +
-            `organizations with a person in it. ${OPT_OUT}`
+            `${SLUG_FILE} is '${slug}', which names no team of ${SEED}, so the app has no operators. If that is ` +
+            `your operators' organization, add a team of that slug to the seed's organizations with a person in it; ` +
+            `if not, name your operators' team there (the seed's teams: ${named}). Never a customer's team: everyone ` +
+            `with standing in it would manage everything in its tenant. ${OPT_OUT}`
         )
     }
     const served = world.tenants.some((t) => t.slug === world.singleTenant) ? world.singleTenant : null
