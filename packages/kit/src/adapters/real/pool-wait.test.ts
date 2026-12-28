@@ -106,6 +106,23 @@ describe('limitedPool', () => {
         expect(third!.now).toMatchObject(full)
     })
 
+    it('refuses nobody behind a slow connection on a pool that has been used before', async () => {
+        const { hand, limited } = make()
+        for (let i = 0; i < 2; i++) {
+            const used = limited.connect()
+            hand.made()
+            ;(await used).release()
+        }
+        // Both idled out, and the database has paused since.
+        hand.totalCount = 0
+        const next = watch(limited.connect())
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(next.now).toBe('waiting')
+        hand.made()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(next.now).toBe('connected')
+    })
+
     it('refuses nobody while connections change hands, however long the queue is', async () => {
         const { hand, limited } = make()
         const waited: number[] = []
@@ -125,13 +142,14 @@ describe('limitedPool', () => {
         expect(warned).not.toHaveBeenCalled()
     })
 
-    it('answers a caller the pool left waiting when it ended', async () => {
+    it('answers a caller the pool left waiting when it ended, and then lets the process go', async () => {
         const { hand, limited } = make()
         const left = watch(limited.connect())
         // pg-pool drops its connections, and never answers its queue.
         hand.totalCount = 0
         await vi.advanceTimersByTimeAsync(1_000)
         expect(left.now).toMatchObject(full)
+        expect(vi.getTimerCount()).toBe(0)
     })
 })
 

@@ -56,6 +56,11 @@ export function limitedPool(pool: Pool, use: PoolUse, waitMs: number): PostgresP
     }
 }
 
+/**
+ * The timer holds the process open while a caller waits: a script whose connections all died in use has nothing else that
+ * would, and would exit in the middle of its work. pg-pool never answers the queue of a pool that has ended, so a caller
+ * left in it is refused here too, at the limit.
+ */
 async function connectWithin(pool: Pool, use: PoolUse, waitMs: number): Promise<PoolClient> {
     const asked = performance.now()
     const connecting = pool.connect()
@@ -70,9 +75,6 @@ async function connectWithin(pool: Pool, use: PoolUse, waitMs: number): Promise<
                 if (left > 0) return lookIn(Math.ceil(left))
                 reject(poolStopped(use.inUse, waitMs))
             }, delay)
-            // The pool's own sockets keep a process alive while there is anything to wait for. After the pool has ended,
-            // which leaves its queue unanswered, this must not.
-            timer.unref()
         }
         lookIn(waitMs)
     })

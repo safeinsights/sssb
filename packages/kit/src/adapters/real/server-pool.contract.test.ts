@@ -113,14 +113,14 @@ describe('two copies of the kit in one server process', () => {
         const routes = await copyOf(url)
         let letGo = () => {}
         const released = new Promise<void>((resolve) => (letGo = resolve))
-        const held = Array.from({ length: 5 }, () => Promise.withResolvers<void>())
-        const holders = held.map(({ resolve }) =>
+        let held = 0
+        const holders = Array.from({ length: 5 }, () =>
             routes.withTenant(TENANTS.harbor, async () => {
-                resolve()
+                held += 1
                 await released
             }),
         )
-        await Promise.all(held.map(({ promise }) => promise))
+        await vi.waitFor(() => expect(held).toBe(5))
         const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const pages = await copyOf(url, 500)
         try {

@@ -91,7 +91,8 @@ interface SharedPool extends OpenPool {
  * Next's bundler loads this module once for pages and once for route handlers (../../core/process-state.ts), and a pool
  * each would open twice `POOL_MAX` connections and repeat the first one's handshake (safeinsights/sssb#1253). What is
  * shared is the raw `pg` pool and the count of its use: each copy keeps its own Kysely and port over it, so its own
- * error classes, timing and limit on the wait. The contract tests and the migrator make and end pools of their own, with `createRealDb`.
+ * error classes, timing and limit on the wait. The contract tests and the migrator make and end pools of their own, with
+ * `createRealDb`.
  *
  * Why this handle may be kept on the process where others may not: `pg` is external to the bundle
  * (`serverExternalPackages`), so both copies load one `pg`, and what the pool holds of the copy that made it (the

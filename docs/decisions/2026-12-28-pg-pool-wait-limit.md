@@ -40,7 +40,7 @@ the likely cause.
   open) have none.
 - **A refused caller keeps its place in pg-pool's queue**, which has no way to give one up. The connection it is given
   there goes back at once.
-- **After a refusal, the people directory and the sign-in recorder write nothing for 30 seconds in that process**, as
+- **After a refusal of a write of theirs, the people directory and the sign-in recorder write nothing for 30 seconds in that process**, as
   after any other answer that the database is unavailable, where on `pg` they waited before.
 
 ## What a refusal does to a pool full of nested work
@@ -52,7 +52,8 @@ others finish; where they were made in the same instant, all are refused, or nea
 `useKitFetch` asks a read again after the 503's 5 seconds, for up to 70 seconds in all. Requests refused together come
 back together, and can fill the pool again: about 18 seconds of waiting in every 23, for at most three full rounds, and
 then the person sees the failure. Between rounds, and at each refusal, everything else in the queue is served. The server
-is slow while that lasts, where before it was stopped until it was restarted. A write is not asked again.
+is slow while that lasts, where before it was stopped until it was restarted. A write is not asked again,
+unless its caller marked it repeatable.
 
 ## The other users of the pool
 

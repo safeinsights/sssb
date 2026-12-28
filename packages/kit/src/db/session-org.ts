@@ -84,12 +84,12 @@ export function noteNoTenantForSlug(slug: string): void {
 /**
  * Whether `org` names the session's active org: its slug (`user.orgSlug`, the anchor `canInActiveOrg` uses), or the id
  * the latest kit lookup of that slug, in the tenant `user.tenantSlug` names, read for it. False for anything else:
- * another org's slug or id, an id no kit lookup has read, an id read for an org of the same slug in another tenant, the
- * id of an org that the slug named before a later read gave it another (or none), and any id once the latest read of the
- * tenant's slug found no tenant. The slug itself is refused when
- * it is also the id of a row of another org that a lookup has read (a slug is free text); one this process has not read
- * is not known to be another org's, and is accepted as the slug. A person in no org (`orgSlug` '') is matched only by
- * ''. `abilityActorFromUser` asks this only of a person with standing.
+ * another org's slug or id, an id no kit lookup has read, an id read for an org of the same slug in another tenant,
+ * the id of an org that the slug named before a later read gave it another (or none), and any id once the latest
+ * read of the tenant's slug found no tenant. The slug itself is refused when it is also the id of a row of another
+ * org that a lookup has read (a slug is free text); one this process has not read is not known to be another org's,
+ * and is accepted as the slug. A person in no org (`orgSlug` '') is matched only by ''. `abilityActorFromUser` asks
+ * this only of a person with standing.
  */
 export function isSessionOrg(user: { orgSlug: string; tenantSlug: string }, org: string): boolean {
     // The slug itself, unless it is also the id of a row of another org (a slug is free text).
