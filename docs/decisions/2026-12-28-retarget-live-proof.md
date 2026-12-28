@@ -79,7 +79,8 @@ On a second throwaway pull request carrying it (safeinsights/sssb#1298, closed u
 - A push then a retarget, again: once the `checks` run's event already carried `main`, and once it carried
   `int-p2-wave9` and read `main` ("this run started when it was int-p2-wave9"). It took the full path both times (cancelled before finishing),
   and the `retarget` run failed.
-- A push at `main`, then a title edit: passed, "pushed at 07:11:50, after the last base change at 07:10:50".
+- A push at `main`, then a title edit: passed, "pushed at 07:11:50, after the last base change at 07:10:50". The
+  full run that push started passed every required check, `adoption-probe` and `pack-and-consume` run in full.
 
 ## Accepted, and not covered
 
