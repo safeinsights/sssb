@@ -161,7 +161,7 @@ export async function tenantReadProblems(db: Kysely<DB>): Promise<string[]> {
         ['language', shipped.language, 'plpgsql'],
         ['kind', shipped.kind, 'f'],
         ['volatility', shipped.volatility, 'v'],
-        // With it a NULL argument would answer no rows, where the body refuses it.
+        // With it a NULL text or NULL parameters would answer no rows, where the body refuses them.
         ['strict', shipped.strict, false],
         ['security definer', shipped.definer, false],
         ['leakproof', shipped.leakproof, false],

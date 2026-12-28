@@ -358,8 +358,7 @@ The scope above is set for one transaction. Read-only work (`withTenant`'s `{ re
 instead run each statement through `public.sssb_tenant_read` (migration 0048), on the RDS Data API alone: the same role
 and the same setting, for the run of one function, in one autocommitted statement. The policies and what enforces them
 are unchanged. The function takes the tenant as an argument and switches role by its settings, so EXECUTE is
-revoked from everyone but its owner, and the proof suite of every app holds its definition to what SSSB shipped, and holds
-that `app_user` neither owns it nor may execute it, through any role. The coverage check needed no exception. `docs/decisions/2026-12-27-one-call-tenant-read.md` has the reasons, and
+revoked from everyone but its owner, and the proof suite of every app holds what it does and whose rights it runs with to what SSSB shipped, and holds that `app_user` neither owns it nor may execute it, through any role. The coverage check needed no exception. `docs/decisions/2026-12-27-one-call-tenant-read.md` has the reasons, and
 the trust model, which is `withTenant`'s: the SQL text is the app's own code.
 
 ## Addendum — 2026-12-27: tenancy stays for single-tenant apps

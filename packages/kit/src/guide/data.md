@@ -34,7 +34,7 @@ Read this before writing a query, a migration, a table, a database role or funct
 - Work that only reads may say so: `db.withTenant(tenantId, fn, { readOnly: true })`. On the RDS Data API each of its
   statements is then one HTTPS call, where a transaction adds three (a few kinds are read in a transaction all the same),
   so use it for a read on a person's path; `keysetPage` and the bell do. On every engine a statement that opens as
-  something other than a read, or as `select set_config(`, is refused before it is sent (`NotAReadError`), and the database
+  something other than a read, or a raw `select set_config(`, is refused before it is sent (`NotAReadError`), and the database
   refuses any other write or row lock. Its statements stand alone, so start independent ones together with `Promise.all`,
   and count on nothing one leaves for the next: no setting, no advisory lock (lost as soon as it is taken), no shared
   `now()`. A read that is audited, that must see your own write or that holds a lock stays in an ordinary `withTenant`.

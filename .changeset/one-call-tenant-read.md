@@ -15,8 +15,7 @@ engine a statement that opens as something other than a read is refused before i
 database refuses any other write or row lock. `keysetPage` and the bell's feed read this way
 now, so on the Data API a list makes 2 calls on a warm server where it made 5, and 3 on one that has just started.
 
-The proof suite your app runs now also holds `public.sssb_tenant_read` to what SSSB shipped. A migration of yours that
-changes it, or that grants it to PUBLIC, to `app_user` or to a role `app_user` is a member of, fails there.
+The proof suite your app runs now also holds `public.sssb_tenant_read` to what SSSB shipped. A migration of yours that changes what it does or whose rights it runs with, or that grants it to PUBLIC, to `app_user` or to a role `app_user` is a member of, fails there.
 
 **To adopt.** Run the migrations as usual. A server deployed before its migration keeps working, with the old number of
 calls. Check that no `build` you pass to `keysetPage` locks its rows: that is refused now, and the lock never outlived the

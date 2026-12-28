@@ -57,7 +57,7 @@ from the spike and the reviews:
   statement (`transaction_read_only`), which saves the call a `BEGIN READ ONLY` would have cost the Data API's fallback.
   A statement that opens as something other than a read is refused before it is sent, with the same error everywhere
   (`NotAReadError`, whose code is Postgres's 25006), and the database refuses any other write or row lock. One that opens
-  with a comment, or was compiled before it was handed over, is not looked at first. Without that, a `SET LOCAL` would have passed under `pnpm dev` and failed when deployed. One
+  with a comment, or was compiled before it was handed over, is not looked at first. Without that check, a `SET LOCAL` would have passed under `pnpm dev` and failed when deployed. One
   contract test runs the same reads and the same refusals on pglite, `pg` and the Data API. A `select set_config(…)` is
   refused too: it is a `SET LOCAL` by another name, and a policy that reads the setting would find it on one engine only.
 - **What still differs is what a transaction gives.** Statements on the Data API stand alone: each has its own
