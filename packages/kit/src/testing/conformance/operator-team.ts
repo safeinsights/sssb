@@ -16,7 +16,9 @@ import type { CheckImpl } from './types'
  * ONE TEAM of the slug is judged, the one somebody can act in. The seeder makes no row for a team whose tenant the seed
  * lacks, and binds the provider's one organization of a slug to the first row it makes of it (`../../db/seed.ts`): the
  * members of another tenant's team of that slug are placed in no org. A single tenancy (`params.auth.tenancy`) admits
- * its own tenant's people only, so the team must be that tenant's.
+ * its own tenant's people only, so where the seed has that tenant, the team must be its. A seed that does not have it
+ * (demo tenants under a tenant each deployment names) is not judged by it: a deployment never loads the seed, and the
+ * simulated world is single only where `AUTH_TENANCY` says so.
  *
  * Under a fixed org source (`params.auth.orgSource`) there are no operators: everyone is placed in one home org with
  * the role `none` or `restricted`, and `fixedOrgProblem` refuses the pairing that would make them operators. So the
@@ -94,11 +96,12 @@ export function operatorTeamProblem(slug: string, world: SeedTeams & { singleTen
             `organizations with a person in it. ${OPT_OUT}`
         )
     }
-    if (world.singleTenant !== null && tenant !== world.singleTenant) {
+    const served = world.tenants.some((t) => t.slug === world.singleTenant) ? world.singleTenant : null
+    if (served !== null && tenant !== served) {
         return (
             `The team '${slug}', which ${SLUG_FILE} names, is in the tenant '${tenant}' in ${SEED}, but ` +
-            `config/params.ts serves the tenant '${world.singleTenant}' alone (auth.tenancy 'single'), so nobody can ` +
-            `act in it and the app has no operators. Put the operators' team in '${world.singleTenant}', listed ` +
+            `config/params.ts serves the tenant '${served}' alone (auth.tenancy 'single'), so nobody can ` +
+            `act in it and the app has no operators. Put the operators' team in '${served}', listed ` +
             `before any other tenant's team of that slug. ${OPT_OUT}`
         )
     }

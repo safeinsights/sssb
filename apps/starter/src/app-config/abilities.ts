@@ -30,7 +30,7 @@ export type AppMachineCredentialKind = never
  * ability-layer superpower (derived in @sssb/kit/authz/authorize.ts). Give the operators a team of their own, apart
  * from every customer's: in it everyone with standing may manage everything in its tenant. It is one ordinary org WITHIN
  * a tenant: staff powers stop at the tenant boundary and NEVER cross tenants (SSSB's guide, topic `teams-and-audit`).
- * WHICH org is the operator org is an app choice, so it lives here; a team of the seed (`src/seed`), with someone in it (conformance check `operator-team`).
+ * WHICH org is the operator org is an app choice, so it lives here. Check `operator-team` wants a member in it (`src/seed`).
  */
 export const staffOrgSlug = 'platform'
 

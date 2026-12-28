@@ -47,9 +47,13 @@ describe('the operator-team check', () => {
 
     it("fails a team outside a single tenancy's tenant", () => {
         expect(operatorTeamProblem('steward', { ...WORLD, singleTenant: 'harbor' })).toBeNull()
-        expect(operatorTeamProblem('steward', { ...WORLD, singleTenant: 'lakeside' })).toMatch(
+        expect(operatorTeamProblem('depot', { ...WORLD, singleTenant: 'lakeside' })).toMatch(
             /serves the tenant 'lakeside' alone/,
         )
+    })
+
+    it("passes a single tenancy whose tenant the seed does not have, as a demo seed's", () => {
+        expect(operatorTeamProblem('depot', { ...WORLD, singleTenant: 'quay' })).toBeNull()
     })
 
     it('passes a team with a person who has standing in it', () => {

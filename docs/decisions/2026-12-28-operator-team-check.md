@@ -18,7 +18,9 @@ A `staffOrgSlug` that named no team passed every gate, and the app then had no o
 - **One slug in several tenants passes, but one of those teams is what is judged**: the first the seed lists under a
   tenant the seed has. The simulated world binds the provider's one organization of a slug to that row, and the members
   of the others are placed in no org, so a person in a later one alone is not an operator there.
-- **A single tenancy's team must be that tenant's** (`params.auth.tenancy` and `tenantSlug`): it admits nobody else.
+- **A single tenancy's team must be that tenant's, where the seed has that tenant** (`params.auth.tenancy` and
+  `tenantSlug`): it admits nobody else. A seed with none of that tenant is passed over, since an app may keep demo
+  tenants while each deployment names its own, and the simulated world reads only `AUTH_TENANCY`.
   A team whose tenant the seed lacks fails too, since the seeder never makes it. Both came out of review.
 
 Not decided here: which tenant the operators' team belongs in when nobody can be asked (safeinsights/sssb#1163).
