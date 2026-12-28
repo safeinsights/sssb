@@ -41,8 +41,8 @@ what matters between two runs of one workflow is which was started, never which 
   skipped. Only the `retarget` run's failure held it.
 - **A base change need not start a `retarget` run at all.** Twice a push and a retarget within about a second of each
   other started none; the `checks` run then carried `main` and took the full path (both cancelled before they finished).
-  And safeinsights/sssb#1211's retarget on 2026-12-25 has none either: that pull request conflicted with its new base, and
-  GitHub starts no `pull_request` run for a conflicted pull request. What holds that one is **`main`'s ruleset requiring
+  And safeinsights/sssb#1211's retarget on 2026-12-25 has none either: that head conflicts with the new base's tip when merged locally, and GitHub starts no `pull_request` run for a conflicted
+  pull request, which is the likely reason. What holds that one is **`main`'s ruleset requiring
   an up-to-date branch**: a conflicting pull request lacks `main`'s tip, so it needs a push before it can merge. The gate
   depends on that setting.
 - **Re-runs were no hole by themselves.** A re-run of an older `retarget` run does not count, and a re-run of the older
