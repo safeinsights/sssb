@@ -4,11 +4,12 @@ import { EMULATED_ARNS } from '../adapters/real/contract-data-api'
 import { CONTRACT_SSL, startContractServer, type ContractServer } from '../adapters/real/contract-postgres'
 import { createRealDb } from '../adapters/real/db'
 import { createRealDataApiDb } from '../adapters/real/db-data-api'
+import type { RdsDataCommand } from '../adapters/real/rds-data-dialect'
 import { RdsDataEmulator } from '../adapters/real/rds-data-emulator'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
 import type { DB } from './schema'
-import { createEndpoint, enqueueWebhookEventIn, listDeliveriesForOrg } from './webhooks'
+import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, listDeliveriesForOrg } from './webhooks'
 
 /*
  * OUTBOUND WEBHOOKS ON REAL POSTGRES (safeinsights/sssb#1115, #1116), through the `pg` driver and through the RDS Data
@@ -19,6 +20,9 @@ import { createEndpoint, enqueueWebhookEventIn, listDeliveriesForOrg } from './w
  * - An event queued with `enqueueWebhookEventIn` is the transaction's: it commits with the change beside it, in the
  *   transaction's tenant, and a change that fails takes it back with it. The simulated database has one connection and
  *   cannot show a transaction's isolation; this is where it is proved.
+ * - `enqueueWebhookEventsIn` queues each event for its own team's endpoints, and splits a batch no one statement can
+ *   hold on the Data API, by its rows and by its bytes; a batch that fails after its first insert leaves none of it.
+ *   What it costs in calls is ../adapters/real/data-api-budget.contract.test.ts's.
  * - `listDeliveriesForOrg` is one team's deliveries, newest first, and its keyset cursor walks a page boundary inside a
  *   batch written in one transaction (one `created_at` to the microsecond) without losing or repeating a row.
  */
@@ -94,6 +98,8 @@ const filed = (orgId: string, label: string) => ({
     kind: 'docket.filed' as const,
     payload: { docketId: label, label, orgId },
 })
+
+const sqlOf = (command: RdsDataCommand): string => ('sql' in command.input ? (command.input.sql ?? '') : '')
 
 /** Every delivery row, read past RLS, as the server's superuser. */
 async function allDeliveries(database: string) {
@@ -202,7 +208,36 @@ async function provePass(db: DbPort, database: string, world: World): Promise<vo
         limit: 50,
     })
     expect(crossed.rows).toEqual([])
+
+    // Many events in one call, two teams' among them and one that names another tenant's team, which reaches nothing.
+    // depot has 301 of them, more than one insert holds.
+    const many = Array.from({ length: 300 }, (_, i) => filed(world.depot, `many-${i}`))
+    const mixed = [...many, filed(world.annex, 'many-annex'), filed(world.wharf, 'many-crossed')]
+    // Postgres reads a uuid in capitals as the same team.
+    mixed.push(filed(world.depot.toUpperCase(), 'many-capitals'))
+    expect(await db.withTenant(world.harbor, (trx) => enqueueWebhookEventsIn(db, trx, mixed, NOW))).toBe(302)
+    const queuedMany = (await allDeliveries(database)).filter((row) => labelOf(row).startsWith('many-'))
+    const byEndpoint = (id: string) =>
+        queuedMany
+            .filter((row) => row.endpoint_id === id)
+            .map(labelOf)
+            .sort()
+    expect(byEndpoint(endpoint.depot)).toEqual([...many.map((e) => e.payload.label), 'many-capitals'].sort())
+    expect(byEndpoint(endpoint.annex)).toEqual(['many-annex'])
+    expect(byEndpoint(endpoint.wharf)).toEqual([])
+    expect(new Set(queuedMany.map((row) => row.tenant_id))).toEqual(new Set([world.harbor]))
+
+    // All of a batch's inserts are the transaction's: what fails after them takes every one back.
+    await expect(
+        db.withTenant(world.harbor, async (trx) => {
+            expect(await enqueueWebhookEventsIn(db, trx, mixed, NOW)).toBe(302)
+            throw new Error('the change failed')
+        }),
+    ).rejects.toThrow('the change failed')
+    expect((await allDeliveries(database)).filter((row) => labelOf(row).startsWith('many-'))).toHaveLength(302)
 }
+
+const labelOf = (row: { payload: unknown }): string => (row.payload as { label: string }).label
 
 beforeAll(async () => {
     server = await startContractServer('sssb-webhooks')
@@ -223,13 +258,39 @@ describe('outbound webhooks (contract, real Postgres)', () => {
     test('through the RDS Data API driver (its emulator)', async () => {
         const { world } = await prepare(DATABASES.dataApi)
         emulator = new RdsDataEmulator(server.urlFor(DATABASES.dataApi))
+        const sent: RdsDataCommand[] = []
+        const over = emulator
         const db = createRealDataApiDb({
             resourceArn: EMULATED_ARNS.resourceArn,
             secretArn: EMULATED_ARNS.secretArn,
             database: DATABASES.dataApi,
-            client: emulator,
+            client: {
+                send: (command: RdsDataCommand) => {
+                    sent.push(command)
+                    return over.send(command)
+                },
+            },
         })
         ports.push(db)
         await provePass(db, DATABASES.dataApi, world)
+
+        // What each insert of a batch asks of the Data API: under its 65,536 characters of SQL, which the emulator
+        // refuses, and its 4 MiB a request, which the emulator does not know. A payload of quotes is the worst case:
+        // each is escaped twice on the wire.
+        const inserts = () => sent.filter((c) => /^\s*insert into "webhook_deliveries"/i.test(sqlOf(c)))
+        const queue = async (events: ReturnType<typeof filed>[]) => {
+            sent.length = 0
+            await db.withTenant(world.harbor, (trx) => enqueueWebhookEventsIn(db, trx, events, NOW))
+            return inserts().map((c) => ({
+                sql: sqlOf(c).length,
+                request: Buffer.byteLength(JSON.stringify(c.input)),
+            }))
+        }
+        const full = await queue(Array.from({ length: 251 }, (_, i) => filed(world.depot, `lot-${i}`)))
+        expect(full, 'the 251st delivery takes a second insert').toHaveLength(2)
+        for (const { sql } of full) expect(sql).toBeLessThan(65_536 * 0.8)
+        const large = await queue(Array.from({ length: 5 }, () => filed(world.depot, '"'.repeat(150 * 1024))))
+        expect(large, 'about 1.2 MB each on the wire (the label is in it twice), so two to an insert').toHaveLength(3)
+        for (const { request } of large) expect(request).toBeLessThan(4 * 1024 * 1024)
     }, 240_000)
 })

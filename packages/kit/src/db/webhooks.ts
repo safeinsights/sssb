@@ -71,37 +71,101 @@ export async function enqueueWebhookEventIn(
     input: WebhookEventInTransaction,
     now: Date = db.now?.() ?? new Date(),
 ): Promise<number> {
-    if ('tenantId' in input) {
+    return enqueueWebhookEventsIn(db, trx, [input], now)
+}
+
+/**
+ * {@link enqueueWebhookEventIn} for many events at once (safeinsights/sssb#1338): what a job that changes a batch of
+ * records calls beside its `recordAuditEventsIn`. However many events it is handed, it reads the transaction's tenant
+ * once and the teams' endpoints once, and inserts every delivery together: one statement for up to
+ * `DELIVERIES_PER_INSERT` deliveries (events times the endpoints that take them), and one more for each further lot,
+ * all on `trx`, so they commit with the change or not at all. The events may be several teams', each reaching its own
+ * team's endpoints alone. Returns how many deliveries were enqueued in all; an empty list is 0, and asks nothing.
+ *
+ * Nothing is sent here. The scheduled tick's drain starts a bounded number of deliveries a tick, a tenant at a time in
+ * turn (./drain-budget.ts), so a large batch is delivered over many ticks, and holds up no other tenant's.
+ */
+export async function enqueueWebhookEventsIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    inputs: readonly WebhookEventInTransaction[],
+    now: Date = db.now?.() ?? new Date(),
+): Promise<number> {
+    if (inputs.length === 0) return 0
+    if (inputs.some((input) => 'tenantId' in input)) {
         throw new Error(
-            'SSSB: enqueueWebhookEventIn takes no tenantId: the event is queued in the tenant its transaction is scoped to',
+            'SSSB: enqueueWebhookEventIn, like enqueueWebhookEventsIn, takes no tenantId: an event is queued in the tenant its transaction is scoped to',
         )
     }
     // Outside a tenant's transaction a deployment's row-level security shows no endpoint and the event would be lost
     // without a word, where the simulated database (which bypasses it) would fail the insert instead: refuse it alike.
     if ((await family.tenantInScope(trx)) === null) {
-        throw new Error('SSSB: enqueueWebhookEventIn runs inside db.withTenant(), on the transaction it hands you')
+        throw new Error(
+            'SSSB: enqueueWebhookEventIn, like enqueueWebhookEventsIn, runs inside db.withTenant(), on the transaction it hands you',
+        )
     }
     const endpoints = await trx
         .selectFrom('webhook_endpoints')
-        .select(['id', 'event_kinds'])
-        .where('org_id', '=', input.orgId)
+        .select(['id', 'org_id', 'event_kinds'])
+        .where('org_id', 'in', [...new Set(inputs.map((input) => input.orgId))])
         .where('enabled', '=', true)
         .execute()
-    const matching = endpoints.filter((e) => (e.event_kinds as string[]).includes(input.kind))
-    if (matching.length === 0) return 0
-    await trx
-        .insertInto('webhook_deliveries')
-        .values(
-            matching.map((endpoint) => ({
-                tenant_id: family.scopedTenant(),
-                endpoint_id: endpoint.id,
-                event_kind: input.kind,
-                payload: family.json(input.payload),
-                next_attempt_at: now,
-            })),
-        )
-        .execute()
-    return matching.length
+    const deliveries = inputs.flatMap(({ orgId, kind, payload }) =>
+        endpoints
+            .filter((e) => uuidKey(e.org_id) === uuidKey(orgId) && (e.event_kinds as string[]).includes(kind))
+            .map((e) => ({ endpointId: e.id, kind, payload })),
+    )
+    for (const lot of insertLots(deliveries)) {
+        await trx
+            .insertInto('webhook_deliveries')
+            .values(
+                lot.map((delivery) => ({
+                    tenant_id: family.scopedTenant(),
+                    endpoint_id: delivery.endpointId,
+                    event_kind: delivery.kind,
+                    payload: family.json(delivery.payload),
+                    next_attempt_at: now,
+                })),
+            )
+            .execute()
+    }
+    return deliveries.length
+}
+
+/** A uuid however it was spelled: Postgres reads capitals, braces and missing hyphens as the same one. */
+const uuidKey = (id: string): string => id.toLowerCase().replace(/[{}-]/g, '')
+
+/**
+ * The most deliveries one insert holds. The RDS Data API takes at most 65,536 characters of SQL a statement (AWS's
+ * `ExecuteStatement` reference), and its driver sends about 190 for each row, so 250 leave a quarter of it spare. It is
+ * the tighter bound: Postgres's 65,535 parameters would hold 16,000 rows of four.
+ */
+const DELIVERIES_PER_INSERT = 250
+
+/**
+ * The most bytes of payload one insert holds, as a request carries them. AWS gives 4 MiB as the size of a request to the
+ * Data API, headers and JSON notation included (its `BatchExecuteStatement` reference; `ExecuteStatement`'s names no
+ * size), so 3 MiB leaves the rest of the request one. A payload larger than this goes in an insert of its own.
+ */
+const PAYLOAD_BYTES_PER_INSERT = 3 * 1024 * 1024
+
+/** `deliveries`, in order, in lots that one insert can hold on every transport. */
+function insertLots<T extends { payload: WebhookEventPayload }>(deliveries: readonly T[]): T[][] {
+    const lots: T[][] = []
+    let bytes = 0
+    for (const delivery of deliveries) {
+        // A `jsonb` parameter is JSON text inside the request's own JSON, so its quotes are escaped once more.
+        const size = new TextEncoder().encode(JSON.stringify(JSON.stringify(delivery.payload))).byteLength
+        const lot = lots.at(-1)
+        if (!lot || lot.length === DELIVERIES_PER_INSERT || bytes + size > PAYLOAD_BYTES_PER_INSERT) {
+            lots.push([delivery])
+            bytes = size
+        } else {
+            lot.push(delivery)
+            bytes += size
+        }
+    }
+    return lots
 }
 
 /**

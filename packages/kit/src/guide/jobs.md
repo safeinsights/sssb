@@ -119,7 +119,11 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
       caller, and the CodeBuild runner puts it in the build's environment as plain text. So it carries ids, never a
       name, an address or a secret.
     - **The change** and its audit rows commit together, a batch a transaction, the rows in one statement
-      (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first, and tell them in a
+      (`recordAuditEventsIn`), and nobody is told before they have. A webhook event for each record is queued there too,
+      the batch's in one call: `await enqueueWebhookEventsIn(db, trx, found.map((id) => ({ orgId, kind, payload: { … } })))`
+      (`@sssb/kit/db/webhooks`), whose statements do not grow with the batch until it makes more than 250 deliveries. The
+      tick starts at most 100 deliveries, so 2,000 events take 20 ticks or more, and an event the tenant queues after them
+      waits behind them. Read whom to tell first, and tell them in a
       `finally`: a run that closed some records and then failed would otherwise tell nobody, and the next finds nothing
       left to count. Bound the run, which under the in-process runner shares the tick's time. What it leaves, or a night
       with no run, the next run finds, so select records by their state, never as "yesterday's".

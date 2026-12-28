@@ -526,6 +526,36 @@ describe('enqueueWebhookEventIn and listDeliveriesForOrg', () => {
         expect(await deliveriesOf(otherOrg.id)).toEqual([])
     })
 
+    test('many events in one call each reach their own team’s endpoints that take their kind', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { enqueueWebhookEventsIn } = await import('./webhooks')
+        const depot = await makeEndpoint('depot')
+        const second = await makeEndpoint('depot')
+        const otherKind = await makeEndpoint('depot', ['job.status_changed'])
+        const annex = await makeEndpoint('annex')
+        const events = [filed(depot.orgId, 'a'), filed(annex.orgId, 'b'), filed(depot.orgId, 'c')]
+        const count = await fakeDb.withTenant(depot.tenantId, (trx) => enqueueWebhookEventsIn(fakeDb, trx, events))
+        expect(count).toBe(5)
+        expect(await deliveriesOf(depot.id)).toHaveLength(2)
+        expect(await deliveriesOf(second.id)).toHaveLength(2)
+        expect(await deliveriesOf(otherKind.id)).toEqual([])
+        expect(await deliveriesOf(annex.id)).toHaveLength(1)
+    })
+
+    test('no events is nothing to do, and one bad event of many refuses them all', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { enqueueWebhookEventsIn } = await import('./webhooks')
+        const depot = await makeEndpoint('depot')
+        await fakeDb.withTenant(depot.tenantId, async (trx) => {
+            expect(await enqueueWebhookEventsIn(fakeDb, trx, [])).toBe(0)
+            const bad = { tenantId: depot.tenantId, ...filed(depot.orgId, 'x') }
+            await expect(enqueueWebhookEventsIn(fakeDb, trx, [filed(depot.orgId, 'ok'), bad])).rejects.toThrow(
+                /takes no tenantId/,
+            )
+        })
+        expect(await deliveriesOf(depot.id)).toEqual([])
+    })
+
     test('an input that names a tenantId is refused', async () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { enqueueWebhookEventIn } = await import('./webhooks')

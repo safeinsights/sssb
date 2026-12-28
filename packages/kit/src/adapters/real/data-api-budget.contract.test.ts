@@ -15,6 +15,7 @@ import { sessionOrgOf, sessionTenantOf } from '../../db/session-scope'
 import type { AuthUser } from '../../ports/auth'
 import { emulatedDataApi, type DataApiCallKind, type DataApiCost } from '../../testing/contract'
 import { orgRowsOf } from '../org-rows'
+import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn } from '../../db/webhooks'
 import { signInDirectory } from '../people-directory'
 import { sessionHash, signInAudit } from '../sign-in-audit'
 
@@ -247,6 +248,44 @@ describe('what a request costs on the RDS Data API', () => {
         await checked(warm.result)
         expect(cold.cost, `${name}, cold:\n${cold.statements.join('\n')}`).toEqual(BUDGETS[name]!.cold)
         expect(warm.cost, `${name}, warm:\n${warm.statements.join('\n')}`).toEqual(BUDGETS[name]!.warm)
+    })
+})
+
+describe('what queueing webhook events costs (safeinsights/sssb#1338)', () => {
+    const events = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+            orgId: team.orgId,
+            kind: 'docket.filed' as const,
+            payload: { docketId: `d-${i}`, label: 'a docket', orgId: team.orgId },
+        }))
+    const queue = async (count: number) => {
+        const work = () =>
+            db.withTenant(team.tenantId, (trx) =>
+                count === 1
+                    ? enqueueWebhookEventIn(db, trx, events(1)[0]!)
+                    : enqueueWebhookEventsIn(db, trx, events(count)),
+            )
+        const cold = await dataApi.measure(work, { cold: true })
+        const warm = await dataApi.measure(work)
+        return { queued: warm.result, cold: cold.cost, warm: warm.cost }
+    }
+
+    test('100 events cost what one does, and none cost nothing of their own', async () => {
+        await createEndpoint(db, {
+            ...team,
+            url: 'https://depot.example.test/in',
+            eventKinds: ['docket.filed'],
+            secret: 'whsec_budget',
+            createdBy: 'user_ana',
+        })
+        // The tenant in scope, the team's endpoints, one insert.
+        const budget = {
+            cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
+            warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
+        }
+        expect(await queue(1)).toEqual({ queued: 1, ...budget })
+        expect(await queue(100)).toEqual({ queued: 100, ...budget })
+        expect((await queue(0)).warm.byKind.work).toBe(0)
     })
 })
 
