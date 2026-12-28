@@ -36,7 +36,8 @@ generated it: its subject in `src/app-config/abilities.ts`, its table in
    what goes in their copy, and `app_user`'s UPDATE on those columns or its DELETE), under `covers` if the inventory's
    `erase` hook takes care of it, else under `noPersonalData`. The conformance suite's `personal-data` check fails a
    table in none of the three; an `export` section needs `personalDataSections.<section>.title` and `.description` in
-   every catalog. The app guide's `personal-data` topic says how to write the entry.
+   every catalog. The app guide's `personal-data` topic says how to write the entry, and how a test of your own proves it
+   where the seed has no rows in the table (`erasePerson`, then `expectPersonErased`).
 3. **Data access**: create `src/domain/db/<entity>.ts`, and for the pure logic create `src/domain/<entity>.ts` (a
    generated app has `src/domain/db/items.ts` only, a paged list, which is the pattern for a list that grows; the reference app's
    escalations are the pair for the rest:

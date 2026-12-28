@@ -85,7 +85,10 @@ are the framework's). You register the app side, and never edit a framework unio
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/close-idle-tickets.test.ts`. On
    `pnpm dev`, Simulator → Jobs lists the app's jobs and runs what is queued (or, with the world
    clock, what is due), so you can watch a real one there too. The static demo's panel has a Jobs tab, but its jobs are the in-memory world's: a job the
-   composition root starts with `world.startJob('<kind>')` walks the status timeline (held while the `jobs-held` flag
-   is on) without running your handler. Mirror a new demo surface there, in `src/demo-static/app.tsx`, if the slice
-   has one.
+   composition root starts with `world.startJob('<kind>')`, and one its schedule does, walks the status timeline (held
+   while the `jobs-held` flag is on) without running your handler. **If the demo shows the records the job changes, apply
+   the change there**, in `src/demo-static/app.tsx`: `useDemoWorld`'s `onJobCompleted`, told of each job that completed,
+   changes the demo's own rows, and records and tells through what it is handed, a scheduled job's changes as
+   `SCHEDULER_AUDIT_ACTOR`'s. The guide's `jobs` topic has the snippet, and the reference app's sweep is
+   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/demo-static/close-idle-tickets.ts`.
 6. Finish with `pnpm verify`.

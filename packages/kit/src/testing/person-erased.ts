@@ -1,10 +1,11 @@
 import { AssertionError } from 'node:assert'
 import { type QueryExecutorProvider, sql } from 'kysely'
+import type { DbPort } from '../ports/db'
 
 /**
  * `expectPersonErased` (`@sssb/kit/testing`, safeinsights/sssb#101, ADR-0016): an app's own test asserts with it that an
- * erasure left nothing of a person in the tenant, and the conformance suite's `personal-data` check runs the same scan
- * after erasing each seed person.
+ * erasure (`erasePerson`, ./erase-person.ts, runs one) left nothing of a person in the tenant, and the conformance suite's
+ * `personal-data` check runs the same scan after erasing each seed person.
  *
  * THE SCAN reads the catalog, never a list: every column of every table, in every schema but Postgres's own, whose type
  * holds text (`text`, `varchar`, `char`, `citext`, `json`, `jsonb`, a domain over one of them, or an array of one), so a
@@ -13,8 +14,9 @@ import { type QueryExecutorProvider, sql } from 'kysely'
  * written) or one of their addresses (ignoring case), standing alone: not run on into a longer id or address
  * (`person-1` is not held by `person-10`). A json value is read as its text, so a match anywhere inside a document counts.
  *
- * Pass the OWNER's handle (the one that migrates; pglite's superuser in a unit test): row-level security would hide the
- * tenant's rows from `app_user`, and the scan would find nothing because it could read nothing.
+ * Pass the database port, whose `getDb()` is the OWNER's handle, or that handle itself (the one that migrates; pglite's
+ * superuser in a unit test): row-level security would hide the tenant's rows from `app_user`, and the scan would find
+ * nothing because it could read nothing.
  */
 
 /** The person an erasure was about: their id and their addresses. */
@@ -140,15 +142,15 @@ const traceLine = (trace: PersonTrace): string =>
 
 /**
  * Asserts that no column of the tenant still holds the person's id or any of their addresses (see the module's comment),
- * or throws an `AssertionError` naming each table and column that does. `db` is the owner's handle, which row-level
- * security does not filter.
+ * or throws an `AssertionError` naming each table and column that does. `db` is the database port, as `erasePerson` takes
+ * it, or the owner's handle, which row-level security does not filter.
  */
 export async function expectPersonErased(
-    db: QueryExecutorProvider,
+    db: DbPort | QueryExecutorProvider,
     tenantId: string,
     account: ErasedAccount,
 ): Promise<void> {
-    const traces = await findPersonTraces(db, tenantId, account)
+    const traces = await findPersonTraces('getDb' in db ? db.getDb() : db, tenantId, account)
     if (traces.length === 0) return
     throw new AssertionError({
         message:

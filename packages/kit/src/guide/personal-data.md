@@ -148,7 +148,19 @@ Read this before adding a table, a column that names a person, storage objects, 
   deletes their rows, their copy lists them (`peopleDirectory`), and an account an erasure kept (`AUTH_ACCOUNT_ERASURE=keep`) may be recorded again when a later session of theirs acts in a team the rules admit them to. `params.auth.peopleDirectory: 'off'` records
   nothing more and names nobody from it, and keeps what was recorded for the erasure and the copy. Never read or write
   the table in your own code: names come through `loadPeopleNames` and `loadAuditActors` (UI).
-- `expectPersonErased` (`@sssb/kit/testing`) asserts in the app's own tests that no text or json column of the tenant
-  still holds a person's id or an address.
-  The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
-  table, or prove its entry with `expectPersonErased` in a test of your own.
+- The check's dynamic part erases each seed person and proves only what the seed holds: give the seed rows in a listed
+  table, or prove its entry in a test of your own, with the pair from `@sssb/kit/testing` over the simulated database
+  (`db` is set up as the `tests-and-dev-loop` topic shows):
+
+    ```ts
+    const person = { id: 'person-gone', emails: ['gone@example.test'] } // no one the seed need know
+    // Insert a row that names them first: over none, the test proves nothing.
+    await erasePerson(db, tenantId, person)
+    await expectPersonErased(db, tenantId, person)
+    ```
+
+    `erasePerson` runs a whole erasure through SSSB's request service, over your inventory and its hooks, and throws with
+    what stopped it when it does not end `done`. It stands in for the identity provider and notifies nobody. Pass
+    `{ app }` for what your hooks read as `context.app`, and `{ storage }` for a store that holds the person's files.
+    `expectPersonErased` fails naming each text or json column of the tenant that still holds the person's id or an
+    address of theirs.
