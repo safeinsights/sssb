@@ -84,6 +84,18 @@ describe('the demo twin reseeds its schedules at its world clock', () => {
     })
 })
 
+describe('the demo twin brings its schedules back on a clock reset (safeinsights/sssb#1339)', () => {
+    it('pulls an advanced schedule back to its next slot, so the next advance reaches it', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-11-17T12:00:00.000Z').getTime())
+        const world = await renderWorld()
+        act(() => world.current.clock.advance(92 * DAY_MS))
+        expect(world.current.schedules[0]!.nextRunAt).toBe('2027-02-18T02:00:00.000Z')
+        act(() => world.current.clock.reset())
+        expect(world.current.schedules[0]!.nextRunAt).toBe('2026-11-18T02:00:00.000Z')
+    })
+})
+
 describe("the demo twin gives every seeded team the schedules of the seam's teamSchedules", () => {
     it('adds one per team and kind the seed did not schedule, and leaves out a spec that does not parse', async () => {
         const world = await renderWorld({

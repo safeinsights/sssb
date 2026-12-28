@@ -15,7 +15,8 @@
 // gap closed.
 import { parse } from 'yaml'
 import { printable } from './doctor-checks.js'
-import { compareVersions, floorLines, lowerBoundOf, NO_FLOOR_ADVICE } from './pin.js'
+import { compareVersions, floorLines, lowerBoundOf, unboundJobNote } from './pin.js'
+import { readWorkflowYaml, unboundJobs } from './workflow-yaml.js'
 
 /** The variable the secret scan's range script reads, and the script's name. */
 const VARIABLE = 'PUSH_BRANCHES'
@@ -220,68 +221,6 @@ export function secretScanBranchReport(workflows) {
 }
 
 /**
- * The floor in a script: named at all, taken for a read of it (a shell's `$…`, a workflow expression, a program's
- * environment), unless the line assigns it (`=`, through `$GITHUB_ENV` included, or `${…:=…}`), after which doctor
- * cannot say what the script compares with.
- */
-const NAMES_FLOOR = /(?<!\w)SSSB_TOOLS_FLOOR(?!\w)/
-const ASSIGNS_FLOOR = /(?<![$\w.{])SSSB_TOOLS_FLOOR=(?!=)|\$\{SSSB_TOOLS_FLOOR:?=/
-
-/** A script's lines, its comments left out. */
-const scriptLines = (/** @type {unknown} */ run) =>
-    typeof run === 'string' ? run.split('\n').filter((line) => !line.trimStart().startsWith('#')) : []
-
-/**
- * Whether a script runs the check's scan: a command that names `check-gitleaks` as a word (a script file of that name
- * may run anything) without `--no-scan`, which judges the config's shape alone.
- */
-const runsCheck = (/** @type {unknown} */ run) =>
-    scriptLines(run)
-        .join('\n')
-        .replace(/\\\n/g, ' ')
-        .split(/\n|&&|\|\||[;|]/)
-        .some((command) => /(?<![\w./-])check-gitleaks(?![\w./-])/.test(command) && !command.includes('--no-scan'))
-
-/** @param {unknown} env */
-const setsFloor = (env) => isMap(env) && 'SSSB_TOOLS_FLOOR' in env
-
-/**
- * The jobs of a workflow that run the check and that no floor is seen to bind: `none`, no `env` of the job's holds one;
- * `unread`, one does and no step's script reads it, which checks nothing; `assigned`, a script sets the name, and doctor
- * does not run scripts. Null: not YAML.
- * @param {string} text
- * @returns {{ job: string, why: 'none' | 'unread' | 'assigned' }[] | null}
- */
-function unboundJobs(text) {
-    /** @type {unknown} */
-    let workflow
-    try {
-        workflow = parse(text)
-    } catch {
-        return null
-    }
-    if (!isMap(workflow) || !isMap(workflow['jobs'])) return []
-    const everywhere = setsFloor(workflow['env'])
-    /** @returns {{ job: string, why: 'none' | 'unread' | 'assigned' }[]} */
-    const judge = (/** @type {[string, unknown]} */ [id, job]) => {
-        if (!isMap(job)) return []
-        const steps = (Array.isArray(job['steps']) ? job['steps'] : []).filter(isMap)
-        if (!steps.some((step) => runsCheck(step['run']))) return []
-        const inJob = everywhere || setsFloor(job['env'])
-        const bound = steps.some(
-            (step) =>
-                (inJob || setsFloor(step['env'])) && scriptLines(step['run']).some((line) => NAMES_FLOOR.test(line)),
-        )
-        if (steps.some((step) => scriptLines(step['run']).some((line) => ASSIGNS_FLOOR.test(line))))
-            return [{ job: id, why: 'assigned' }]
-        if (bound) return []
-        const declared = inJob || steps.some((step) => setsFloor(step['env']))
-        return [{ job: id, why: declared ? 'unread' : 'none' }]
-    }
-    return Object.entries(workflow['jobs']).flatMap(judge)
-}
-
-/**
  * The secret scan's floor against the root `package.json`'s `@sssb/tools` range. A floor below the range's lower bound
  * lets a pull request lower the range to the floor, to a release whose check lacks a later pass, and nothing else says
  * so. Reported: a floor behind the range, a floor line `sssb pin` cannot edit, and a job that runs the check with no
@@ -303,20 +242,17 @@ export function secretScanFloorReport(workflows, toolsSpec) {
     const agreed = []
     let behind = false
     for (const { file, text } of workflows) {
-        const jobs = text.includes('check-gitleaks') ? unboundJobs(text) : []
-        if (jobs === null) unread.push(`${file}: not YAML doctor can read`)
-        for (const { job, why } of jobs ?? []) {
-            if (why === 'assigned') {
+        const named = text.includes('check-gitleaks') || text.includes('SSSB_TOOLS_FLOOR')
+        const read = named ? readWorkflowYaml(text) : null
+        if (named && read === null) unread.push(`${file}: not YAML doctor can read`)
+        for (const job of unboundJobs(read?.value)) {
+            if (job.why === 'assigned') {
                 unread.push(
-                    `${file} (job ${shown([job])}): a script sets SSSB_TOOLS_FLOOR, and doctor does not run scripts`,
+                    `${file} (job ${shown([job.job])}): a script sets SSSB_TOOLS_FLOOR, and doctor does not run scripts`,
                 )
                 continue
             }
-            problems.push(
-                `${file} (job ${shown([job])}) runs sssb check-gitleaks ` +
-                    (why === 'none' ? 'with no SSSB_TOOLS_FLOOR' : 'and no step of it reads SSSB_TOOLS_FLOOR') +
-                    `: ${NO_FLOOR_ADVICE}`,
-            )
+            problems.push(unboundJobNote(file, job))
         }
         for (const { line, floor, text: written } of floorLines(text)) {
             const at = `${file}:${line}`

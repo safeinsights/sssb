@@ -12,7 +12,7 @@ import {
     WEBHOOK_SIGNATURE_HEADER,
     webhookSignatureHeader,
 } from '../core/webhook-signing'
-import type { Transaction } from 'kysely'
+import type { ExpressionBuilder, Transaction } from 'kysely'
 import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
 // TYPE-ONLY import (erased): keeps packages/kit/src/db free of a runtime @/adapters dependency — see WebhookDispatch.
@@ -27,6 +27,7 @@ import {
     resolveDrainBudget,
 } from './drain-budget'
 import { family } from './family'
+import { insertLots } from './insert-lots'
 import { keysetPage, type KeysetPage } from './keyset'
 import type { KeysetPosition } from '../core/keyset'
 import type { DB } from './schema'
@@ -83,8 +84,9 @@ export async function enqueueWebhookEventIn(
  * teams', each reaching its own team's endpoints alone. Returns how many deliveries were enqueued in all; an empty list
  * is 0, and asks nothing.
  *
- * Nothing is sent here. The scheduled tick's drain starts a bounded number of deliveries a tick, a tenant at a time in
- * turn (./drain-budget.ts), so a large batch is delivered over many ticks, and holds up no other tenant's.
+ * Nothing is sent here. The scheduled tick's drain starts a bounded number of deliveries a tick, the tenants in turn and
+ * each tenant's endpoints in turn (`runDueDeliveries`), so a large batch is delivered over many ticks, beside whatever
+ * else is due.
  */
 export async function enqueueWebhookEventsIn(
     db: DbPort,
@@ -124,7 +126,8 @@ export async function enqueueWebhookEventsIn(
             .filter((endpoint) => endpoint.kinds.includes(kind))
             .map((endpoint) => ({ endpointId: endpoint.id, kind, payload })),
     )
-    for (const lot of insertLots(deliveries)) {
+    const most = { rows: DELIVERIES_PER_INSERT, bytes: PAYLOAD_BYTES_PER_INSERT }
+    for (const lot of insertLots(deliveries, most, payloadBytes)) {
         await trx
             .insertInto('webhook_deliveries')
             .values(
@@ -161,24 +164,9 @@ const DELIVERIES_PER_INSERT = 250
  */
 const PAYLOAD_BYTES_PER_INSERT = 3 * 1024 * 1024
 
-/** `deliveries`, in order, in lots that one insert can hold on every transport. */
-function insertLots<T extends { payload: WebhookEventPayload }>(deliveries: readonly T[]): T[][] {
-    const lots: T[][] = []
-    let bytes = 0
-    for (const delivery of deliveries) {
-        // A `jsonb` parameter is JSON text inside the request's own JSON, so its quotes are escaped once more.
-        const size = new TextEncoder().encode(JSON.stringify(JSON.stringify(delivery.payload))).byteLength
-        const lot = lots.at(-1)
-        if (!lot || lot.length === DELIVERIES_PER_INSERT || bytes + size > PAYLOAD_BYTES_PER_INSERT) {
-            lots.push([delivery])
-            bytes = size
-        } else {
-            lot.push(delivery)
-            bytes += size
-        }
-    }
-    return lots
-}
+/** A payload's bytes in the request: a `jsonb` parameter is JSON text inside the request's own JSON, escaped once more. */
+const payloadBytes = ({ payload }: { payload: WebhookEventPayload }): number =>
+    new TextEncoder().encode(JSON.stringify(JSON.stringify(payload))).byteLength
 
 /**
  * {@link enqueueWebhookEventIn} in a transaction of its own, for a caller with no change to share it with. A route
@@ -236,9 +224,10 @@ export interface DeliveryDrainOptions {
  * (webhook.delivered) and on death (webhook.dead) — the durable, append-only webhook record.
  *
  * BOUND. With a budget, one call attempts at most `budget.maxItems` deliveries and starts none after
- * `budget.deadline`, taking one due delivery from each tenant in turn, the tenants and each tenant's listed deliveries
- * in a fresh random order (./drain-budget.ts), so one tenant's slow endpoint or long backlog cannot hold another's
- * deliveries past the tick; `runScheduledTick` always passes one. Without a budget it drains every due delivery, each
+ * `budget.deadline`, taking one due delivery from each tenant in turn, and within a tenant one from each of its
+ * endpoints in turn, the tenants, the endpoints and each endpoint's listed deliveries in a fresh random order
+ * (./drain-budget.ts). So one slow endpoint or long backlog cannot hold another tenant's deliveries past the tick, nor
+ * another endpoint's of its own tenant (safeinsights/sssb#1349); `runScheduledTick` always passes one. Without a budget it drains every due delivery, each
  * tenant's oldest first. The result says how many due deliveries it left for a later tick and why. A
  * `DatabaseUnavailableError` is not counted as a failed delivery: it stops the drain and is thrown
  * (safeinsights/sssb#394).
@@ -265,13 +254,28 @@ export async function runDueDeliveries(
         (tenantId) =>
             db.withTenant(tenantId, (trx) =>
                 trx
-                    .selectFrom('webhook_deliveries')
-                    .select('id')
-                    .where('status', 'in', ['pending', 'failed'])
-                    .where('next_attempt_at', '<=', now)
-                    .orderBy('next_attempt_at', 'asc')
-                    .orderBy('id', 'asc')
-                    .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
+                    .selectFrom((due) =>
+                        due
+                            .selectFrom('webhook_deliveries')
+                            .select(['id', 'endpoint_id', 'next_attempt_at'])
+                            // Its place among its own endpoint's due deliveries, oldest first.
+                            .select((eb) =>
+                                eb.fn
+                                    .agg<string>('row_number')
+                                    .over((o) => o.partitionBy('endpoint_id').orderBy('next_attempt_at').orderBy('id'))
+                                    .as('turn'),
+                            )
+                            .where('status', 'in', ['pending', 'failed'])
+                            .where('next_attempt_at', '<=', now)
+                            .as('due'),
+                    )
+                    .select(['id', 'endpoint_id'])
+                    // Bounded, every endpoint's first before any endpoint's second (safeinsights/sssb#1349), so one
+                    // endpoint's backlog cannot fill the listing.
+                    .$if(perTenant !== null, (qb) => qb.orderBy('turn'))
+                    .orderBy('next_attempt_at')
+                    .orderBy('id')
+                    .$if(perTenant !== null, (qb) => qb.limit((eb) => deliveriesListed(eb, perTenant ?? 0)))
                     .execute(),
             ),
         (row) => row.id,
@@ -295,9 +299,28 @@ export async function runDueDeliveries(
                 counts.failed += 1
             }
         },
+        (row) => row.endpoint_id,
     )
     return { ...counts, ...left }
 }
+
+/**
+ * How many due deliveries a bounded drain lists for a tenant: `least`, or two for each of its endpoints where that is
+ * more. So every endpoint is among those the drain shuffles, however many have a backlog, and one whose oldest delivery
+ * cannot be claimed has another to offer. `DELIVERIES_LISTED_MOST` keeps the answer inside the RDS Data API's 1 MiB.
+ */
+const deliveriesListed = (eb: ExpressionBuilder<DB, never>, least: number) =>
+    eb
+        .selectFrom('webhook_endpoints')
+        .select((e) =>
+            e
+                .fn<number>('greatest', [
+                    e.val(least),
+                    e.fn('least', [e(e.fn.countAll(), '*', e.lit(2)), e.lit(DELIVERIES_LISTED_MOST)]),
+                ])
+                .as('listed'),
+        )
+const DELIVERIES_LISTED_MOST = 4_000
 
 interface Claim {
     attempt: number

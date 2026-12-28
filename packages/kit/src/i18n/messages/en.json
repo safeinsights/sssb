@@ -26,6 +26,7 @@
         "signInSubtitle": "Sign in to continue.",
         "personHint": "Pick a seeded person to sign in as:",
         "personMeta": "{role} · {tenant}",
+        "personMetaTeam": "{role} · {team} · {tenant}",
         "pickerTooManyAttempts": "Too many wrong codes. Wait a few minutes, then pick the person again.",
         "emailLabel": "Email",
         "passwordLabel": "Password",

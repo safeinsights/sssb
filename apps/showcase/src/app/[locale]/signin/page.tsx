@@ -3,7 +3,7 @@ import { getTranslations, setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { listAllPeople } from '@sssb/kit/adapters/fake/auth'
-import { findTenant } from '@app/seed'
+import { findTenant, organizations } from '@app/seed'
 import { SignInScreen } from '@sssb/kit/components/auth/sign-in-screen'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
 import { SimulatedAccountRefused, SimulatedSignInPicker } from '@sssb/kit/components/auth/simulated-sign-in'
@@ -43,13 +43,19 @@ export default async function SignInPage({
     if (isSimulated) {
         body = (
             <SimulatedSignInPicker
-                people={listAllPeople().map((p) => ({
-                    id: p.id,
-                    name: p.name,
-                    // A person with no membership signs in as `none`, in no org, as the fake adapter reads them.
-                    role: p.memberships.at(0)?.role ?? 'none',
-                    tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
-                }))}
+                people={listAllPeople().map((p) => {
+                    const teams = organizations.filter((o) => o.tenantSlug === p.tenantSlug)
+                    const orgSlug = p.memberships.at(0)?.orgSlug
+                    return {
+                        id: p.id,
+                        name: p.name,
+                        // A person with no membership signs in as `none`, in no org, as the fake adapter reads them.
+                        role: p.memberships.at(0)?.role ?? 'none',
+                        tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
+                        // Named where the tenant has more than one team, or two of its people could read the same.
+                        teamName: teams.length > 1 ? teams.find((o) => o.slug === orgSlug)?.name : undefined,
+                    }
+                })}
                 returnTo={target}
             />
         )

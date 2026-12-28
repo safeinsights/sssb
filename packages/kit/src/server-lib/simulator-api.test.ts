@@ -408,6 +408,60 @@ describe('jobs and the clock', () => {
         expect(await (await call('schedules/run-due', { json: {} })).json()).toMatchObject({ ok: true, spawned: 0 })
     })
 
+    // safeinsights/sssb#1339: the schedule an advance moved ahead would otherwise wait out the advance again.
+    test('a reset pulls each schedule an advance moved back to its next slot, and leaves a due one due', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const db = fakeDb.getDb()
+        const tenant = await db
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        const org = await db
+            .selectFrom('organizations')
+            .select('id')
+            .where('tenant_id', '=', tenant.id)
+            .where('slug', '=', 'depot')
+            .executeTakeFirstOrThrow()
+        const add = (kind: string, spec: unknown, next: Date) =>
+            fakeDb.withTenant(tenant.id, (trx) =>
+                trx
+                    .insertInto('job_schedules')
+                    .values({ tenant_id: tenant.id, org_id: org.id, kind, spec, next_run_at: next, created_by: 'seed' })
+                    .returning('id')
+                    .executeTakeFirstOrThrow(),
+            )
+        const DAY = 86_400_000
+        const daily = { type: 'daily', atUtcHour: 2, atUtcMinute: 0 }
+        const ahead = await add('export-dockets', daily, new Date(Date.now() + 90 * DAY))
+        const unread = await add('sweep-dockets', { type: 'nightly' }, new Date(Date.now() + 90 * DAY))
+        const due = new Date(Date.now() - DAY)
+        const late = await add('flaky-dockets', daily, due)
+
+        expect((await call('clock', { json: { action: 'reset' } })).status).toBe(200)
+
+        const next = async (id: string) =>
+            new Date(
+                (
+                    await fakeDb.withTenant(tenant.id, (trx) =>
+                        trx
+                            .selectFrom('job_schedules')
+                            .select('next_run_at')
+                            .where('id', '=', id)
+                            .executeTakeFirstOrThrow(),
+                    )
+                ).next_run_at,
+            ).getTime()
+        expect(await next(ahead.id)).toBeLessThanOrEqual(Date.now() + DAY)
+        expect(await next(ahead.id)).toBeGreaterThan(Date.now())
+        expect(await next(unread.id)).toBeGreaterThan(Date.now() + 89 * DAY)
+        // The due one fired when the reset ran what is due, from its own slot.
+        expect(await next(late.id)).toBeGreaterThan(Date.now())
+        await fakeDb.withTenant(tenant.id, (trx) =>
+            trx.deleteFrom('job_schedules').where('id', 'in', [ahead.id, unread.id, late.id]).execute(),
+        )
+    })
+
     // safeinsights/sssb#135 through this host, which is what the Simulator moves time with since it took over the clock
     // and run-due routes: moving the clock past a failed attempt's backoff starts its next attempt.
     test("moving the clock past a failed attempt's backoff starts its next attempt, and run-due alone does not", async () => {
@@ -1078,6 +1132,42 @@ describe("a hosted demo's world at its size bound (safeinsights/sssb#829)", () =
             forgetDemoWorldUsage()
             warn.mockRestore()
         }
+    })
+
+    test("a full world still takes the clock's reset, which pulls its schedules back (safeinsights/sssb#1339)", async () => {
+        const { forgetDemoWorldUsage } = await import('../adapters/fake/world-budget')
+        const { fakeDb } = await import('../adapters/fake/db')
+        await fakeDb.ready()
+        const db = fakeDb.getDb()
+        const team = await db.selectFrom('organizations').select(['id', 'tenant_id']).limit(1).executeTakeFirstOrThrow()
+        const { id } = await fakeDb.withTenant(team.tenant_id, (trx) =>
+            trx
+                .insertInto('job_schedules')
+                .values({
+                    tenant_id: team.tenant_id,
+                    org_id: team.id,
+                    kind: 'export-dockets',
+                    spec: { type: 'daily', atUtcHour: 2, atUtcMinute: 0 },
+                    next_run_at: new Date(Date.now() + 90 * 86_400_000),
+                    created_by: 'seed',
+                })
+                .returning('id')
+                .executeTakeFirstOrThrow(),
+        )
+        vi.stubEnv('DEMO_MODE', '1')
+        vi.stubEnv('DEMO_WORLD_MAX_BYTES', '1')
+        forgetDemoWorldUsage()
+        try {
+            expect((await call('clock', { json: { action: 'reset' } })).status).toBe(200)
+        } finally {
+            vi.unstubAllEnvs()
+            forgetDemoWorldUsage()
+        }
+        const row = await fakeDb.withTenant(team.tenant_id, (trx) =>
+            trx.selectFrom('job_schedules').select('next_run_at').where('id', '=', id).executeTakeFirstOrThrow(),
+        )
+        expect(new Date(row.next_run_at).getTime()).toBeLessThanOrEqual(Date.now() + 86_400_000)
+        await fakeDb.withTenant(team.tenant_id, (trx) => trx.deleteFrom('job_schedules').where('id', '=', id).execute())
     })
 
     test("a full world's server that starts again still opens it: its reads answer, its writes are 507", async () => {

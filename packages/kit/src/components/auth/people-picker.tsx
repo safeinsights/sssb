@@ -10,6 +10,8 @@ export interface PickerPerson {
     name: string
     role: string
     tenantName: string
+    /** Their team's name, given where their tenant has more than one, so that two people of it can be told apart. */
+    teamName?: string | undefined
 }
 
 /** What `onPick` may answer: the person has a second factor, and the sign-in needs a code from one of these. */
@@ -125,7 +127,13 @@ export function PeoplePicker({
                     data-testid={`person-${person.id}`}
                     rightSection={
                         <Text size="xs" c="gray.7">
-                            {t('personMeta', { role: person.role, tenant: person.tenantName })}
+                            {person.teamName
+                                ? t('personMetaTeam', {
+                                      role: person.role,
+                                      team: person.teamName,
+                                      tenant: person.tenantName,
+                                  })
+                                : t('personMeta', { role: person.role, tenant: person.tenantName })}
                         </Text>
                     }
                     onClick={() => {

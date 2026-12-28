@@ -29,12 +29,16 @@ export default {
             '[locale]/signin/page.tsx': {
                 reason:
                     "Signed out by definition. In simulated mode the dev picker lists the simulated world's people " +
-                    "(listAllPeople, the fake auth adapter's world) with their tenants' names (findTenant, the seed), so a " +
+                    "(listAllPeople, the fake auth adapter's world) with their tenants' and teams' names (findTenant, organizations: the seed), so a " +
                     "developer can become any of them: the world, not an org. In real mode the provider's form renders " +
                     'instead.',
                 mustMatch: {
                     kind: 'reads-only',
-                    names: { findTenant: '@app/seed', listAllPeople: '@sssb/kit/adapters/fake/auth' },
+                    names: {
+                        findTenant: '@app/seed',
+                        listAllPeople: '@sssb/kit/adapters/fake/auth',
+                        organizations: '@app/seed',
+                    },
                 },
             },
             '[locale]/simulator/actors/[actor]/page.tsx': {

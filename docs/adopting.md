@@ -53,8 +53,8 @@ instructions in SSSB's `plugins/sssb/commands/`.
   each tenant's rows invisible to every other tenant, and your queries run inside `db.withTenant()`, which sets the
   tenant for them.
 - An **organization**, which the product calls a **team**, is a group of people inside one tenant who work together.
-  Keep each team's slug unique across the whole app: the database allows one slug in two tenants, but `staffOrgSlug` and
-  an inbound email address name a team by its slug alone. Data that belongs to a team carries an `org_id`, and your
+  A slug names one team within a tenant, and the database lets another tenant hold it too. Keep your seed's slugs unique
+  all the same: the simulated sign-in and `findOrg` look a team up by slug alone, as `staffOrgSlug` does. Data that belongs to a team carries an `org_id`, and your
   queries filter on it inside `withTenant`. It is not a security boundary: row-level security stays per tenant.
 - A **person** belongs to one tenant and has a role in each of their teams: `admin`, `staff`, `member`, `guest` or
   `restricted`. A person marked `restricted` sees a reduced set of features. (The `staff` role is a rank that manages

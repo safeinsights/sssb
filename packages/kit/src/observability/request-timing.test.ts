@@ -4,6 +4,7 @@ import { channel } from 'node:diagnostics_channel'
 import { EventEmitter } from 'node:events'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { Worker } from 'node:worker_threads'
 import { Kysely, PostgresDialect, sql, type PostgresPool, type PostgresPoolClient } from 'kysely'
 // Next's own record of a request, and the shape of the match it keeps there: a Next that moves either fails here.
 import { addRequestMeta } from 'next/dist/server/request-meta'
@@ -97,6 +98,149 @@ describe('the request-timing line', () => {
         expect(line.aborted).toBe(false)
         expect(raw[0]).not.toContain('\n')
         expect(REQUEST_TIMING_FILTER_PATTERN).toBe('{ $.sssb = "request-timing" }')
+    })
+
+    it('leaves out a freeze that follows the answer', async () => {
+        handler = (_request, response) => {
+            response.end('ok')
+            // What a server function frozen once it has answered does to whatever waits for the next turn.
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150)
+        }
+        const line = await ask('/')
+        expect(line.totalMs).toBeLessThan(100)
+        expect(line.aborted).toBe(false)
+    })
+
+    it("writes once the answer is handed over, not waiting for the response's close", async () => {
+        let closed: (() => void) | undefined
+        handler = (_request, response) => {
+            const emit = response.emit.bind(response)
+            response.emit = ((name: string, ...args: unknown[]) => {
+                if (name !== 'close') return emit(name, ...args)
+                closed = () => void emit(name, ...args)
+                return true
+            }) as ServerResponse['emit']
+            response.end('ok')
+        }
+        const line = await ask('/')
+        expect(line).toMatchObject({ status: 200, aborted: false })
+        await vi.waitFor(() => expect(closed).toBeDefined())
+        closed!()
+        await sleep(10)
+        expect(lines).toHaveLength(1)
+    })
+
+    /** Answers `bytes` to a client that reads nothing until `then` is done with it, and answers the one line. */
+    async function answerUnread(bytes: number, then: (answer: IncomingMessage) => void): Promise<RequestTimingLine> {
+        let ended = false
+        handler = (_request, response) => {
+            response.end(Buffer.alloc(bytes))
+            ended = true
+        }
+        const before = lines.length
+        const request = http.get(`${origin}/`)
+        request.on('error', () => undefined)
+        const answer = await new Promise<IncomingMessage>((resolve) => request.on('response', resolve))
+        await vi.waitFor(() => expect(ended).toBe(true))
+        await sleep(20)
+        // Too much for the socket to take: nothing is written while bytes still wait in it.
+        expect(lines).toHaveLength(before)
+        then(answer)
+        await vi.waitFor(() => expect(lines.length).toBeGreaterThan(before), 10_000)
+        await sleep(20)
+        expect(lines).toHaveLength(before + 1)
+        return lines[before]!
+    }
+
+    const UNREADABLE_AT_ONCE = 64 * 1024 * 1024
+
+    it('says aborted of an answer whose client leaves while bytes of it still wait', async () => {
+        const line = await answerUnread(UNREADABLE_AT_ONCE, (answer) => void answer.destroy())
+        expect(line.aborted).toBe(true)
+    })
+
+    it('writes a slow reader its line once the last bytes have gone', async () => {
+        const line = await answerUnread(UNREADABLE_AT_ONCE, (answer) => void answer.resume())
+        expect(line.aborted).toBe(false)
+        expect(line.totalMs).toBeGreaterThanOrEqual(15)
+    })
+
+    it('says aborted of a request whose client leaves before the answer, in one line', async () => {
+        let arrived = false
+        let answerLate: () => void = () => undefined
+        handler = (_request, response) => {
+            arrived = true
+            answerLate = () => void response.end('too late')
+        }
+        const request = http.get(`${origin}/`)
+        request.on('error', () => undefined)
+        await vi.waitFor(() => expect(arrived).toBe(true))
+        request.destroy()
+        await vi.waitFor(() => expect(lines).toHaveLength(1))
+        answerLate()
+        await sleep(20)
+        expect(lines).toHaveLength(1)
+        expect(lines[0]!.aborted).toBe(true)
+    })
+
+    it('says aborted of an answer written to a connection the client has just reset', async () => {
+        // The client is a thread of its own, so that it can reset the connection while the server is busy: Node has not
+        // seen the reset when the answer is written, and only the write itself finds out.
+        const flags = new Int32Array(new SharedArrayBuffer(8))
+        const client = new Worker(
+            `const { connect } = require('node:net')
+             const { workerData: { port, flags } } = require('node:worker_threads')
+             const socket = connect(port, '127.0.0.1', () => {
+                 socket.write('GET / HTTP/1.1\\r\\nhost: x\\r\\n\\r\\n')
+                 // Blocks this thread only once the request is on its way.
+                 Atomics.wait(flags, 0, 0, 5000)
+                 socket.resetAndDestroy()
+             })
+             // By then the reset has been sent, not merely asked for.
+             socket.on('close', () => {
+                 Atomics.store(flags, 1, 1)
+                 Atomics.notify(flags, 1)
+             })`,
+            { eval: true, workerData: { port: (server.address() as AddressInfo).port, flags } },
+        )
+        try {
+            handler = (_request, response) => {
+                Atomics.store(flags, 0, 1)
+                Atomics.notify(flags, 0)
+                Atomics.wait(flags, 1, 0, 5000)
+                // Long enough for the reset to cross the loopback.
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+                response.end('ok')
+            }
+            await vi.waitFor(() => expect(lines).toHaveLength(1), 10_000)
+            await sleep(20)
+            expect(lines).toHaveLength(1)
+            expect(lines[0]!.aborted).toBe(true)
+        } finally {
+            await client.terminate()
+        }
+    })
+
+    it("tells a page's data from its document, and a prefetch from a click, by Next's headers alone", async () => {
+        // The line has read them as the request arrived: what is done to the request's headers later is not its concern.
+        handler = (request, response) => {
+            delete request.headers['rsc']
+            delete request.headers['next-router-prefetch']
+            delete request.headers['next-router-segment-prefetch']
+            response.end('ok')
+        }
+        const asked = async (path: string, headers: Record<string, string> = {}) => {
+            const line = await ask(path, { headers })
+            return [line.rsc, line.prefetch]
+        }
+        expect(await asked('/')).toEqual([false, false])
+        expect(await asked('/?_rsc=1abc2')).toEqual([false, false])
+        expect(await asked('/', { rsc: '1' })).toEqual([true, false])
+        expect(await asked('/', { rsc: '1', 'next-router-prefetch': '1' })).toEqual([true, true])
+        expect(await asked('/', { rsc: '1', 'next-router-segment-prefetch': '/hunter2' })).toEqual([true, true])
+        // Not Next's marker, so not an RSC request, and no prefetch without one.
+        expect(await asked('/', { rsc: 'hunter2', 'next-router-prefetch': '1' })).toEqual([false, false])
+        for (const line of raw) expect(line).not.toContain('hunter2')
     })
 
     it('names the route by its pattern, never the path or the query string', async () => {
@@ -366,12 +510,15 @@ describe('the request-timing line', () => {
                 'https://rds-data.eu-west-2.amazonaws.com',
                 'https://secretsmanager.eu-west-2.amazonaws.com',
                 'https://api.anthropic.com:443',
+                'https://123456789012.cloudfront-kvs.global.api.aws',
+                // CloudFront's own API, where a KeyValueStore is made, is not the store.
+                'https://cloudfront.amazonaws.com',
             ].map((requestOrigin) => ({ origin: requestOrigin }))
             for (const request of calls) created.publish({ request })
             for (const request of calls) done.publish({ request, trailers: [] })
             response.end('ok')
         }
-        expect(await ask('/')).toMatchObject({ idpCalls: 2, storageCalls: 3, otherCalls: 2, dbCalls: 0 })
+        expect(await ask('/')).toMatchObject({ idpCalls: 2, storageCalls: 4, otherCalls: 3, dbCalls: 0 })
     })
 
     it('survives listeners handed what they do not expect, and a log that throws', async () => {

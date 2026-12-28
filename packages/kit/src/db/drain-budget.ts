@@ -24,7 +24,8 @@ import { checkServerTimeoutMs, SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-
  * whatever the others hold and wherever their ids fall. Under a bound a tenant's own listed rows (its oldest due, up to
  * the listing limit) are shuffled too, so a row that fails every time and stays due cannot take that tenant's first
  * turn every tick; with no bound every row runs, and each tenant's keep their oldest-first order. Nothing about the
- * order is stored.
+ * order is stored. The deliveries drain takes turns inside a tenant too, one row from each endpoint before a second from
+ * any (`laneOf`, safeinsights/sssb#1349), and lists its rows that way, so one endpoint's backlog holds up no other's.
  *
  * THE REMAINDER. A row the drain does not start is not touched: no claim, no lock, no write. It is still due, and the
  * next tick lists it again. Nothing is lost, and nothing runs twice, since running twice is what each drain's own
@@ -51,7 +52,8 @@ export interface DrainLeft {
     /**
      * Due rows the drain listed and did not start, which the next tick lists again. A lower bound: a drain lists at
      * most one row more than `maxItems` for each tenant (enough to know it stopped on its bound, since no tick could
-     * start more of one tenant's), and lists no tenant once its listing deadline (`LISTING_SHARE`) has passed.
+     * start more of one tenant's; the deliveries drain lists two for each of a tenant's endpoints where that is more), and
+     * lists no tenant once its listing deadline (`LISTING_SHARE`) has passed.
      */
     deferred: number
     /** What stopped the drain, or null when it started every due row there was. */
@@ -389,6 +391,32 @@ export function shuffled<T>(items: readonly T[], budget: DrainBudget, idOf: (ite
 }
 
 /**
+ * A tenant's listed rows in the order the drain takes them: one from each of its lanes in turn (`laneOf`: a delivery's
+ * endpoint), the lanes and each lane's rows in a fresh random order. With one lane it is the rows, shuffled.
+ */
+function inLanes<T>(
+    rows: readonly T[],
+    budget: DrainBudget,
+    rowKey: (row: T) => string,
+    laneOf: (row: T) => string,
+): T[] {
+    const byLane = new Map<string, T[]>()
+    for (const row of rows) {
+        const lane = byLane.get(laneOf(row))
+        if (lane) lane.push(row)
+        else byLane.set(laneOf(row), [row])
+    }
+    const lanes = shuffled([...byLane.keys()], budget, (lane) => lane).map((lane) =>
+        shuffled(byLane.get(lane)!, budget, rowKey),
+    )
+    const order: T[] = []
+    for (let turn = 0, left = lanes; left.length > 0; turn += 1, left = left.filter((lane) => lane.length > turn)) {
+        for (const lane of left) order.push(lane[turn]!)
+    }
+    return order
+}
+
+/**
  * Lists each tenant's due rows, the tenants in a random order (`listOne` runs one tenant's query; `rowKey` is a row's
  * id), shuffles each tenant's rows, then runs `run` over them round-robin until the rows or the budget run out. Under a
  * deadline it does that in passes: each lists for at most `LISTING_SHARE` of what is left of the window, then runs what
@@ -404,6 +432,7 @@ export async function drainFairly<T>(
     listOne: (tenantId: string) => Promise<readonly T[]>,
     rowKey: (row: T) => string,
     run: (row: T, tenantId: string) => Promise<void>,
+    laneOf: (row: T) => string = () => '',
 ): Promise<DrainLeft> {
     const bounded = Number.isFinite(budget.maxItems) || Number.isFinite(budget.deadline)
     const clock = budget.clock ?? Date.now
@@ -424,7 +453,7 @@ export async function drainFairly<T>(
             // Under a bound a tenant's own rows are shuffled too, so one that fails every time without advancing (and so
             // is listed first every tick, being the oldest) does not take that tenant's turn tick after tick. With no
             // bound every row runs, so they keep their oldest-first order.
-            if (rows.length > 0) queues.push({ tenantId, rows: bounded ? shuffled(rows, budget, rowKey) : rows })
+            if (rows.length > 0) queues.push({ tenantId, rows: bounded ? inLanes(rows, budget, rowKey, laneOf) : rows })
         }
         const left = await runRoundRobin(queues, { ...budget, maxItems: budget.maxItems - started }, run)
         if (left.stoppedBy !== null || next >= order.length) return left
