@@ -27,7 +27,6 @@ import {
     packageDirFrom,
     ownTests,
     parseWorkspaceYaml,
-    pinReport,
     portSlotProblems,
     PROBE,
     singletonProblems,
@@ -36,6 +35,7 @@ import {
     vitestInvocations,
     workspacePackages,
 } from '../../packages/tools/src/commands/doctor-checks.js'
+import { pinReport } from '../../packages/tools/src/commands/doctor-pins.js'
 import {
     listTimeoutMs,
     projectsRunning,

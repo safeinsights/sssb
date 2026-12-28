@@ -72,7 +72,6 @@ import {
     ownTests,
     packageDirFrom,
     parseWorkspaceYaml,
-    pinReport,
     portSlotProblems,
     PROBE,
     realish,
@@ -81,6 +80,7 @@ import {
     versionProblems,
     vitestInvocations,
 } from './doctor-checks.js'
+import { pinReport } from './doctor-pins.js'
 import { secretScanBranchReport, secretScanFloorReport } from './doctor-secret-scan.js'
 import { toolsSpecOf } from './pin.js'
 import { settingsReports } from './doctor-settings.js'

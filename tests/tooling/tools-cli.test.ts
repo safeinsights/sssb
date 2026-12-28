@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import {
     appendFileSync,
     chmodSync,
+    cpSync,
     existsSync,
     mkdirSync,
     readdirSync,
@@ -88,6 +89,19 @@ describe('sssb (the dispatcher)', () => {
         const result = sssb(root, ['constructor'])
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('unknown command "constructor"')
+    })
+
+    // From the unpacked tarball, before any install: `check-gitleaks` in a generated secret-scan job, and `add-app` in
+    // pack-and-consume, which a pull request into an integration branch does not run.
+    it('starts the commands that run uninstalled with no package beside them', () => {
+        const dir = realpathSync(makeTestTmpDir('sssb-cli-bare-'))
+        for (const part of ['bin', 'src', 'package.json'])
+            cpSync(path.join(ROOT, 'packages/tools', part), path.join(dir, part), { recursive: true })
+        const says = (name: string) =>
+            spawnSync(process.execPath, [path.join(dir, 'bin/sssb.js'), name], { cwd: root, encoding: 'utf8' }).stderr
+        expect(says('add-app')).toMatch(/^sssb add-app: name the app/)
+        expect(says('check-gitleaks')).toMatch(/^sssb check-gitleaks: usage: /)
+        expect(says('ci')).toMatch(/^usage: sssb ci /)
     })
 })
 
