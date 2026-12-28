@@ -196,7 +196,23 @@ describe('two copies of the kit in one server process', () => {
                 await relabel(finished!, 'stale')
             })
             await expect(stale).rejects.toBeInstanceOf(CommittedTransactionError)
-            expect(warned).toHaveBeenCalledTimes(2)
+            // The same with a statement of its own failed before, which leaves the transaction open in its failed state.
+            const aborted = routes.withTenant(TENANTS.harbor, async (trx) => {
+                await sql`SELECT 1 / 0`.execute(trx).catch(() => undefined)
+                await relabel(finished!, 'aborted')
+            })
+            await expect(aborted).rejects.toBeInstanceOf(CommittedTransactionError)
+            // And with one of its own still running, and another waiting for it.
+            const lost: Promise<unknown>[] = []
+            const busy = routes.withTenant(TENANTS.harbor, async (trx) => {
+                lost.push(sql`SELECT pg_sleep(5)`.execute(trx), relabel(trx, 'busy'))
+                for (const query of lost) query.catch(() => undefined)
+                await sql`SELECT pg_sleep(0.05)`.execute(admin)
+                await relabel(finished!, 'busy')
+            })
+            await expect(busy).rejects.toBeInstanceOf(CommittedTransactionError)
+            for (const { status } of await Promise.allSettled(lost)) expect(status).toBe('rejected')
+            expect(warned).toHaveBeenCalledTimes(4)
             expect(warned).toHaveBeenCalledWith(expect.stringContaining('transaction still open'))
         } finally {
             warned.mockRestore()
