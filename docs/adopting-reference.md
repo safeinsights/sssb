@@ -2039,10 +2039,23 @@ in them. The steps say why each is there:
    the lower bound of your root `package.json`'s `@sssb/tools` range, and never lowers it: the check then refuses any
    range below that. A workflow generated before the floor has none, and the command says so: the floor is 0.40.0's optional
    scaffold entry, which replaces the whole check step, its `env` and the script lines that read it, since an `env` alone
-   checks nothing (safeinsights/sssb#1114). Then each person updates their installed plugin: `claude plugin marketplace update sssb`, then
-   `claude plugin update sssb@sssb --scope project`, and restarts Claude Code (the update applies on restart). Where
-   the update answers that the old commit is already the latest, Claude Code still holds the marketplace at it:
-   `pnpm exec sssb doctor` prints the command that moves it (safeinsights/sssb#1200).
+   checks nothing (safeinsights/sssb#1114). Then each person updates their installed plugin, from the workspace, and
+   restarts Claude Code (the update applies on restart). `<commit>` is the `ref` now in `.claude/settings.json`:
+
+    ```sh
+    claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project
+    claude plugin marketplace update sssb
+    claude plugin update sssb@sssb --scope project
+    ```
+
+    The first command moves the marketplace to that commit. Without it `claude plugin update` can answer that the old one
+    is already the latest, so run all three now if an earlier upgrade left your plugin behind. Where `claude plugin list`
+    shows the install at user scope, end the last command with `--scope user`: a user-scope install is one copy for every
+    workspace on this machine. Where `claude plugin marketplace add` is refused,
+    your user or managed settings declare that marketplace differently: change that entry, then run it again.
+    `pnpm exec sssb doctor` says if a plugin is still behind, and prints these
+    commands with the commit filled in.
+
 5. **Apply each required entry's "To adopt"**, and each optional one's you choose, section by section (an optional
    entry asks nothing of you: leaving it breaks nothing):
     - **Seam changes**: what your app must say or satisfy to build (next section). `pnpm typecheck` and `pnpm lint`

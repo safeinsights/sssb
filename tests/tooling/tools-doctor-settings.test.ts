@@ -713,6 +713,8 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
             'claude plugin marketplace update sssb',
             'claude plugin update sssb@sssb --scope project',
             'then restart Claude Code',
+            'Where `claude plugin marketplace add` is refused, your user or managed settings declare that marketplace ' +
+                'differently: change that entry, then run it again',
         ])
     })
 

@@ -19,6 +19,13 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { githubRepositoryOf, printable, sourceRepository } from './doctor-checks.js'
+import {
+    nameWord,
+    pluginUpdateCommands,
+    printsInCommand,
+    REFUSED_ADD_NOTE,
+    USER_SCOPE_NOTE,
+} from './plugin-commands.js'
 
 /** The check an adopter requires: SSSB's reusable workflow, called by a job named `sssb`, ends in `all-checks`. */
 export const REQUIRED_CHECK = 'sssb / all-checks'
@@ -445,46 +452,6 @@ function installedCommit(entry) {
     return named === null || sha.startsWith(named) ? sha : null
 }
 
-/** One POSIX shell word, for a command someone copies. */
-const shellWord = (/** @type {string} */ value) => `'${printable(value).replaceAll("'", "'\\''")}'`
-
-/** A plugin's or a marketplace's name in a command: as it is, unless a shell would read more into it. */
-const nameWord = (/** @type {string} */ name) => (/^[\w.@-]+$/.test(name) ? name : shellWord(name))
-
-/**
- * The commands that bring an install to the pinned commit. The two the release notes give (`marketplace update`, then
- * `update`) leave it where it is after the pin has moved while Claude Code still holds the marketplace at its old commit,
- * answering "already at the latest version", so the marketplace is added at the new one first (observed with 2.1.354).
- * @param {string} key `plugin@marketplace`
- * @param {string} marketplace
- * @param {any} source the settings' `source` of that marketplace
- * @param {string} ref the pinned commit
- * @param {unknown} scope the install's
- */
-function updateCommands(key, marketplace, source, ref, scope) {
-    const from = source.source === 'github' ? source.repo : source.url
-    const at = ['user', 'project', 'local', 'managed'].find((known) => known === scope) ?? 'project'
-    return [
-        `claude plugin marketplace add ${shellWord(`${from}#${ref}`)} --scope project`,
-        `claude plugin marketplace update ${nameWord(marketplace)}`,
-        `claude plugin update ${nameWord(key)} --scope ${at}`,
-        'then restart Claude Code',
-    ]
-}
-
-/**
- * Whether the command doctor prints may carry a marketplace's `source`: a `github` one, or a `git` one whose whole url
- * is SSSB's repository at github.com. `sourceRepository` alone reads the name off the end of any url, and a url may
- * carry a token.
- * @param {any} source a source `sourceRepository` takes for `repository`
- * @param {string} repository `owner/name`, lowercased
- */
-function printsInCommand(source, repository) {
-    if (source.source !== 'git') return true
-    const url = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]([^/\s:@?#]+\/[^/\s:@?#]+?)(?:\.git)?\/?$/i
-    return url.exec(source.url)?.[1]?.toLowerCase() === repository
-}
-
 /**
  * One installed plugin's line, and whether it is at the commit the settings pin its marketplace at (safeinsights/sssb#1200).
  * Only a marketplace the settings declare from SSSB's `repository` is compared: its plugins are directories of the
@@ -503,11 +470,7 @@ function installedLines({ key, entry, settings, file, repository, known }) {
     const source = settings?.extraKnownMarketplaces?.[marketplace]?.source
     if (repository === null || sourceRepository(source) !== repository) return { state: 'ok', lines: [line] }
     // Every workspace's README and CLAUDE.md ask for `--scope project`.
-    const scope =
-        entry.scope === 'user'
-            ? ' (this workspace asks for --scope project: a user-scope install is one copy for every workspace on ' +
-              'this machine)'
-            : ''
+    const scope = entry.scope === 'user' ? ` (this workspace asks for --scope project: ${USER_SCOPE_NOTE})` : ''
     const ref = typeof source.ref === 'string' ? source.ref : null
     const registered = known?.[marketplace]?.source?.source
     if (registered === 'directory' || registered === 'file')
@@ -543,7 +506,9 @@ function installedLines({ key, entry, settings, file, repository, known }) {
         state: 'stale',
         lines: [
             `${line}, at ${commit}, not ${ref}, which ${file} pins${scope}`,
-            ...updateCommands(key, marketplace, source, ref, entry.scope),
+            ...pluginUpdateCommands({ source, ref, marketplace, plugins: [key], scope: entry.scope }),
+            'then restart Claude Code',
+            REFUSED_ADD_NOTE,
         ],
     }
 }

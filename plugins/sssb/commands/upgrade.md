@@ -43,12 +43,19 @@ each one changed. This command is the release you are on; where it and the new r
    the secret scan's `SSSB_TOOLS_FLOOR` to the lower bound of the root `package.json`'s `@sssb/tools` range. If it says
    the workflow has no floor, the floor is 0.40.0's optional scaffold entry: if it is chosen (step 1), replace the whole
    check step with the one that entry gives, since a floor in the step's `env` alone checks nothing. Each person
-   then updates the plugin and restarts Claude Code; until then the old commands run:
+   then updates the plugin, from the workspace, and restarts Claude Code; until then the old commands run. `<repo>` and
+   `<commit>` are the marketplace's `repo` and `ref` in `.claude/settings.json`, and the first command moves the
+   marketplace to that commit, without which the update can answer that the old one is already the latest:
 
     ```sh
+    claude plugin marketplace add '<repo>#<commit>' --scope project
     claude plugin marketplace update sssb
     claude plugin update sssb@sssb --scope project
     ```
+
+    Where `claude plugin list` shows the install at user scope, end the last command with `--scope user`: a user-scope
+    install is one copy for every workspace on this machine. Where `claude plugin marketplace add` is refused, your user
+    or managed settings declare that marketplace differently: change that entry, then run it again.
 
 6. **Apply each required entry's To adopt**, and the optional ones the person chose, in the order the notes give, and
    delete what each Now deletable names. Then `pnpm knip`, which finds what the upgrade left unused.

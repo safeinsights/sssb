@@ -34,6 +34,13 @@ import {
     stampedCommit,
     WORKFLOW_USES,
 } from './doctor-checks.js'
+import {
+    nameWord,
+    pluginUpdateCommands,
+    printsInCommand,
+    REFUSED_ADD_NOTE,
+    USER_SCOPE_NOTE,
+} from './plugin-commands.js'
 
 const SETTINGS = '.claude/settings.json'
 
@@ -460,6 +467,43 @@ function pinApp(args, cwd = process.cwd()) {
     return takeAppDir(args, cwd)
 }
 
+/**
+ * What each person runs once the marketplace's pin has moved: their install stays where it was until they do
+ * (safeinsights/sssb#1278).
+ * @param {string} settings `.claude/settings.json`, with the pins raised
+ * @param {string[]} marketplaces the names the pins were raised in
+ * @param {string} repository `owner/name`, lowercased
+ * @param {string} commit
+ * @returns {string[]}
+ */
+function pluginAdvice(settings, marketplaces, repository, commit) {
+    const parsed = JSON.parse(settings)
+    const enabled = Object.entries(parsed.enabledPlugins ?? {})
+        .filter(([, on]) => on === true || (Array.isArray(on) && on.length > 0))
+        .map(([key]) => key)
+    const commands = marketplaces.flatMap((marketplace) => {
+        // The settings as parsed keep the last of a name written twice, which may not be the one whose pin was raised.
+        const source = parsed.extraKnownMarketplaces?.[marketplace]?.source
+        if (sourceRepository(source) !== repository) return []
+        const own = enabled.filter((key) => key.endsWith(`@${marketplace}`))
+        const plugins = own.length > 0 ? own : [`<plugin>@${marketplace}`]
+        const [add = '', ...updates] = pluginUpdateCommands({ source, ref: commit, marketplace, plugins })
+        // A url that is not printed leaves its `add` to the person, and the updates carry none.
+        return printsInCommand(source, repository)
+            ? [add, ...updates]
+            : [`(\`claude plugin marketplace add\` the ${nameWord(marketplace)} marketplace at ${commit})`, ...updates]
+    })
+    if (commands.length === 0) return []
+    return [
+        'Then each person updates their installed plugin, from this workspace, and restarts Claude Code:',
+        ...commands.map((command) => `  ${command}`),
+        '`claude plugin marketplace add` moves the marketplace to that commit: without it the update can answer that the ' +
+            'old one is already the latest. Where `claude plugin list` shows an install at user scope, end its `plugin ' +
+            `update\` with \`--scope user\`: ${USER_SCOPE_NOTE}. ${REFUSED_ADD_NOTE}. \`pnpm exec sssb doctor\` says ` +
+            'if a plugin is still behind.',
+    ]
+}
+
 /** @param {string} file */
 const readIfThere = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : null)
 
@@ -584,12 +628,10 @@ export async function run(args) {
         )
     else {
         console.log(`Raised ${moved} pin(s) to ${commit}. Review the diff, then commit it with the package versions.`)
-        if (marketplaces.length > 0) {
-            console.log(
-                'Then each person updates their installed plugin and restarts Claude Code: ' +
-                    `\`claude plugin marketplace update ${marketplaces[0]}\`, then \`claude plugin update <plugin>@${marketplaces[0]} --scope project\``,
-            )
-        }
+        const raised = plan.files.find(({ file }) => file === SETTINGS)
+        if (raised !== undefined && marketplaces.length > 0)
+            for (const line of pluginAdvice(raised.text, [...new Set(marketplaces)], repository, commit))
+                console.log(line)
     }
     return 0
 }
