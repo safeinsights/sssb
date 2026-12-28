@@ -15,4 +15,4 @@ Behaviour is unchanged. If a notice of yours is for the admins alone, filter the
 `members: members.filter((m) => m.role === 'admin')`.
 
 The guide also says that a team's staff, like its admins, may pause the held erasure of a member of their team. They
-always could; the held-erasure page said "As a team admin", and now says "You help manage this person's team".
+always could; the held-erasure page said "As a team admin", and no longer does.

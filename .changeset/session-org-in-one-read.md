@@ -8,8 +8,9 @@
 
 **Action.** required
 
-**What changed.** This reaches your tests under either org source, since a test that mocks the auth port reads the team as
-a fixed org source does; in a deployment it changes requests under a fixed org source alone. There, `sessionOrgOf` (`@sssb/kit/db/session-scope`), and `requirePersonCaller` through it, made two reads one after the other.
+**What changed.** This reaches your tests under either org source, since a test that mocks the auth port keeps no team
+row. In a deployment it changes every request under a fixed org source, and under the provider's organizations only one
+whose `user` is a copy, or that follows a write to a team or tenant row. In those, `sessionOrgOf` (`@sssb/kit/db/session-scope`), and `requirePersonCaller` through it, made two reads one after the other.
 It makes one, with `orgBindingsForSlugs` from `@sssb/kit/db/org-lookup`, and asks `tenantIdForSlug` and `orgIdForSlug` only
 where that finds nothing: a session whose team or tenant has no row costs one read more than before. What it answers, and
 what `authorize` accepts after it, are unchanged.
@@ -32,5 +33,6 @@ fails (`db.ready is not a function`), and over the simulated one the id of the s
 one, in place of your mock's. In the generated app, `src/app/api/items/route.test.ts` and
 `src/app/api/personal-data/personal-data-routes.test.ts` each need `orgBindingsForSlugs` in their mock.
 
-A test of yours that counts a route's calls (`emulatedDataApi`) with a stand-in for the auth port finds one fewer: lower its
-number.
+A test of yours that holds an exact number of calls (`emulatedDataApi`) needs a lower one: one fewer with a stand-in for
+the auth port, and fewer again where the route makes a read that "Fewer RDS Data API calls for the agreements gate, the
+bell and other single reads" names.

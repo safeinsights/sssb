@@ -163,4 +163,4 @@ Read this before adding a table, a column that names a person, storage objects, 
     what stopped it when it does not end `done`. It stands in for the identity provider and notifies nobody. Pass
     `{ app }` for what your hooks read as `context.app`, and `{ storage }` for a store that holds the person's files.
     `expectPersonErased` fails naming each text or json column of the tenant that still holds the person's id or an
-    address of theirs. It does not look in the store: where your `erase` hook deletes files, assert that yours is empty.
+    address of theirs. It does not look in the store: where your `erase` hook deletes files, assert that yours no longer holds the person's.
