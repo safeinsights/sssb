@@ -721,7 +721,7 @@ export function configuredAuth(
         orgs: () => Promise<OrgRef[]>
         /** The org row of the team the session acts in, where the binding check read it; null under a fixed source. */
         row: OrgBinding | null
-        /** The simulated world the person was placed in, taken before anything of it was read (`SeenSession.world`). */
+        /** The simulated world as the resolution began, before the person was placed (`SeenSession.world`). */
         world: number
     } | null> => {
         const world = worldEpoch()

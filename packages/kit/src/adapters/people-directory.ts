@@ -48,8 +48,8 @@ export interface SeenSession {
     /** The team's org row, where the port read it (under the provider's organizations, bound); null under a fixed source. */
     org: { tenantId: string; orgId: string; providerOrgId: string | null } | null
     /**
-     * The simulated world the session was resolved in (`worldEpoch`, ./world-epoch.ts), taken before its org row was
-     * read: once that world is gone nothing is recorded, since the row's ids went with it. A deployment has one world.
+     * The simulated world as the session's resolution began (`worldEpoch`, ./world-epoch.ts), so its org row is of that
+     * world or a later one: once the world has moved past it nothing is recorded. A deployment has one world.
      * Left out (a test), the world of the moment.
      */
     world?: number
