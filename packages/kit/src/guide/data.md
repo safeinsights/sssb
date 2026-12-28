@@ -66,6 +66,9 @@ Read this before writing a query, a migration, a table, a database role or funct
   are listed in `src/app-config/db/migrations/index.ts`. A new tenant table copies the RLS pattern of
   `src/app-config/db/migrations/1001_items.ts`, the generated app's first migration (once you have removed it, read it
   in SSSB's repository at your release), and its isolation proofs go in `src/app-config/db/rls-proofs.ts`.
+  It takes `ENABLE` and `FORCE ROW LEVEL SECURITY` both: without `FORCE` the policy does not hold for the table's owner,
+  which the server logs in as until `withTenant` switches to `app_user`, so a statement that ran outside that scope would
+  reach every tenant's rows. The whole migration is below.
   Grant `app_user` only the row privileges a route needs (SELECT, INSERT, UPDATE, DELETE), never `GRANT ALL`: TRUNCATE
   ignores row-level security, and the RLS coverage check fails it, TRIGGER, REFERENCES and MAINTAIN. It also holds
   each permissive policy's expressions to that migration's predicate,
@@ -73,6 +76,40 @@ Read this before writing a query, a migration, a table, a database role or funct
   that isolates another way (through a join) is named with its reason in `rlsPolicyExceptions`, exported from
   `src/app-config/db/rls-proofs.ts` (`RlsPolicyExceptions`, `@sssb/kit/db/rls-proofs`), and proved there. Never grant
   a partition to `app_user`: query its parent, whose policies apply.
+- The generated app's `1001_items.ts`, to copy for a new tenant table:
+
+    ```ts
+    import { Kysely, sql } from 'kysely'
+
+    export async function up(db: Kysely<any>): Promise<void> {
+        await db.schema
+            .createTable('items')
+            .addColumn('id', 'uuid', (col) => col.primaryKey().defaultTo(sql`gen_random_uuid()`))
+            .addColumn('tenant_id', 'uuid', (col) => col.notNull().references('tenants.id'))
+            .addColumn('org_id', 'uuid', (col) => col.notNull().references('organizations.id'))
+            .addColumn('title', 'text', (col) => col.notNull())
+            .addColumn('created_by_user_id', 'text', (col) => col.notNull())
+            .addColumn('created_at', 'timestamptz', (col) => col.notNull().defaultTo(sql`now()`))
+            .execute()
+
+        await sql`GRANT SELECT, INSERT, UPDATE ON items TO app_user`.execute(db)
+        await sql`ALTER TABLE items ENABLE ROW LEVEL SECURITY`.execute(db)
+        await sql`ALTER TABLE items FORCE ROW LEVEL SECURITY`.execute(db)
+        // NULLIF: unset tenant context must mean zero rows, never a cast error — a session that has
+        // ever SET LOCAL this GUC reports '' (not NULL) afterwards.
+        await sql`
+            CREATE POLICY tenant_isolation ON items
+            FOR ALL
+            USING (tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid)
+            WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant', true), '')::uuid)
+        `.execute(db)
+    }
+
+    export async function down(db: Kysely<any>): Promise<void> {
+        await db.schema.dropTable('items').execute()
+    }
+    ```
+
 - A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
   PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;
   a trigger still fires), or the RLS coverage check fails it, whatever schema it is in and whatever role passes

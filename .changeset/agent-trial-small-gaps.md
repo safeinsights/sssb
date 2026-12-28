@@ -22,7 +22,9 @@
   derived port, or the slot's default.
 - The app guide says that no line of a commit message is over 100 characters, that a paged table needs an index on what
   the page reads, how a rule for a team's admins and staff is written (`manage`, with `canManageOrg`), and that a
-  write refused in read-only tenant work has the code `25006`. `canManageOrg` has its sentence in the API index.
+  write refused in read-only tenant work has the code `25006`. `canManageOrg` has its sentence in the API index. The data topic says
+  a tenant table takes `FORCE` as well as `ENABLE ROW LEVEL SECURITY`, and why, and prints the whole migration; the
+  jobs topic's sweep says on its line that `ctx.app` needs an `appContext`.
 - `/sssb:new-route` covers a one-record page, `/sssb:new-slice` asks for the static demo's twin of every screen, and
   `/sssb:upgrade` reads the guide's diff without the files where only the stamp moved.
 - About 0.40.0's "Route tests run in Node": a `// @vitest-environment node` line on a test that is not a route test

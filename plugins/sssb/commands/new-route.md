@@ -55,7 +55,7 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
     `try { requireUuidParam(id) } catch { notFound() }` (bound to a `uuid` column, anything else is a database error),
     then `if (!record) notFound()`. Where the rule needs the row, look it up first, scoped to the session's org, then
     `try { authorize(…the row…) } catch (error) { if (error instanceof ForbiddenError) notFound(); throw error }`.
-    The generated app has no `not-found.tsx`, and Next's own page is English: add a translated one beside the page.
+    Next's own not-found page is in English: for a translated one, create `not-found.tsx` beside the page.
 
     A link to a list page goes in the frame's nav (`tests/page-frame.ts` names the links it checks there, so add yours); a link to one record's page goes on its row in the list. Copy
     goes in every locale's catalog (`messages/<locale>.json`) under the app's namespace, listed in `APP_NAMESPACES`

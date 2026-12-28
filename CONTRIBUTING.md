@@ -72,7 +72,8 @@ port only an app calls is the app's, scaffolded by the plugin's `/sssb:new-port`
 ## Everyday conventions
 
 - Formatting is `.editorconfig` + Prettier — run `pnpm lint:fix`, never hand-format.
-- Conventional commits, lowercase subject, ≤100 chars (commitlint hook enforces).
+- Conventional commits, lowercase subject, no line (header, body or footer) over 100 characters (commitlint hook
+  enforces).
 - UI strings go through next-intl; the lint rule catches literals. The catalog is split along the
   framework/app line — framework copy in `packages/kit/src/i18n/messages/*.json`, app copy in
   `apps/showcase/messages/*.json`, deep-merged at load.

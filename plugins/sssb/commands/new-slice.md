@@ -42,7 +42,8 @@ House shape for a slice:
 4. **New table**: its interface in `AppTables` (`src/app-config/db/schema.ts`; the framework's `DB` type
    `extends AppTables`, so `import type { DB }` keeps working), and a migration numbered ≥1001 under
    `src/app-config/db/migrations/`, listed in `src/app-config/db/migrations/index.ts`. Copy the RLS pattern of
-   `src/app-config/db/migrations/1001_items.ts` (enable RLS + the tenant policy). Add the table's section to
+   `src/app-config/db/migrations/1001_items.ts` (`ENABLE` and `FORCE ROW LEVEL SECURITY`, both, and the tenant policy: without `FORCE` the table's owner skips the
+   policy; the `data` topic prints the whole migration). Add the table's section to
    `src/app-config/db/rls-proofs.ts`, using BOTH tenants its runner hands it (`alphaTenantId`, `demoTenantId`):
    isolated reads both ways and a cross-tenant INSERT rejected by `WITH CHECK`. Run it under BOTH `pnpm test:unit`
    and `pnpm test:contract` (the same proofs on real Postgres). A list that can grow pages through
