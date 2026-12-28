@@ -365,7 +365,8 @@ world added NEXT TO `northwind` and `westgate` therefore puts both on every sign
 `@sssb/kit` needs the starter's names: SSSB's own tests run against `packages/kit/test-fixture` in SSSB's repository.
 What does name them is yours to change in the same commit:
 
-- `apps/<app>/tests/people.ts`, the one file the specs take the seed's people and tenants from: edit its ids (`apps/<app>/src/seed/people.test.ts` fails, naming the role, until they fit).
+- `apps/<app>/tests/people.ts`, the one file the specs take the seed's people and tenants from: edit its ids
+  (`apps/<app>/src/seed/people.test.ts` fails, naming the role, until they fit).
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org, with a person in it who has
   standing there (the conformance suite's `operator-team` check).
 
@@ -379,8 +380,9 @@ you can see by using the app and not only in tests. WHERE it lives is yours.
 ([ADR-0004](adr/0004-tenancy-rls.md), addendum of 2026-11-16), as long as the isolation proofs for your own
 tables still use two. They always can: `apps/<app>/src/app-config/db/rls-proofs.ts` is handed two tenants and an
 organization in each by the framework's proof runner, which creates them on every run and never reads your
-seed. Drop the second tenant's sign-in and its cross-tenant assertions from the specs above in the same commit,
-and keep the cross-tenant proofs. Nothing gates that last part — the RLS coverage check proves every table
+seed. The tests still ask for a second tenant, as `otherTenantAdmin` in `apps/<app>/tests/people.ts`: in the same commit drop
+that role, what `apps/<app>/src/seed/people.test.ts` asks of it and the specs' cross-tenant assertions, give its other
+uses another person, and keep the cross-tenant proofs. Nothing gates that last part — the RLS coverage check proves every table
 is protected, not that your proofs exercise two tenants — so it is yours to keep honest.
 
 **The Items slice is a worked example, so read what it teaches before you delete it, and delete it before you register your own.**
