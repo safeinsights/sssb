@@ -51,6 +51,7 @@ import { ticketAssignStatic } from '../app-config/presets/operations/ticket-assi
 import { actorsHeldFlag, tabs as appSimulatorTabs } from '../app-config/simulator'
 import { type EscalationStatus, escalationMachine } from '../domain/escalations'
 import { TICKET_PAGE_SIZE, nextTicketRef, type TicketStatus } from '../domain/tickets'
+import { closeIdleDemoTickets } from './close-idle-tickets'
 import { applyDemoTicketChanges, type DemoTicket } from './ticket-changes'
 import { ticketOfTeam } from './ticket-lookup'
 
@@ -263,10 +264,11 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
     const world = useDemoWorld({
         secondFactor,
         inboundHandlers: { support: ticketFromEmail('open'), feedback: ticketFromEmail('resolved') },
-        // The nightly sweep's schedule and notices, as the server's. The world runs the job and not its handler, so here
-        // it closes no ticket and tells nobody (docs/decisions/2026-12-27-nightly-sweep-worked-example.md).
+        // The nightly sweep's schedule and notices, as the server's, and what its handler does: the world runs the job, and
+        // this applies it to the desk's own tickets. Advance the clock past a month to see it close the waiting one.
         teamSchedules,
         jobNotify,
+        onJobCompleted: (job, effects) => closeIdleDemoTickets(job, demoTickets, setDemoTickets, effects),
         // Static halves of the app's demo-preset operation kinds — the twins of the server halves on
         // @sssb/app-config/preset-operations. Built from THIS render's rows, like the inbound twins above.
         presetOperations: {
@@ -552,6 +554,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                                 orgSlug: activeOrgSlug,
                                 changes,
                                 actor: { id: person.id, name: world.name },
+                                at: world.clock.worldNowIso,
                             },
                             {
                                 setTickets: setDemoTickets,

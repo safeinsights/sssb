@@ -88,6 +88,7 @@ import { webhookSignatureHeader } from '../core/webhook-signing'
 import { webhookUrlRefusal } from '../core/webhook-url'
 import { createDemoBuilderDriver, createDemoServiceDriver, type DemoServiceScope } from './actor-drivers'
 import type {
+    DemoCompletedJob,
     DemoPersonalData,
     DemoPersonalTokens,
     DemoWorld,
@@ -347,6 +348,18 @@ export class DemoWebhookEndpointRefused extends Error {
     }
 }
 
+/** Runs a callback of the app's from an effect: what it throws is the page's uncaught error, never React's, which would
+ *  take the whole demo down with it. */
+function callIsolated(call: () => void): void {
+    try {
+        call()
+    } catch (error) {
+        queueMicrotask(() => {
+            throw error
+        })
+    }
+}
+
 /** What a settled reset answers, whatever the app's own reset did: the app reports its own failure. */
 const noop = (): void => undefined
 
@@ -360,6 +373,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         jobRetry = {},
         teamSchedules = {},
         jobOutcome,
+        onJobCompleted,
         onPersonErased,
         secondFactor: requiredSecondFactor = 'off',
     } = options
@@ -526,6 +540,30 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     useEffect(() => {
         jobsRef.current = jobs
     }, [jobs])
+    // The jobs that have completed and whose effect the composition root has yet to apply (`onJobCompleted`), by id, in the
+    // order they ended. A ref, so a reset empties it at once: no call for a job of the old world lands in the new one.
+    const completedJobs = useRef<string[]>([])
+    const [, nextCompletedJob] = useReducer((calls: number) => calls + 1, 0)
+    // One call a commit, so each reads the rows and the clock as the last left them, as the server's handlers do. An id is
+    // taken once its job shows completed: the commit it is found in may be older than the one that ends the job.
+    useEffect(() => {
+        const job = completedJobs.current
+            .map((id) => jobs.find((candidate) => candidate.id === id))
+            .find((candidate) => candidate?.status === 'completed')
+        if (!job) return
+        completedJobs.current = completedJobs.current.filter((id) => id !== job.id)
+        nextCompletedJob()
+        if (!onJobCompleted) return
+        const ended: DemoCompletedJob = {
+            kind: job.kind,
+            jobId: job.id,
+            tenantSlug: job.tenantSlug,
+            orgSlug: job.orgSlug,
+            requestedBy: job.requestedBy ?? null,
+            at: new Date(Date.now() + clockOffsetMs).toISOString(),
+        }
+        callIsolated(() => onJobCompleted(ended, { logAudit: logAuditBy, notifyAdminsOf, notifyMemberOf }))
+    })
 
     const erasedIds = new Set(erasedPeople.map((erased) => erased.personId))
     // Team management's overlay applied. A person removed from their last team leaves every list here: the demo has
@@ -627,6 +665,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             tenant.slug,
             activeOrgSlug,
         )
+    }
+
+    /** `logAudit` as the composition root has it: the signed-in person's, or `by`'s. */
+    function logAuditBy(...[action, subjectType, subjectId, by]: Parameters<DemoWorld['logAudit']>) {
+        if (!by) return logAudit(action, subjectType, subjectId)
+        const { actorUserId, tenantSlug, orgSlug } = by
+        appendAudit({ action, subjectType, subjectId, actorUserId }, tenantSlug, orgSlug)
     }
 
     /** The same append, for a mutation whose tenant/org is RESOLVED rather than ambient (inbound mail
@@ -912,12 +957,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * What the server's recordJobStatus emits at a job's hop: the job.status_changed webhook to the JOB's org (not the
      * viewer's), at every hop `JOB_STATUS_CHANGED_STATUSES` names (into `running`, and to the end); an org-less job
      * emits none. A job's end calls it as the webhook half of its terminal hop; a service actor's completion takes only
-     * this half, as its server route calls recordJobStatus alone.
+     * this half, as its server route calls recordJobStatus alone. Every completion passes here, so it is also where the
+     * composition root's `onJobCompleted` call is queued.
      */
     function emitJobWebhook(
         job: { id: string; kind: string; tenantSlug: string; orgSlug: string | null },
         status: JobStatus = 'completed',
     ) {
+        if (status === 'completed') completedJobs.current.push(job.id)
         if (job.orgSlug === null || !JOB_STATUS_CHANGED_STATUSES.includes(status)) return
         enqueueWebhookFor({ tenantSlug: job.tenantSlug, orgSlug: job.orgSlug }, 'job.status_changed', {
             jobId: job.id,
@@ -2397,6 +2444,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setFlags(INITIAL_FLAGS)
         setActorHolds({})
         setJobs([])
+        completedJobs.current = []
         setInbound([])
         setEndpoints([])
         setDeliveries([])
@@ -2638,7 +2686,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         acceptAgreement,
 
         logEvent,
-        logAudit,
+        logAudit: logAuditBy,
         pushNotice,
 
         enqueueWebhook,
