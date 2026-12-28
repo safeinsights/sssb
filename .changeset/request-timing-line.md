@@ -16,13 +16,19 @@ single call, with parameter-type describes counted apart, and around the `pg` po
 fields are `RequestTimingLine` in `@sssb/kit/core/log-terms`, with `REQUEST_TIMING_FIELDS` and
 `REQUEST_TIMING_FILTER_PATTERN`. It is off unless an app turns it on.
 
-**To adopt.** In `src/instrumentation.ts`, inside `register()`:
+**To adopt.** In `src/instrumentation.ts`, which the generated app does not have (create it):
 
 ```ts
-if (process.env.NEXT_RUNTIME === 'nodejs') (await import('@sssb/kit/observability/request-timing')).startRequestTiming()
+export async function register(): Promise<void> {
+    if (process.env.NEXT_RUNTIME === 'nodejs') {
+        const { startRequestTiming } = await import('@sssb/kit/observability/request-timing')
+        startRequestTiming()
+    }
+}
 ```
 
 The guide's `vendors-and-environment` topic says what the line holds.
 
-**Now deletable.** An app's own request-timing listener on Node's `http.server`, `http.client` or `undici` diagnostics
-channels, and any timing kept through Kysely's `log` hook.
+**Now deletable.** A request-timing line of your own: a listener on Node's `http.server`, `http.client` or `undici`
+diagnostics channels, or a timer around `db.withTenant`. Move any metric filter or alarm that reads it to
+`REQUEST_TIMING_FILTER_PATTERN` first.

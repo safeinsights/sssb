@@ -16,6 +16,8 @@ made one after the other, which is what a person waits for. A `cold` measure sta
 
 ```ts
 import { emulatedDataApi } from '@sssb/kit/testing/contract'
+import { portFor } from '@sssb/tools/ports'
+import { expect, test, vi } from 'vitest'
 
 const dataApi = emulatedDataApi({ port: portFor('contractPg') })
 vi.mock('@sssb/kit/adapters/index', () => ({ db: dataApi.db, auth: { requireUser: async () => user } }))
@@ -28,4 +30,7 @@ test('the list costs what it did', async () => {
 })
 ```
 
-**Now deletable.** A counting or delaying wrapper of your own around SSSB's Data API driver or its emulator.
+`user` is the `AuthUser` your route should see, and `request` its request. The database is migrated and empty, so insert
+the tenant and the team `user` names first, in a `beforeAll`, through `dataApi.db.getDb()`.
+
+**Now deletable.** A count of your own of the RDS Data API calls a route makes in a test.
