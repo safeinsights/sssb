@@ -39,9 +39,9 @@ Read this before adding a table, a column that names a person, storage objects, 
   `notifyDuringHold` and `selfExport`. A route starts and moves requests through `@sssb/kit/server-lib/personal-data`
   after authorizing: `authorize(user, orgId, 'erase', { type: 'User', ownerId: user.id })` for the person's own
   request, passed on with `by: 'self'`, and the `PersonalDataRequest` subject for approving, pausing, resuming and
-  cancelling. Only the tenant's operators may do those, but for a team admin's pause during the hold (never of their
+  cancelling. Only the tenant's operators may do those, but for a pause by a team's admin or staff during the hold (never of their
   own erasure) and the person's cancel of a request they started, while it is `requested` or `held`. The service
-  refuses anyone pausing their own erasure, and checks a team admin's pause itself; who may cancel is the ability
+  refuses anyone pausing their own erasure, and checks itself that a team's admin or staff pauses only for a member of that team; who may cancel is the ability
   check's alone. The scheduled tick does the erasing, so a request moves on only where something ticks. Once an erasure
   runs, it deletes the notices its hold sent (`personal-data.erasure-held`), from every inbox. An erasure that has been
   tried five times without finishing, its last run failing at a step, or that has waited a day for the replay after a
@@ -107,7 +107,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   check wherever the service does not look at the actor (`cancelRequest`). The operators' side is the kit's too, one
   re-export each from `@sssb/kit/server-lib/personal-data-operator-handlers`, for an app with operators to mount:
   `openRequestsGET` (the list), `findPersonPOST`, `approveErasurePOST`, `resumeErasurePOST`, `copyForPersonPOST`,
-  `eraseForPersonPOST`, `findAcceptancesPOST`, and `pauseErasurePOST` and `heldNoticeGET`, which a team admin may use
+  `eraseForPersonPOST`, `findAcceptancesPOST`, and `pauseErasurePOST` and `heldNoticeGET`, which a team's admins and staff may use
   too, from a held notice. Mount them under `src/app/api/personal-data/` (`requests/`, `requests/[id]/`, `find/`,
   `people/`, `acceptances/`, the id segment named `[id]`) and show `PersonalDataRequestsScreen` and
   `PersonalDataHeldNoticeScreen` (reached from the notice by `NotificationBell`'s `hrefFor`) from your own pages.
@@ -123,7 +123,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   address's invitations; if someone comes to hold the address before it starts erasing, it is blocked (`account-exists`) for
   an operator to cancel (an erasure the replay after a backup restore resumes is not: it erases the restored rows by the
   logged address). Whether the address is the person's who asked is for the operator to establish first, outside
-  the app; only operators may do this, never a team admin. It is not for an account deleted at the provider directly:
+  the app; only operators may do this, never a team's admin or staff. It is not for an account deleted at the provider directly:
   by address it leaves everything the account's id keys (its directory row, notices, audit actor, acceptances, your
   `match: 'id'` rows) while the request reads `done`.
   The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no

@@ -57,3 +57,7 @@ safeinsights/sssb#1230 a first sighting was 26 calls on a new server, against 12
 `data-api-budget.contract.test.ts` now runs the two recorders themselves, not the two statements under them. It holds
 the counts for both org sources, and checks that both rows are there and that neither recorder gave up. It starts the
 two side by side itself, so `configured-auth.test.ts` holds the auth port to doing the same and to waiting for both.
+
+## Addendum, 2026-12-28
+
+Both savings left above are built (safeinsights/sssb#1256, `docs/decisions/2026-12-27-single-reads-in-one-call.md`).
