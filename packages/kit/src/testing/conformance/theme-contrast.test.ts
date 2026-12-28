@@ -186,15 +186,16 @@ describe("the theme-contrast check, with SSSB's own theme settings", () => {
 
     it('judges it in the colour the theme gives a Button by default', () => {
         // White on the colour the button is given: pale where that is yellow.3, dark enough in the primary.
-        const own: VariantColorsResolver = (input) =>
-            input.variant === 'cta'
-                ? {
-                      background: `var(--mantine-color-${input.color.replace('.', '-')}${input.color.includes('.') ? '' : '-filled'})`,
-                      hover: '#000000',
-                      color: '#ffffff',
-                      border: 'none',
-                  }
-                : defaultVariantColorsResolver(input)
+        const own: VariantColorsResolver = (input) => {
+            if (input.variant !== 'cta') return defaultVariantColorsResolver(input)
+            const [name, shade = 'filled'] = (input.color ?? 'indigo').split('.')
+            return {
+                background: `var(--mantine-color-${name}-${shade})`,
+                hover: '#000000',
+                color: '#ffffff',
+                border: 'none',
+            }
+        }
         const theme = named({ sssbMainButtonVariant: 'cta' })
         expect(failing(theme, { themeFunctions: { variantColorResolver: own } })).toEqual([])
         for (const defaultProps of [{ color: 'yellow.3' }, () => ({ color: 'yellow.3' })]) {

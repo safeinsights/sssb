@@ -25,7 +25,7 @@ export const themeOverride = { other: { sssbMainButtonVariant: 'brand', sssbAvat
 ```
 
 To judge a brand outside a test, `themeContrastFailures(theme, { themeFunctions, themeVariants })` from
-`@sssb/kit/theme-contrast` answers the pairs that fall short.
+`@sssb/kit/theme-contrast` answers the pairs that fall short, `theme` being the one the app renders.
 
 **Now deletable.** A CSS or `styles` override of the user menu's initials; CSS that repaints SSSB's buttons to copy a
 variant of your own; a test-only wrapper that ran the contrast check from outside the suite.

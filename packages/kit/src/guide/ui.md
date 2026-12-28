@@ -50,12 +50,13 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
 - Two settings of SSSB's go in `themeOverride` too, under `other`. `sssbMainButtonVariant` names the Mantine `variant`
   of SSSB's main buttons (the ones filled in the theme's colour: sign-in, accepting an invitation, saving, approving),
   for an app whose own main buttons are a variant its `variantColorResolver` paints: set it once and SSSB's match. The
-  `theme-contrast` check judges it in the primary colour, and fails one the resolver answers nothing for, so pass the
-  suite your `themeFunctions`. Emails keep the primary colour. `sssbAvatar` is the fill of the user menu's initials, a
+  `theme-contrast` check judges it in the colour those buttons take, and fails one the resolver answers nothing for, so
+  pass the suite your `themeFunctions`. Emails keep the primary colour. `sssbAvatar` is the fill of the user menu's initials, a
   CSS colour or one of the theme's as Mantine names them (`'grape'`, `'grape.9'`); the initials stay white, and the
   check holds them to 4.5:1 on it. To ask the check's question outside a test (a tool that builds a brand), call
-  `themeContrastFailures(theme, { themeFunctions, themeVariants })` from `@sssb/kit/theme-contrast`: it answers the
-  pairs that fall short, and throws on one it cannot judge.
+  `themeContrastFailures(theme, { themeFunctions, themeVariants })` from `@sssb/kit/theme-contrast` with the theme the
+  app renders (`getTenantTheme`'s), since a brand's settings alone are judged without SSSB's: it answers the pairs that
+  fall short, and throws on a colour it cannot measure or a main button variant it cannot judge.
 - Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.

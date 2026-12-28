@@ -40,10 +40,11 @@ function bestOn(background: string): number {
  * The pairs of text and background in `theme` that fall short in the light scheme, none when it passes: 4.5:1 on filled
  * controls (the user menu's initials and a named main button variant included) and as link, outline, light and subtle
  * text, and 7:1 for text where the reader's system asks for more contrast, those named `… (more contrast)`. `theme` is
- * the one an app renders, `getTenantTheme`'s (`@sssb/kit/theme`) or a brand's own.
+ * the one the app renders, as `getTenantTheme` (`@sssb/kit/theme`) returns it: a bare override is judged over
+ * Mantine's defaults alone, without the settings of SSSB's theme that make those pass.
  *
- * Throws, rather than passing, where it cannot judge: a colour Mantine cannot measure, or a variant the app names
- * whose colours the theme's `variantColorResolver` does not answer.
+ * Throws, rather than passing, on a colour Mantine cannot measure, a main button variant it cannot read colours for,
+ * and a variant the theme's `variantColorResolver` answers nothing for.
  */
 export function themeContrastFailures(
     theme: MantineThemeOverride,
