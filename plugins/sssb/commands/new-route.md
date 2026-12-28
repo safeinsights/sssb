@@ -47,7 +47,7 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
       in the app's `authz-exemptions.mjs`.
 3. **The page**, if any: `src/app/[locale]/(protected)/<name>/page.tsx`, or for one record
    `src/app/[locale]/(protected)/<name>/[id]/page.tsx`. It is a thin wrapper that sends a person
-   `canInActiveOrg` refuses elsewhere, authorizes before it reads anything (a page is a read), renders a
+   `canInActiveOrg` refuses elsewhere, authorizes before it reads anything (a page is a read; a rule that needs the row is below), renders a
    router-agnostic screen from `src/components/`, and hands it the data.
 
     A record that is not there, and an `[id]` that is not a UUID, are Next's `notFound()`. A page turns no thrown
