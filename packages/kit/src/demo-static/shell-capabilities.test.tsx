@@ -13,6 +13,30 @@ import { mergeMessages } from '../i18n/messages'
  * afresh over the declarations it names.
  */
 
+/** Signs `personId` in and goes to their team page, which signing in may leave. */
+async function openTeamPage(world: { current: { signIn: (personId: string) => unknown } }, personId: string) {
+    await act(async () => void world.current.signIn(personId))
+    await act(async () => {
+        window.location.hash = '#/org'
+        window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+}
+
+/** An admin in the other tenant of a team that has `depot`'s slug too. */
+const TWIN = vi.hoisted(() => ({
+    id: 'fixture-twin',
+    name: 'Tess Twin',
+    email: 'tess.twin@example.test',
+    locale: 'en',
+    tenantSlug: 'lakeside',
+    memberships: [{ orgSlug: 'depot', role: 'admin' }],
+    restricted: false,
+}))
+vi.mock('@sssb/app-config/seed', async (importOriginal) => {
+    const seed = await importOriginal<typeof import('@sssb/app-config/seed')>()
+    return { ...seed, people: [...seed.people, TWIN] }
+})
+
 const unmounts: Array<() => void> = []
 afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
@@ -24,7 +48,7 @@ afterEach(() => {
     vi.doUnmock('../core/notifications')
 })
 
-async function teamPage(uses: { webhooks: boolean; sms: boolean }): Promise<HTMLElement> {
+async function teamPage(uses: { webhooks: boolean; sms: boolean }) {
     vi.resetModules()
     vi.doMock('../core/webhook-events', async (importOriginal) => ({
         ...(await importOriginal<typeof import('../core/webhook-events')>()),
@@ -70,18 +94,15 @@ async function teamPage(uses: { webhooks: boolean; sms: boolean }): Promise<HTML
         root.unmount()
         container.remove()
     })
-    await act(async () => world.current.signIn('fixture-lead'))
-    await act(async () => {
-        window.location.hash = '#/org'
-        window.dispatchEvent(new HashChangeEvent('hashchange'))
-    })
+    await openTeamPage(world, 'fixture-lead')
     // Open the Simulator, whose tabs render only while it is open.
     await act(async () => document.querySelector<HTMLElement>('[data-testid="simulator-pill"]')!.click())
-    return container
+    return world
 }
 
 const card = () => document.querySelector('[data-testid="webhook-endpoints-card"]')
 const deliveries = () => document.querySelector('[data-testid="webhook-deliveries-card"]')
+const deliveryRows = () => document.querySelectorAll('[data-testid^="webhook-delivery-row-"]')
 const smsTab = () => document.querySelector('[data-testid="simulator-tab-messages"]')
 
 describe("the static demo's team page and Simulator", () => {
@@ -98,5 +119,31 @@ describe("the static demo's team page and Simulator", () => {
         expect(card()).toBeNull()
         expect(deliveries()).toBeNull()
         expect(smsTab()).toBeNull()
+    })
+
+    it('list the deliveries of the team on screen alone, to the people who manage it', async () => {
+        const world = await teamPage({ webhooks: true, sms: true })
+        await act(async () =>
+            world.current.createEndpoint({
+                url: 'https://depot.example.test/hook',
+                eventKinds: ['job.status_changed'],
+            }),
+        )
+        await act(async () => world.current.startJob('export-dockets'))
+        expect(deliveryRows().length).toBeGreaterThan(0)
+
+        // A sibling team, then the other tenant's team of the same slug.
+        await act(async () => world.current.setActiveOrgSlug('annex'))
+        expect(deliveries()).not.toBeNull()
+        expect(deliveryRows()).toHaveLength(0)
+        await openTeamPage(world, TWIN.id)
+        expect(deliveries()).not.toBeNull()
+        expect(deliveryRows()).toHaveLength(0)
+
+        // A plain member of the team whose deliveries these are.
+        await openTeamPage(world, 'fixture-crew')
+        expect(document.querySelector('[data-testid="invite-email"], [data-testid="org-activity-link"]')).toBeNull()
+        expect(card()).toBeNull()
+        expect(deliveries()).toBeNull()
     })
 })
