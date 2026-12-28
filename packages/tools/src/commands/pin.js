@@ -86,7 +86,7 @@ function raiseWorkflowPins(workflows, repository, commit, version) {
         const lines = text.split('\n')
         const read = readWorkflowYaml(text)
         if (read === null) {
-            if (lines.some(pins)) refusals.push(`${file} is not YAML this command can read, so it holds no pin to edit`)
+            if (lines.some(pins)) refusals.push(`${file} holds a pin and is not YAML this command can read`)
             continue
         }
         /** @type {Change[]} */
@@ -96,10 +96,14 @@ function raiseWorkflowPins(workflows, repository, commit, version) {
             const line = /** @type {string} */ (lines[call.line - 1])
             const match = WORKFLOW_USES.exec(line)
             if (match === null || !pins(line) || match[4] !== call.ref) {
-                refusals.push(
-                    `${file}:${call.line}: the call of ${repository}'s ${call.workflow} is not written as ` +
-                        '`uses: <owner>/<name>/<workflow>@<ref>` on one line, which is what this command edits',
-                )
+                // On the commit already, however it is written: there is nothing to edit, and so nothing to refuse.
+                if (call.ref === commit)
+                    changes.push({ file, line: call.line, what: call.workflow, from: commit, to: commit })
+                else
+                    refusals.push(
+                        `${file}:${call.line}: the call of ${repository}'s ${call.workflow} is not written as ` +
+                            '`uses: <owner>/<name>/<workflow>@<ref>` on one line, which is what this command edits',
+                    )
                 continue
             }
             const [, prefix = '', , workflow = '', ref = '', rest = ''] = match

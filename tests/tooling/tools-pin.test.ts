@@ -728,6 +728,14 @@ describe('sssb pin: the text of a script, a comment or a file’s own names', ()
         expect(plan.files).toEqual([])
     })
 
+    it('takes a call it cannot edit for no refusal where it is on the commit already', () => {
+        const flow = WORKFLOW + `    flow: { uses: safeinsights/sssb/.github/workflows/app-checks.yml@${NEW} }\n`
+        const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: flow }] })
+        expect(plan.refusals).toEqual([])
+        expect(plan.files[0]!.changes.map((change) => change.from)).toEqual([OLD, NEW])
+        expect(plan.files[0]!.text).toBe(flow.replace(OLD, NEW).replace('0.2.0', '0.3.0'))
+    })
+
     it('refuses a file that holds a pin and is not YAML', () => {
         const broken = `jobs: [\n    uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD}\n`
         const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: broken }] })

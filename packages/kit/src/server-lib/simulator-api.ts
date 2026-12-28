@@ -35,6 +35,7 @@ import {
     SnapshotLimitError,
 } from '../adapters/fake/simulator-admin'
 import { listCaughtWebhooks, readFailingEndpoints, setEndpointFailing } from '../adapters/fake/webhooks'
+import { exemptFromDemoWorldBound } from '../adapters/fake/world-budget'
 import { signInAsWorldControl } from '../adapters/fake/world-sign-in'
 import { peopleDirectoryOf } from '../adapters/people-directory'
 import type { ScrubResult } from '../components/simulator/errors-app'
@@ -614,7 +615,8 @@ async function clock(request: Request): Promise<Response> {
     if (!body) return badRequest('invalid-payload')
     if (body['action'] === 'reset') {
         resetClock()
-        await rewindSchedules(worldNow())
+        // It adds no row, so a hosted demo's full world takes it: a reset would otherwise stop half done.
+        await exemptFromDemoWorldBound(() => rewindSchedules(worldNow()))
     } else if (body['action'] === 'advance') {
         const deltaMs = body['deltaMs']
         if (typeof deltaMs !== 'number' || !Number.isFinite(deltaMs) || deltaMs <= 0 || deltaMs > MAX_ADVANCE_MS) {
