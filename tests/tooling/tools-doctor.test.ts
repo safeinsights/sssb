@@ -1054,7 +1054,7 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
             expect(code, out).toBe(0)
 
             // That run is only reported: when it reaches the app's tests/contract/ files (its second glob does, from
-            // apps/web), it does not join the contract configs, which doctor lists in full.
+            // apps/web), it does not join the contract configs, whose test names doctor lists.
             write(
                 path.join(ws, 'vitest.config.mjs'),
                 "export default { test: { include: ['apps/*/src/**/*.test.ts', 'tests/contract/**/*.test.ts'] } }\n",
@@ -1115,8 +1115,8 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
                 /^report +apps\/web: apps\/web\/vitest\.integration\.config\.ts runs 1 of its src\/ test files/m,
             )
             expect(code, out).toBe(0)
-            // Discovery is `vitest list --filesOnly`, which loads no globalSetup; only the main and contract configs are
-            // listed in full.
+            // Discovery is `vitest list --filesOnly`, which loads no globalSetup; only the main and contract configs
+            // have their test names listed.
             expect(existsSync(path.join(web, 'GLOBAL_SETUP_RAN'))).toBe(false)
         },
         E2E_TIMEOUT,
@@ -1355,7 +1355,7 @@ describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
     )
 
     it(
-        'lists in full only the files that can prove a check, so no other test file is collected (safeinsights/sssb#1303)',
+        'lists test names only from the files that can prove a check, so no other test file is collected (safeinsights/sssb#1303)',
         async () => {
             const ws = doctorWorkspace('sssb-doctor-e2e-narrowed-', 'packed', ['a'])
             const app = path.join(ws, 'apps', 'a')
@@ -1410,7 +1410,7 @@ else {
     }
 
     it.each([
-        ['the full listing of test names', "!args.includes('--filesOnly')"],
+        ['the listing of test names', "!args.includes('--filesOnly')"],
         ['finding which files the main config runs', "args.includes('--filesOnly')"],
         [
             'finding which files the contract config runs',

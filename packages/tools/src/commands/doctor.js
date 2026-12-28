@@ -600,7 +600,8 @@ const STOPPED = '\0stopped'
  *     contract check (Vitest's defaults are no contract config);
  *   - every other config doctor cannot list: reported.
  *
- * Only the main run and the contract configs then have test names listed (conformance), which loads their globalSetup.
+ * Only the main run and the contract configs then have test names listed (conformance), of the files that can prove a
+ * check, which runs the globalSetup of the projects holding those files, and the root's.
  * @param {string} root
  * @param {string} app
  * @param {string[]} nested the workspace packages inside the app, whose files are not the app's
@@ -655,7 +656,7 @@ function planFor(root, app, nested, cache) {
     // scripts and a `pnpm -r` run it). Each is held to the unit area like any other config, and reported even when it
     // runs NONE of the app's src/ files: a config whose globs reach the app only from the root finds nothing there,
     // and passes when it sets `passWithNoTests`. One that is not also a config file run from its own directory (the
-    // root's config, run from the app) is only reported: it never joins the contract configs, which are listed in full.
+    // root's config, run from the app) is only reported: it never joins the contract configs, whose test names are listed.
     const untried = new Set(bare.filter((run) => !tried.has(runKey(run))).map(runKey))
     const isConfig = (/** @type {VitestRun} */ run) => configs.some((r) => runKey(r) === runKey(run))
     const suite = path.join(app, 'src', 'sssb.conformance.test.ts')

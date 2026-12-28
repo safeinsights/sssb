@@ -286,10 +286,10 @@ const UNIT_RUN = ['test:unit']
 const BLOB_DIR = '.vitest-reports'
 
 /**
- * The limit on each `vitest list` of CI's doctor run, where SSSB_DOCTOR_VITEST_TIMEOUT sets none: well over a bare
- * `sssb doctor`'s 120 s, since a shared runner can be many times slower, and a caller of app-checks.yml cannot set the
- * variable. Doctor waits out one such limit at most, and both jobs that run it have longer (`timeout-minutes` in
- * app-checks.yml: 30 and 45).
+ * The limit on each `vitest list` of CI's doctor run, where SSSB_DOCTOR_VITEST_TIMEOUT sets none: five times a bare
+ * `sssb doctor`'s 120 s, which a listing on a shared runner has passed with every test passing (safeinsights/sssb#1303),
+ * and a caller of app-checks.yml cannot set the variable. Doctor waits out one such limit at most, and both jobs that
+ * run it have longer (`timeout-minutes` in app-checks.yml: 30 and 45).
  */
 const CI_LIST_SECONDS = 600
 
