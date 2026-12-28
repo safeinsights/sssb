@@ -167,7 +167,7 @@ export interface DemoWorldOptions {
     onReset?: () => void | Promise<void>
     /**
      * Twin of the seam's optional `jobNotify` export (`@sssb/app-config/jobs`): when each app job kind's terminal
-     * state notifies its team's admins. Supplied here, as `inboundHandlers` are, because the seam module imports
+     * state notifies its team's admins and staff. Supplied here, as `inboundHandlers` are, because the seam module imports
      * every server handler, which the static bundle cannot carry: an app that sets `jobNotify` passes the same map
      * from a module of its own that both import. A kind the map leaves out is `always`. A job fails here only when
      * `jobOutcome` says so; as on the server, a failure that armed a retry notifies no one, and the last attempt's
@@ -358,6 +358,7 @@ export interface DemoWorld {
 
     // Emissions an app's own mutations trigger, exactly as the real routes do after they commit.
     enqueueWebhook: (kind: WebhookEventKind, payload: WebhookEventPayload) => void
+    /** The twin of `notifyAdmins`: every admin and staff member of a team. */
     notifyAdminsOf: (
         orgSlug: string,
         kind: NotificationKind,

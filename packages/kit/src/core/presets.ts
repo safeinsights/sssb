@@ -52,7 +52,7 @@ import type { StandardSchemaV1, StandardSchemaV1Issue } from './standard-schema'
 export type PresetOperationOf<Kind extends string, Args> = { op: Kind; as?: string } & Args
 
 /** `by` (a seed person who manages `org`) invites `email` into `org` as `role` — the invite, its email in
- *  the invitee's inbox, the audit row and the admins' notification, as the org screen does. `role` is any
+ *  the invitee's inbox, the audit row and the notice to the team's other admins and staff, as the org screen does. `role` is any
  *  role, so a preset CAN ask for one no invite may grant; `presetProblems` is what says no. */
 export interface InviteArgs {
     by: string

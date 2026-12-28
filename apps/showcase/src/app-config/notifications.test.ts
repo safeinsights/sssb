@@ -4,12 +4,12 @@ import { resolveEnabledChannels } from '@sssb/kit/core/notifications'
 import { appNotificationKinds } from './notifications'
 
 // The APP's notification kinds, and proof they compose into the framework registry + copy mapping
-// (ADR-0012). TWO kinds, deliberately: the interesting question about a registry is whether a second
-// member composes, and these two differ in the thing that matters — who they are addressed to.
+// (ADR-0012). More than one kind, deliberately: the interesting question about a registry is whether a further
+// member composes, and these differ in the thing that matters — who they are addressed to.
 
 describe('app notification kinds', () => {
-    it('registers both kinds, composed into isNotificationKind', () => {
-        expect(appNotificationKinds).toEqual(['escalation.received', 'ticket.assigned'])
+    it('registers its kinds, composed into isNotificationKind', () => {
+        expect(appNotificationKinds).toEqual(['escalation.received', 'ticket.assigned', 'tickets.closed'])
         for (const kind of appNotificationKinds) expect(isNotificationKind(kind)).toBe(true)
     })
 
@@ -37,6 +37,12 @@ describe('app notification kinds', () => {
         })
         expect(copy.titleKey).toBe('titleTicketAssigned')
         expect(copy.values).toEqual({ ref: 'NW-1041', subject: 'Scanner drops out', by: 'Dana Okoye' })
+    })
+
+    it('maps tickets.closed to how many the sweep closed', () => {
+        const copy = notificationCopy('tickets.closed', { count: 3 })
+        expect(copy.titleKey).toBe('titleTicketsClosed')
+        expect(copy.values).toEqual({ count: '3' })
     })
 
     it('resolves APP copy in the APP catalog namespace, not the framework one', () => {

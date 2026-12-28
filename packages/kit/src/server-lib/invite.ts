@@ -12,7 +12,7 @@ import { makeNotifyDeps } from './notify-deps'
 
 /**
  * Inviting someone to a team, AFTER the caller has decided it may happen: mint the invite, audit it,
- * mail the invitee their accept link, record the analytics event, and tell the team's other admins.
+ * mail the invitee their accept link, record the analytics event, and tell the team's other admins and staff.
  *
  * Authorization, validation and the duplicate check stay with the CALLER, because they differ by
  * caller: the org route authorizes the signed-in session and answers 400/409, while a demo preset's
@@ -21,7 +21,7 @@ import { makeNotifyDeps } from './notify-deps'
  * it lives here once — a preset that re-implemented it would be a second invite flow, free to drift.
  */
 export async function sendOrgInvite(input: {
-    /** Who is inviting: named in the email, excluded from the admins' notification, and the audit actor. */
+    /** Who is inviting: named in the email, excluded from the managers' notification, and the audit actor. */
     inviter: { id: string; name: string; locale: Locale }
     tenantSlug: string
     tenantId: string
@@ -90,8 +90,8 @@ export async function sendOrgInvite(input: {
     }
     await analytics.capture('org_invite_sent', { tenant: input.tenantSlug, org: input.orgSlug, role: input.role })
 
-    // Notification fan-out: tell the inviting team's OTHER admins that an invite went out. The invitee
-    // has no account yet, so they can't hold an in-app row — the admins are the demoable recipients
+    // Notification fan-out: tell the inviting team's OTHER admins and staff that an invite went out. The invitee
+    // has no account yet, so they can't hold an in-app row — the managers are the demoable recipients
     // (see the decision log). The inviter is excluded so they aren't notified of their own action.
     // After-commit, like the audit.
     await notifyAdmins(await makeNotifyDeps(), {

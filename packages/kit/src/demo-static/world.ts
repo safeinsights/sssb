@@ -809,8 +809,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         if (recipient) notifyPerson(recipient, orgSlug, kind, payload, options)
     }
 
-    /** Twin of notifyAdmins: fan a notification to every person who is an ACTIVE member of `orgSlug`
-     *  with a role that passes canManageOrg, optionally excluding the acting person (org.invited
+    /** Twin of notifyAdmins: fan a notification to every admin and staff member of `orgSlug` (a role that passes
+     *  canManageOrg), optionally excluding the acting person (org.invited
      *  addresses the inviter's peers, not the inviter). */
     function notifyAdminsOf(
         orgSlug: string,
@@ -829,7 +829,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     /**
      * Twin of notifyJobTerminal: a user-facing job reaching a terminal state notifies its OWN team's
-     * admins, and when the team has none, the person who started it while they are still a member.
+     * admins and staff, and when the team has none, the person who started it while they are still a member.
      *
      * The server gates this on `isNotifiedJobKind` — `appJobKinds`, i.e. "kinds the app registered are
      * work someone submitted and is waiting on; the framework's scheduled kinds are internal machinery
@@ -928,7 +928,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     /**
-     * A job's whole terminal hop: the webhook, then the admin notification, as the in-process runner, the fake jobs
+     * A job's whole terminal hop: the webhook, then the managers' notification, as the in-process runner, the fake jobs
      * adapter and the builder's completion webhook do. A job's attempt (runAttempt) and the builder actor take it; a
      * failure that armed a retry takes only the webhook half.
      */
@@ -1128,7 +1128,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * for a later Run-pending step; otherwise its first attempt runs at once (runAttempt), with the full
      * queued → running → completed (or failed) story a few hundred ms apart, exactly like the fake adapter,
      * and emits what the server emits — the job.status_changed webhook recordJobStatus sends at each hop, and
-     * the org-admin notification notifyJobTerminal sends at the end.
+     * the notification to the org's admins and staff notifyJobTerminal sends at the end.
      * DEGRADE: no downloadUrl — the static shell has no server to serve result bytes (physics forbid).
      */
     function startJob(kind: string) {
@@ -1890,7 +1890,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     /**
      * Twin of `sendOrgInvite` (@sssb/kit/server-lib/invite.ts) — what happens once an invite is allowed: mint
-     * it, land its email in the catch-store, audit it, and notify the team's OTHER admins. The inviter and
+     * it, land its email in the catch-store, audit it, and notify the team's OTHER admins and staff. The inviter and
      * the team are explicit because the demo-preset replay names both; the org screen passes whoever is
      * signed in. Answers false for a team the seed does not have, or for the duplicate the real API
      * refuses with a 409.
@@ -1949,7 +1949,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             target.tenantSlug,
             target.slug,
         )
-        // Notify the inviting team's OTHER admins (the invitee has no account yet, so they can't hold
+        // Notify the inviting team's OTHER admins and staff (the invitee has no account yet, so they can't hold
         // an in-app row — see the decision log).
         notifyAdminsOf(target.slug, 'org.invited', { email, role, orgName: teamName }, inviter.id)
         pushNotice(tSimulator('noticeNewMail', { email }))

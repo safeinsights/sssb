@@ -9,7 +9,7 @@
  *
  * Declare here, when a kind needs one (the guide's jobs rules give each one's shape):
  *   - `teamSchedules`: the recurring kinds every team runs, and when;
- *   - `jobNotify`: which of a kind's ends notify the team's admins;
+ *   - `jobNotify`: which of a kind's ends notify the team's admins and staff;
  *   - `jobRetry`: which failed kinds are tried again.
  * A kind's name is typed by `import type { AppJobKind } from './jobs'`.
  */

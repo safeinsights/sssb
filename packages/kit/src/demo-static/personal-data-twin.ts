@@ -666,7 +666,7 @@ export interface HoldRecipient {
 }
 
 /**
- * Who is told that an erasure is held, per the app's `notifyDuringHold`: `team-admins`, the admins of every team the
+ * Who is told that an erasure is held, per the app's `notifyDuringHold`: `team-admins`, the admins and staff of every team the
  * person is a member of, and the operators; `operators`, the operators only; `none`, nobody. Never the person, never
  * `actorId` (whoever made the move).
  */

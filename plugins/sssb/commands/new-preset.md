@@ -53,7 +53,7 @@ are in `@sssb/kit/core/presets`; the reference app's presets are the worked exam
    (`src/seed/index.ts`). SSSB's kinds:
     - `{ op: 'invite', by: '<person id>', org: '<org slug>', email: '<address>', role: 'member' }`: `by` (a seed
       person who manages `org`) invites `email` as `role`: the invite, its email unread in the invitee's inbox, the
-      audit row and the admins' notification. The role must be one an invite may grant (not `admin`), and an
+      audit row and the notice to the team's other admins and staff. The role must be one an invite may grant (not `admin`), and an
       address can be invited once across the expanded script and must not already be a person.
     - `{ op: 'inbound', as: '<name>', org: '<org slug>', handler: '<handler>', from: '<seed person email>', subject: '…', body: '…' }`:
       an email to `<tenant>.<org>+<handler>@…` (the org's seed tenant) through the real intake and the handler the app registers in

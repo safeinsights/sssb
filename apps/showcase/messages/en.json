@@ -125,7 +125,12 @@
         "titleTicketAssigned": "{ref} is yours",
         "bodyTicketAssigned": "{by} assigned you {ref} — {subject}",
         "subjectTicketAssigned": "{ref} assigned to you",
-        "smsTicketAssigned": "{by} assigned you {ref}: {subject}"
+        "smsTicketAssigned": "{by} assigned you {ref}: {subject}",
+        "kindTicketsClosed": "Idle tickets closed",
+        "titleTicketsClosed": "Idle tickets closed",
+        "bodyTicketsClosed": "Waiting tickets nobody had touched for 30 days, closed overnight: {count}",
+        "subjectTicketsClosed": "Idle tickets closed: {count}",
+        "smsTicketsClosed": "Idle tickets closed overnight: {count}"
     },
     "tours": {
         "ticketTitle": "A ticket, end to end",

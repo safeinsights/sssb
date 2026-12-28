@@ -5,8 +5,8 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
   `ctx.auth.listMembers(org.slug)`, and a person's locale with `ctx.resolveLocale`, where the runner provides one.
 - A job's context carries the `tenantId` and `orgId` (or `null`) and job ids: no org slug and no requester. Get the
-  slug from the ids, never from a query of your own on `organizations` (the `org-id-sources` check fails one), and
-  carry who asked in the job's payload:
+  slug from the ids, never from a query of your own on `organizations` (the `org-id-sources` check fails one). To tell
+  the person who asked, carry them in the job's payload (a run a schedule started has none: the sweep below):
 
     ```ts
     // import { orgIdentityForId } from '@sssb/kit/db/org-lookup'
@@ -14,12 +14,134 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
     const org = await orgIdentityForId(ctx.db, ctx.tenantId, ctx.orgId)
     const { requestedBy } = (payload ?? {}) as { requestedBy?: unknown } // `submitJob(..., { payload: { requestedBy: user.id } })`
     if (!org || typeof requestedBy !== 'string') return {}
-    const members = await ctx.auth.listMembers(org.slug)
+    const members = await ctx.auth.listMembers(org.slug) // ctx.auth names the job's own tenant itself
     ```
+
+- A nightly sweep over a team's records that tells its admins and staff is this handler (SSSB's reference app runs it:
+  a ticket waiting on its customer for 30 days is closed):
+
+    ```ts
+    import { sql } from 'kysely'
+    import { SCHEDULER_AUDIT_ACTOR } from '@sssb/kit/core/audit'
+    import { zonedDayStart } from '@sssb/kit/core/time-zone'
+    import { recordAuditEventsIn } from '@sssb/kit/db/audit'
+    import { orgIdentityForId } from '@sssb/kit/db/org-lookup'
+    import { orgTimeZone } from '@sssb/kit/db/org-time-zone'
+    import type { JobHandler } from '@sssb/kit/ports/jobs'
+
+    const IDLE_DAYS = 30
+    const DAY_MS = 86_400_000
+    const BATCH = 100
+    const MAX_BATCHES = 20
+
+    export const closeIdleTicketsHandler: JobHandler = async (_payload, ctx) => {
+        const { db, tenantId, orgId } = ctx
+        if (orgId === null) return {}
+
+        // The team's day, YYYY-MM-DD: the world's clock, in the team's zone, else the deployment's, else UTC.
+        const now = db.now?.() ?? new Date()
+        const timeZone = (await orgTimeZone(db, tenantId, orgId)) ?? ctx.app?.timeZone ?? 'UTC'
+        const today = new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now)
+        // A `date` column compares with `today` as it is: .where('due_on', '<', today). A timestamptz compares with the
+        // instant a day of the team's begins (null for a day the zone skipped).
+        const lastIdleDay = new Date(Date.parse(today) - IDLE_DAYS * DAY_MS).toISOString().slice(0, 10)
+        const idleBefore = zonedDayStart(lastIdleDay, timeZone)
+        if (idleBefore === null) return {}
+
+        // Who to tell, read before anything changes: if the identity provider does not answer, the run fails with the
+        // tickets as they were, and the next one finds them. `ctx.auth` reads the job's own tenant, so the call names none.
+        const org = await orgIdentityForId(db, tenantId, orgId)
+        if (!org) return {}
+        const members = await ctx.auth.listMembers(org.slug)
+
+        // A batch a transaction, with its audit rows, and only so many a run: the rest is the next night's.
+        let closed = 0
+        try {
+            for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+                const ids = await db.withTenant(tenantId, async (trx) => {
+                    // Locked, so a ticket someone is changing meanwhile is judged as they leave it.
+                    const idle = await trx
+                        .selectFrom('tickets')
+                        .select('id')
+                        .where('org_id', '=', orgId)
+                        .where('status', '=', 'pending')
+                        .where('updated_at', '<', idleBefore)
+                        .limit(BATCH)
+                        .forUpdate()
+                        .execute()
+                    const found = idle.map((ticket) => ticket.id)
+                    if (found.length === 0) return found
+                    await trx
+                        .updateTable('tickets')
+                        .set({ status: 'resolved', updated_at: sql`now()` })
+                        .where('id', 'in', found)
+                        .execute()
+                    const rows = found.map((id) => ({
+                        orgId,
+                        actorUserId: SCHEDULER_AUDIT_ACTOR, // the schedule started it, not a person
+                        action: 'ticket.updated' as const,
+                        subjectType: 'Ticket' as const,
+                        subjectId: id,
+                    }))
+                    await recordAuditEventsIn(db, trx, rows)
+                    return found
+                })
+                if (ids.length === 0) break
+                closed += ids.length
+            }
+        } finally {
+            // Told what was closed even where a later batch failed, since the next run cannot count it. `admins` tells the
+            // admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
+            if (closed > 0) {
+                await ctx.notify?.admins({
+                    members,
+                    tenantId,
+                    orgId,
+                    kind: 'tickets.closed',
+                    payload: { count: closed },
+                })
+            }
+        }
+        return {}
+    }
+    ```
+
+    - **The day** is the team's: `orgTimeZone`, else the deployment's zone, which a handler reads through `ctx.app`
+      (`export const appContext = { timeZone: params.ui.timeZone }` in `src/app-config/server.ts`), else UTC. The instant
+      is `db.now?.() ?? new Date()`, which the Simulator's clock moves. `Date.now()`'s day in UTC passes every gate, and
+      for some hours of every day it is not the team's, wherever their clock is not UTC's.
+    - **The actor** of a change a scheduled run makes is `SCHEDULER_AUDIT_ACTOR`: the audit list shows "The scheduler",
+      filters by it and finds it in a search, and an erasure never touches it. A `system:` name of your own reads as
+      "System" there and is in neither the filter nor the search. A kind a person starts records that person, from the
+      payload, where the route that submits it wrote them from the session, over anything the request sent:
+      `payload: { ...payload, requestedBy: user.id }`.
+    - **The change** and its audit rows commit together, a batch a transaction, the rows in one statement
+      (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first, and tell them in a
+      `finally`: a run that closed some records and then failed would otherwise tell nobody, and the next finds nothing
+      left to count. Bound the run, which under the in-process runner shares the tick's time. What it leaves, or a night
+      with no run, the next run finds, so select records by their state, never as "yesterday's".
+    - **Its settings** go in `src/app-config/job-settings.ts`:
+
+        ```ts
+        export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = {
+            'close-idle-tickets': { type: 'daily', atUtcHour: 9, atUtcMinute: 0 },
+        }
+        export const jobNotify: Partial<Record<AppJobKind, JobNotify>> = { 'close-idle-tickets': 'failure' }
+        ```
+
+        `teamSchedules` runs it for every team, and `'failure'` keeps its end from sending the same people a second
+        notice every night (both below). Its notification kind and copy are the app's own (the `notifications` topic).
+
+    - **No route submits it.** A route that takes a job's kind from its request names the kinds a person may start, since
+      registering a kind admits it to `isJobKind`.
+    - **Its test** runs the handler with a `ctx` of its own: a `db` whose `now` is a fixed instant, on both sides of a
+      team's midnight.
 
 - A job handler tells people through `ctx.notify`, SSSB's `notifyMember` and `notifyAdmins` bound to the runner's
   deps: `await ctx.notify?.member({ members, tenantId: ctx.tenantId, orgId, recipientUserId, kind, payload })` (or
-  `.admins`, without `recipientUserId`), `members` from `ctx.auth.listMembers(org.slug)`. Never import
+  `.admins`, without `recipientUserId`), `members` from `ctx.auth.listMembers(org.slug)`. `.admins`, like `notifyAdmins`,
+  tells everyone who manages the team: its admins AND its staff. To tell the admins alone, hand it
+  `members.filter((m) => m.role === 'admin')`. Never import
   `@sssb/kit/server-lib/notify` or `notify-deps` in a handler: the jobs seam that registers it is bundled into the
   static demo too, and those modules are the server's. SSSB's runners (simulated and `in-process`) always set
   `ctx.notify`, and it never throws: a notice it could not deliver answers `false` (or `0`). Under the `codebuild` runner
@@ -54,7 +176,7 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   undo for a kind `teamSchedules` names. The seed's `jobSchedules` are for the simulated world only: the conformance
   suite's `job-schedules` check fails an app kind the seed alone schedules. If the static demo shows the kind, pass the
   same map as `useDemoWorld`'s `teamSchedules`.
-- A job kind's completion notifies its team's admins, whoever runs it and whatever it ends as. A routine kind, one a
+- A job kind's completion notifies its team's admins and staff, whoever runs it and whatever it ends as. A routine kind, one a
   schedule runs every hour, says otherwise in the seam's optional `jobNotify` export:
   `export const jobNotify: Partial<Record<AppJobKind, JobNotify>> = { 'sweep-items': 'failure' }`, with `JobNotify` from
   `@sssb/kit/core/jobs`. `'failure'` notifies only a failed job (one the in-process runner's sweep fails as lost included) and `'never'` nothing; a kind not
@@ -88,7 +210,7 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   time leaves to the drains after it; a follow-up tick a few minutes after a long daily job's
   (`scheduledTick.extraSchedules`) runs what its tick had no time for.
 - A route that submits a job for a person passes `requestedBy: user.id` to `submitJob` (`@sssb/kit/db/jobs`): when the
-  team has no admin to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
+  team has no admin or staff to tell (a fixed org source, `params.auth`, has none), the job's end reaches the person who started
   it, and a job submitted without one reaches no one. Under a fixed org source SSSB's `Job` rule admits no one (its
   roles are `none` and `restricted`), so authorize such a submission on a subject of your own.
 - Under `pnpm dev` a job runs to its end inside the request that submitted it, where the CodeBuild runner leaves it

@@ -57,7 +57,7 @@ export function toIso(value: unknown): string {
  * timeline entry together, THEN — only once that has committed — hands off to the execution seam
  * so the handler (fake: in-process; real: CodeBuild) can never observe a job that isn't durable yet.
  * `requestedBy` is the user id of the person submitting it, when a person is: their job's end reaches them when
- * the org has no admin to tell (../server-lib/notify.ts `notifyJobTerminal`).
+ * the org has no admin or staff to tell (../server-lib/notify.ts `notifyJobTerminal`).
  * `alongside` runs in that transaction, after the job is written and before it is started: the place for the
  * submission's audit row. If it throws, there is no job and nothing starts.
  */
@@ -501,7 +501,7 @@ export async function recordWebhookCompletion(
 
 /**
  * Resolves a job's kind + owning org by id within a tenant (RLS-scoped) — the notification fan-out
- * needs both to decide whether a terminal job is user-facing and to address the org's admins.
+ * needs both to decide whether a terminal job is user-facing and to address the org's admins and staff.
  * Null when the job isn't in the tenant. A thin read, deliberately not folded into recordJobStatus so
  * the status choke point stays free of the notification/adapters layer (the webhook-enqueue precedent).
  * `attempt` is which attempt the row is, and `retried` whether a later attempt of the same work exists, which a failure

@@ -23,7 +23,7 @@ export type { PersonEraseAction, PersonMatch }
  */
 export type SelfErasePolicy = 'immediate' | 'request' | 'none'
 
-/** Who is told while an erasure is held: each of the person's team admins and the operators, the operators only, or nobody. */
+/** Who is told while an erasure is held: the admins and staff of each of the person's teams and the operators, the operators only, or nobody. */
 export type HoldNotifyPolicy = 'team-admins' | 'operators' | 'none'
 
 /** The app's policy. Every field is required, with no default: the right answer depends on the app. */
