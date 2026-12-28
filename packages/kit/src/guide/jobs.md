@@ -56,42 +56,52 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
 
         // A batch a transaction, with its audit rows, and only so many a run: the rest is the next night's.
         let closed = 0
-        for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
-            const ids = await db.withTenant(tenantId, async (trx) => {
-                // Locked, so a ticket someone is changing meanwhile is judged as they leave it.
-                const idle = await trx
-                    .selectFrom('tickets')
-                    .select('id')
-                    .where('org_id', '=', orgId)
-                    .where('status', '=', 'pending')
-                    .where('updated_at', '<', idleBefore)
-                    .limit(BATCH)
-                    .forUpdate()
-                    .execute()
-                const found = idle.map((ticket) => ticket.id)
-                if (found.length === 0) return found
-                await trx
-                    .updateTable('tickets')
-                    .set({ status: 'resolved', updated_at: sql`now()` })
-                    .where('id', 'in', found)
-                    .execute()
-                const rows = found.map((id) => ({
+        try {
+            for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+                const ids = await db.withTenant(tenantId, async (trx) => {
+                    // Locked, so a ticket someone is changing meanwhile is judged as they leave it.
+                    const idle = await trx
+                        .selectFrom('tickets')
+                        .select('id')
+                        .where('org_id', '=', orgId)
+                        .where('status', '=', 'pending')
+                        .where('updated_at', '<', idleBefore)
+                        .limit(BATCH)
+                        .forUpdate()
+                        .execute()
+                    const found = idle.map((ticket) => ticket.id)
+                    if (found.length === 0) return found
+                    await trx
+                        .updateTable('tickets')
+                        .set({ status: 'resolved', updated_at: sql`now()` })
+                        .where('id', 'in', found)
+                        .execute()
+                    const rows = found.map((id) => ({
+                        orgId,
+                        actorUserId: SCHEDULER_AUDIT_ACTOR, // the schedule started it, not a person
+                        action: 'ticket.updated' as const,
+                        subjectType: 'Ticket' as const,
+                        subjectId: id,
+                    }))
+                    await recordAuditEventsIn(db, trx, rows)
+                    return found
+                })
+                if (ids.length === 0) break
+                closed += ids.length
+            }
+        } finally {
+            // Told what was closed even where a later batch failed, since the next run cannot count it. `admins` tells the
+            // admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
+            if (closed > 0) {
+                await ctx.notify?.admins({
+                    members,
+                    tenantId,
                     orgId,
-                    actorUserId: SCHEDULER_AUDIT_ACTOR, // the schedule started it, not a person
-                    action: 'ticket.updated' as const,
-                    subjectType: 'Ticket' as const,
-                    subjectId: id,
-                }))
-                await recordAuditEventsIn(db, trx, rows)
-                return found
-            })
-            if (ids.length === 0) break
-            closed += ids.length
+                    kind: 'tickets.closed',
+                    payload: { count: closed },
+                })
+            }
         }
-        if (closed === 0) return {}
-
-        // `admins` tells the admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
-        await ctx.notify?.admins({ members, tenantId, orgId, kind: 'tickets.closed', payload: { count: closed } })
         return {}
     }
     ```
@@ -99,14 +109,14 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
     - **The day** is the team's: `orgTimeZone`, else the deployment's zone, which a handler reads through `ctx.app`
       (`export const appContext = { timeZone: params.ui.timeZone }` in `src/app-config/server.ts`), else UTC. The instant
       is `db.now?.() ?? new Date()`, which the Simulator's clock moves. `Date.now()`'s day in UTC passes every gate, and
-      is the wrong one for some hours of every day in any other zone.
+      for some hours of every day it is not the team's, wherever their clock is not UTC's.
     - **The actor** of a change a scheduled run makes is `SCHEDULER_AUDIT_ACTOR`: the audit list shows "The scheduler",
       filters by it and finds it in a search, and an erasure never touches it. A `system:` name of your own reads as
       "System" there and is in neither the filter nor the search. A kind a person starts records that person, from the
       payload.
     - **The change** and its audit rows commit together, a batch a transaction, the rows in one statement
-      (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first: a run that fails after its
-      changes tells nobody, and the next finds nothing left to count. Bound the run, which under the in-process runner
+      (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first, and tell them in a `finally`: a run
+      that closed some records and then failed would tell nobody, and the next finds nothing left to count. Bound the run, which under the in-process runner
       shares the tick's time. What it leaves, or a night with no run, the next run finds, so select records by their
       state, never as "yesterday's".
     - **Its settings**: `teamSchedules` runs it for every team, and `jobNotify` `'failure'` keeps its end from sending the

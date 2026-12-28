@@ -200,11 +200,11 @@ export const DRILLS = [
     {
         id: 'sweep-ticket-lock',
         file: 'apps/showcase/src/jobs/close-idle-tickets.ts',
-        take: '.limit(BATCH)\n                .forUpdate()',
+        take: '.limit(BATCH)\n                    .forUpdate()',
         leave: '.limit(BATCH)',
         suite: 'contract',
         project: 'showcase',
-        test: 'apps/showcase/tests/contract/close-idle-tickets.test.ts',
+        test: 'apps/showcase/tests/contract/close-idle-tickets.contract.test.ts',
         fails: 'reopened while the sweep waits on it stays open',
     },
     // ---- credentials ----

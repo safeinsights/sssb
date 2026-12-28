@@ -108,7 +108,7 @@ async function stepUp(user: AuthUser): Promise<void> {
  * Invites `{ email, role }` into the active team (mount as `POST` at `src/app/api/org/invites/route.ts`): an admin may
  * offer any role but `none`, admin included; staff the assignable ones. 400 for an address that is not one address or a
  * role the caller may not offer (`role not assignable`); 409 `duplicate` when the address is already a member or invited.
- * The invitation is mailed, audited and told to the team's other admins (`sendOrgInvite`).
+ * The invitation is mailed, audited and told to the team's other admins and staff (`sendOrgInvite`).
  */
 export async function inviteToTeamPOST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

@@ -42,41 +42,51 @@ export const closeIdleTicketsHandler: JobHandler = async (_payload, ctx) => {
 
     // A batch a transaction, with its audit rows, and only so many a run: the rest is the next night's.
     let closed = 0
-    for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
-        const ids = await db.withTenant(tenantId, async (trx) => {
-            // Locked, so a ticket someone is changing meanwhile is judged as they leave it.
-            const idle = await trx
-                .selectFrom('tickets')
-                .select('id')
-                .where('org_id', '=', orgId)
-                .where('status', '=', 'pending')
-                .where('updated_at', '<', idleBefore)
-                .limit(BATCH)
-                .forUpdate()
-                .execute()
-            const found = idle.map((ticket) => ticket.id)
-            if (found.length === 0) return found
-            await trx
-                .updateTable('tickets')
-                .set({ status: 'resolved', updated_at: sql`now()` })
-                .where('id', 'in', found)
-                .execute()
-            const rows = found.map((id) => ({
+    try {
+        for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+            const ids = await db.withTenant(tenantId, async (trx) => {
+                // Locked, so a ticket someone is changing meanwhile is judged as they leave it.
+                const idle = await trx
+                    .selectFrom('tickets')
+                    .select('id')
+                    .where('org_id', '=', orgId)
+                    .where('status', '=', 'pending')
+                    .where('updated_at', '<', idleBefore)
+                    .limit(BATCH)
+                    .forUpdate()
+                    .execute()
+                const found = idle.map((ticket) => ticket.id)
+                if (found.length === 0) return found
+                await trx
+                    .updateTable('tickets')
+                    .set({ status: 'resolved', updated_at: sql`now()` })
+                    .where('id', 'in', found)
+                    .execute()
+                const rows = found.map((id) => ({
+                    orgId,
+                    actorUserId: SCHEDULER_AUDIT_ACTOR, // the schedule started it, not a person
+                    action: 'ticket.updated' as const,
+                    subjectType: 'Ticket' as const,
+                    subjectId: id,
+                }))
+                await recordAuditEventsIn(db, trx, rows)
+                return found
+            })
+            if (ids.length === 0) break
+            closed += ids.length
+        }
+    } finally {
+        // Told what was closed even where a later batch failed, since the next run cannot count it. `admins` tells the
+        // admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
+        if (closed > 0) {
+            await ctx.notify?.admins({
+                members,
+                tenantId,
                 orgId,
-                actorUserId: SCHEDULER_AUDIT_ACTOR, // the schedule started it, not a person
-                action: 'ticket.updated' as const,
-                subjectType: 'Ticket' as const,
-                subjectId: id,
-            }))
-            await recordAuditEventsIn(db, trx, rows)
-            return found
-        })
-        if (ids.length === 0) break
-        closed += ids.length
+                kind: 'tickets.closed',
+                payload: { count: closed },
+            })
+        }
     }
-    if (closed === 0) return {}
-
-    // `admins` tells the admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
-    await ctx.notify?.admins({ members, tenantId, orgId, kind: 'tickets.closed', payload: { count: closed } })
     return {}
 }

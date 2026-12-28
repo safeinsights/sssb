@@ -4,6 +4,7 @@ import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
 import { setOrgTimeZone } from '@sssb/kit/db/org-time-zone'
 import { runDueSchedules } from '@sssb/kit/db/schedules'
 import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
+import type { DbPort } from '@sssb/kit/ports/db'
 import type { JobHandler } from '@sssb/kit/ports/jobs'
 import { closeIdleTicketsHandler } from './close-idle-tickets'
 
@@ -85,11 +86,12 @@ async function sweepAt(
     now: Date,
     app?: { timeZone: string | undefined },
     listMembers: () => Promise<unknown[]> = async () => [],
+    admins = vi.fn(async () => 1),
+    withTenant?: DbPort['withTenant'],
 ) {
     const { db, tenantId, orgId } = await desk()
-    const admins = vi.fn(async () => 1)
     const ctx = {
-        db: { ...db, now: () => now },
+        db: { ...db, now: () => now, ...(withTenant && { withTenant }) },
         auth: { listMembers },
         notify: { admins, member: async () => true },
         tenantId,
@@ -187,6 +189,21 @@ test('a member list that cannot be read fails the run before it changes anything
     }
     await expect(sweepAt(new Date(), undefined, unavailable)).rejects.toThrow('did not answer')
     expect(await statusOf(id!)).toBe('pending')
+})
+
+test('a batch that fails after others were closed still tells what they closed, and fails the run', async () => {
+    const { db, orgId } = await desk()
+    await tickets(orgId, new Date(Date.now() - 40 * DAY_MS), 150)
+    let calls = 0
+    // The team's zone, the first batch, then the one that fails.
+    const failing = (async (...asked: Parameters<DbPort['withTenant']>) => {
+        calls += 1
+        if (calls === 3) throw new Error('the connection dropped')
+        return db.withTenant(...asked)
+    }) as DbPort['withTenant']
+    const admins = vi.fn(async () => 1)
+    await expect(sweepAt(new Date(), undefined, undefined, admins, failing)).rejects.toThrow('the connection dropped')
+    expect(admins).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ payload: { count: 100 } }))
 })
 
 test('a run is bounded: what it leaves is the next one’s, and each says what it closed', async () => {

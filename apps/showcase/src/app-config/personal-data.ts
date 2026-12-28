@@ -21,7 +21,8 @@ import type {
  *   uploader pseudonymised. Migration 1005 grants `app_user` the DELETE that takes. The `export` hook puts the
  *   person's uploads in their copy of their data: the rows in the `attachments` section, and each stored file.
  * - The policy: a person's own request waits for an operator's approval (work accounts), holds for seven days, and the
- *   admins and staff of the person's teams and the operators are told, so a team can pause it to take over the person's work first.
+ *   admins and staff of the person's teams and the operators are told, so a team can
+ *   pause it to take over the person's work first.
  *
  * Types only here: packages/kit/src/core/abilities.ts reads the policy, and the static demo bundles it. The hook
  * reaches the database and storage through the context it is handed.

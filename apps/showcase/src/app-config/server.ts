@@ -19,10 +19,10 @@
  *   `SssbApp` sets as `AUDIT_RETENTION_DAYS` for a deployment but nothing sets under `pnpm dev`; with it, advancing the
  *   Simulator's clock ages audit rows out, as the deployment's tick would. A deployment ignores it and reads the variable.
  *
- * The showcase exports `appContext` for its nightly sweep (`src/jobs/close-idle-tickets.ts`), whose day is the team's,
- * else the deployment's: a handler cannot import the parameters. Of the others it exports none: it runs the provider's organizations, where the directory asks no rule. It lists `'sms'`
- * to show SMS in the simulated world, and is deployed nowhere, so it supplies no `smsChannel` (its conformance suite
- * opts the `sms-channel` check out).
+ * The showcase exports `auditRetentionDays`, and `appContext` for its nightly sweep (`src/jobs/close-idle-tickets.ts`),
+ * whose day is the team's, else the deployment's: a handler cannot import the parameters. It runs the provider's
+ * organizations, where the directory asks no rule. It lists `'sms'` to show SMS in the simulated world, and is deployed
+ * nowhere, so it supplies no `smsChannel` (its conformance suite opts the `sms-channel` check out).
  */
 import { params } from '../../config/params'
 

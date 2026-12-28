@@ -54,7 +54,7 @@ export async function POST(request: Request): Promise<Response> {
         const { tenantId, orgId } = resolved
         // Authorization choke point: restricted members may read jobs but not submit them.
         authorize(user, orgId, 'create', { type: 'Job', orgId })
-        // The submitter is recorded, so the job's end reaches them when the org has no admin to tell.
+        // The submitter is recorded, so the job's end reaches them when the org has no admin or staff to tell.
         const { id } = await submitJob(
             db,
             jobs,

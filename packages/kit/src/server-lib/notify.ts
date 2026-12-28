@@ -390,8 +390,8 @@ function notifyModeFor(kind: string): JobNotify {
  * Notify a job's org's admins and staff that a user-facing job reached a terminal state; when the org has neither to
  * tell, the person who submitted the job (`requested_by`), while the auth port still lists them in the org (`getMember`
  * is not null), whatever their role: under a fixed org source every requester is `none`.
- * An org without admins is what a fixed org source makes (everyone in one org with one role, and an empty members
- * list), and an org whose admins have all left. A job no person submitted (a scheduled run) then reaches no one, so a
+ * An org without either is what a fixed org source makes (everyone in one org with one role, and an empty members
+ * list), and an org whose managers have all left. A job no person submitted (a scheduled run) then reaches no one, so a
  * routine kind there says `jobNotify` `never` to skip the lookup. Resolves the job's
  * kind + org itself from (tenantId, jobId) so both terminal sites — the fake in-process executor and
  * the real completion webhook — call it with the same three facts. A no-op for internal job kinds, a

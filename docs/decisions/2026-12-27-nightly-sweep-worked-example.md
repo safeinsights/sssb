@@ -29,10 +29,11 @@ a nightly sweep that tells a team's managers, had no complete example.
   handler. The demo's tickets are at most days old, so a sweep there would find nothing until the clock had moved a month.
 - **It reads whom to tell before it changes anything, and closes at most 2,000 tickets a run.** Read afterwards, a member
   list the identity provider did not answer would fail the run with the tickets closed and nobody told, and the next
-  night would find nothing to count. That is one call to the provider for each team each night, quiet ones too. A run
-  cut off at the server's limit still leaves what it closed untold; the bound is what makes that unlikely.
+  night would find nothing to count. That is one call to the provider for each team each night, quiet ones too. A
+  batch that fails after others committed is told of what they closed, in a `finally`. A run cut off at the server's limit
+  still leaves that untold; the bound is what makes it unlikely.
 - **A person cannot start it.** The showcase's `POST /api/jobs` took any registered kind, so a member could have run the
   sweep with "The scheduler" on the trail. It now takes the kinds in `startableJobKinds`, which leaves out SSSB's
   `digest-email` too.
-- **Its row lock is proved on real Postgres** (`apps/showcase/tests/contract/close-idle-tickets.test.ts`, drill
+- **Its row lock is proved on real Postgres** (`apps/showcase/tests/contract/close-idle-tickets.contract.test.ts`, drill
   `sweep-ticket-lock`): a ticket someone reopens while the sweep waits on it stays open.
