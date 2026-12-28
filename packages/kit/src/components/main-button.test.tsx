@@ -140,14 +140,15 @@ function missesTheVariant(element: ts.JsxOpeningLikeElement, source: ts.SourceFi
         )
     // A colour of its own (a destructive or a quiet button) is not the theme's.
     if (named('color')) return false
-    // The part carries the variant, when the weight it names can be primary.
-    const takesPart = attributes.some(
-        (attribute) => ts.isJsxSpreadAttribute(attribute) && /\.button\([^)]*'primary'/.test(attribute.getText(source)),
+    // The variant arrives in a spread: the main button's props, or a part whose weight can be primary.
+    const spread = attributes.some(
+        (attribute) =>
+            ts.isJsxSpreadAttribute(attribute) &&
+            /\.\.\.mainButton\b|\.button\([^)]*'primary'/.test(attribute.getText(source)),
     )
-    if (takesPart) return false
+    if (spread) return false
     const variant = named('variant')?.initializer?.getText(source)
     if (variant === undefined) return true
-    if (variant === '{mainVariant}') return false
     return /'filled'|"filled"/.test(variant)
 }
 
@@ -178,7 +179,7 @@ describe('the sources', () => {
         expect(buttons).toBeGreaterThan(50)
         expect(
             missing,
-            "a main button takes `variant={useMainButtonVariant()}` or the screen's `button('primary')` part",
+            "a main button takes `{...useMainButtonProps()}` or the screen's `button('primary')` part",
         ).toEqual([])
     })
 })

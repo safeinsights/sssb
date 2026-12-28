@@ -53,12 +53,13 @@ export interface ScreenLayoutProps extends ScreenLayoutOptions {
 export const ScreenLayoutContext = createContext<ScreenLayoutOptions>({})
 
 /**
- * The `variant` of SSSB's main buttons, the ones filled in the theme's colour: the theme's
- * `other.sssbMainButtonVariant` (`../theme-settings.ts`), `undefined` where unset. A main button that is no part of a
- * screen takes it from here; a `primaryButton` part carries it already (`useScreenParts`).
+ * What one of SSSB's main buttons, the ones filled in the theme's colour, spreads onto its Mantine `Button`: the
+ * `variant` the theme names (`other.sssbMainButtonVariant`, `../theme-settings.ts`), and nothing where it names none.
+ * For a main button that is no part of a screen; a `primaryButton` part carries the same (`useScreenParts`).
  */
-export function useMainButtonVariant(): string | undefined {
-    return mainButtonVariantOf(useMantineTheme())
+export function useMainButtonProps(): { variant?: string } {
+    const variant = mainButtonVariantOf(useMantineTheme())
+    return variant === undefined ? {} : { variant }
 }
 
 /** The attributes `partProps` gives a part's element. */
@@ -136,7 +137,7 @@ export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
     const embedded = merged.embedded ?? false
     const bare = merged.bare ?? false
     const layout = { classNames: merged.classNames, styles: merged.styles }
-    const mainVariant = useMainButtonVariant()
+    const mainButton = useMainButtonProps()
     return {
         embedded,
         part: (name, structure) => partProps(name, layout, structure ? { structure } : {}),
@@ -146,7 +147,7 @@ export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
         }),
         button: (weight, structure) => ({
             ...partProps<ScreenPart>(['button', `${weight}Button`], layout, structure ? { structure } : {}),
-            ...(weight === 'primary' && mainVariant ? { variant: mainVariant } : {}),
+            ...(weight === 'primary' ? mainButton : {}),
         }),
     }
 }

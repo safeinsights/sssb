@@ -3,7 +3,7 @@
 import { Button, Card, Code, Group, Select, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useFormatter, useNow, useTranslations } from 'next-intl'
 import { useState } from 'react'
-import { useMainButtonVariant } from '../parts'
+import { useMainButtonProps } from '../parts'
 
 const LABEL_MAX = 100
 const CODE_MAX = 16
@@ -36,7 +36,7 @@ export function DeviceApproval({
     }) => Promise<boolean>
 }) {
     const t = useTranslations('deviceLogin')
-    const mainVariant = useMainButtonVariant()
+    const mainButton = useMainButtonProps()
     const format = useFormatter()
     const now = useNow()
     const [step, setStep] = useState<'enter' | 'confirm' | 'done' | 'denied'>('enter')
@@ -124,7 +124,7 @@ export function DeviceApproval({
                             />
                             <Group>
                                 <Button
-                                    variant={mainVariant}
+                                    {...mainButton}
                                     type="submit"
                                     disabled={busy || code.trim() === ''}
                                     data-testid="device-continue"
@@ -167,7 +167,7 @@ export function DeviceApproval({
                         />
                         <Group>
                             <Button
-                                variant={mainVariant}
+                                {...mainButton}
                                 disabled={busy || label.trim() === ''}
                                 data-testid="device-approve"
                                 onClick={() => void decide(true)}

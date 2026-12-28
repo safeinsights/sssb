@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import { normalizeBackupCode } from '../../core/second-factor'
 import type { ProofNeeded, SecondFactorProof } from '../../ports/second-factor'
 import { DemoFill } from '../demo-fill'
-import { useMainButtonVariant } from '../parts'
+import { useMainButtonProps } from '../parts'
 
 /** Why a proof was not taken, in the words of `SecondFactorOutcome`'s refusals. */
 export type ConfirmIdentityError = 'invalid-code' | 'too-many-attempts' | 'failed'
@@ -60,7 +60,7 @@ export function ConfirmIdentityStep({
     onCancel: () => void
 }) {
     const t = useTranslations('auth')
-    const mainVariant = useMainButtonVariant()
+    const mainButton = useMainButtonProps()
     const id = useId()
     const wantsPassword = needs.includes('password')
     const kinds: readonly CodeKind[] = [
@@ -177,7 +177,7 @@ export function ConfirmIdentityStep({
                         {t(ERROR_COPY[error])}
                     </Text>
                 ) : null}
-                <Button variant={mainVariant} type="submit" loading={busy} data-testid="confirm-identity-submit">
+                <Button {...mainButton} type="submit" loading={busy} data-testid="confirm-identity-submit">
                     {t('confirmIdentitySubmit')}
                 </Button>
                 {kinds.length > 1 ? (

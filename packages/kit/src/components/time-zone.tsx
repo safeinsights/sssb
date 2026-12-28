@@ -4,7 +4,7 @@ import { Button, Card, Group, Select, Stack, Text, Title } from '@mantine/core'
 import { NextIntlClientProvider, useLocale, useMessages, useTimeZone, useTranslations } from 'next-intl'
 import { createContext, type ReactNode, useContext, useMemo, useState, useSyncExternalStore } from 'react'
 import { BROWSER_TIME_ZONE, canonicalTimeZone, listTimeZones } from '../core/time-zone'
-import { useMainButtonVariant } from './parts'
+import { useMainButtonProps } from './parts'
 
 /**
  * The display time zone on the client (safeinsights/sssb#454; the layers are `@sssb/kit/core/time-zone`'s). SSSB's
@@ -143,7 +143,7 @@ export function OrgTimeZoneCard({
     onSave: (timeZone: string | null) => Promise<void>
 }) {
     const t = useTranslations('timeZone')
-    const mainVariant = useMainButtonVariant()
+    const mainButton = useMainButtonProps()
     const [value, setValue] = useState(initial ?? TIME_ZONE_UNSET)
     const [state, setState] = useState<'idle' | 'busy' | 'saved' | 'failed'>('idle')
     return (
@@ -167,7 +167,7 @@ export function OrgTimeZoneCard({
                 />
                 <Group>
                     <Button
-                        variant={mainVariant}
+                        {...mainButton}
                         loading={state === 'busy'}
                         data-testid="org-time-zone-save"
                         onClick={() => {

@@ -4,7 +4,7 @@ import { Button, Card, Group, Select, Stack, Text, TextInput, Title } from '@man
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { cliLoginRequestFrom, loopbackRedirectWith } from '../../core/cli-login'
-import { useMainButtonVariant } from '../parts'
+import { useMainButtonProps } from '../parts'
 
 const LABEL_MAX = 100
 const EXPIRY_CHOICES = ['30', '90', '365', 'never'] as const
@@ -37,7 +37,7 @@ export function CliLoginApproval({
     navigate?: (url: string) => void
 }) {
     const t = useTranslations('cliLogin')
-    const mainVariant = useMainButtonVariant()
+    const mainButton = useMainButtonProps()
     const parsed = cliLoginRequestFrom(new URLSearchParams(search))
     const [label, setLabel] = useState(() => (parsed.ok && parsed.request.label !== '' ? parsed.request.label : null))
     const [expiry, setExpiry] = useState<string>('90')
@@ -153,7 +153,7 @@ export function CliLoginApproval({
                         />
                         <Group>
                             <Button
-                                variant={mainVariant}
+                                {...mainButton}
                                 disabled={busy || trimmed === ''}
                                 data-testid="cli-login-approve"
                                 onClick={() => void approve()}

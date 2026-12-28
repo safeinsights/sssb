@@ -20,7 +20,7 @@ import { useState } from 'react'
 import type { PersonalTokenRow } from '../../db/personal-tokens'
 import { formatInstant } from '../../core/time-zone'
 import { useDisplayTimeZone } from '../time-zone'
-import { useMainButtonVariant } from '../parts'
+import { useMainButtonProps } from '../parts'
 
 const LABEL_MAX = 100
 const EXPIRY_CHOICES = ['30', '90', '365', 'never'] as const
@@ -53,7 +53,7 @@ export function PersonalTokensSection({
     nowMs?: number
 }) {
     const t = useTranslations('personalTokens')
-    const mainVariant = useMainButtonVariant()
+    const mainButton = useMainButtonProps()
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
     const [label, setLabel] = useState('')
@@ -145,7 +145,7 @@ export function PersonalTokensSection({
                             }))}
                         />
                         <Button
-                            variant={mainVariant}
+                            {...mainButton}
                             type="submit"
                             disabled={busy || trimmed === ''}
                             data-testid="personal-tokens-create"

@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { formatBackupCode } from '../../core/second-factor'
 import { CopyButton } from './copy-button'
-import { useMainButtonVariant } from '../parts'
+import { useMainButtonProps } from '../parts'
 
 /**
  * New backup codes, shown once. Each is set in monospace as `xxxxx-xxxxx`, with a button to copy them all, a plain
@@ -15,7 +15,7 @@ import { useMainButtonVariant } from '../parts'
  */
 export function BackupCodesPanel({ codes, onDone }: { codes: readonly string[]; onDone: () => void }) {
     const t = useTranslations('auth')
-    const mainVariant = useMainButtonVariant()
+    const mainButton = useMainButtonProps()
     const [saved, setSaved] = useState(false)
     const formatted = codes.map(formatBackupCode)
 
@@ -46,7 +46,7 @@ export function BackupCodesPanel({ codes, onDone }: { codes: readonly string[]; 
                 data-testid="security-backup-saved"
             />
             <Button
-                variant={mainVariant}
+                {...mainButton}
                 disabled={!saved}
                 onClick={onDone}
                 data-testid="security-done"
