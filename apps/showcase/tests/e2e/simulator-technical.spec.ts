@@ -113,7 +113,7 @@ test('a request addressed to a name other than localhost or an IP address is ref
 // simulated server refuses one too. The browser's own DELETE without a body reaches the route, which answers for itself.
 test('a DELETE with a body is refused, and one without a body reaches its route', async ({ page }) => {
     await signInAs(page, 'person-admin')
-    const send = (init: RequestInit) =>
+    const send = (init: { headers?: Record<string, string>; body?: string }) =>
         page.evaluate(async (options) => {
             const response = await fetch('/api/tickets/no-such-ticket', { ...options, method: 'DELETE' })
             return { status: response.status, body: (await response.json()) as { error: string } }

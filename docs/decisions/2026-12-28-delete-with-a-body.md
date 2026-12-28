@@ -1,4 +1,4 @@
-# A simulated server refuses a DELETE with a body, in the request proxy
+# `pnpm dev` and an e2e build refuse a DELETE with a body, in the request proxy
 
 2026-12-28, branch `fix/delete-with-a-body`, safeinsights/sssb#1342.
 
@@ -16,8 +16,9 @@ two other places:
 - **A lint rule** sees only a literal `fetch(…, { method: 'DELETE', body })`: not a helper that takes the method as an
   argument (the kit's own `team-actions.ts` has one), not another program's client.
 
-**Only a simulated server refuses.** In real mode there is nothing to gain and something to break: behind `SssbApp` the
-request does not reach the server, and an app served another way may take one today. A warning in a real server's log was
+**Only a simulated server that is not a hosted demo refuses**: the servers the dev-host refusal beside it covers. On a
+deployed one, a real build or a demo (`DEMO_MODE=1`), there is nothing to gain and something to break: behind `SssbApp`
+the request does not reach the server, and an app served another way may take one today. A warning in a real server's log was
 rejected for the same reason: only a server that is not affected would ever print it. The cost is that such an app's
 `pnpm dev` and e2e runs refuse what its deployment accepts, so the changeset files the action as required. An option on
 `withAuthProxy` to switch the refusal off was rejected until an app needs it: RFC 9110 (section 9.3.5) gives a body on

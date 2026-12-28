@@ -1,14 +1,15 @@
 import { processState } from '../core/process-state'
 
 /**
- * Refuses a DELETE that carries a body on a simulated server, so an app's author meets it in `pnpm dev` and the e2e
- * runs rather than on a deployment (safeinsights/sssb#1342). Behind `SssbApp`'s distribution such a request has been
- * seen to answer 403 (`The request signature we calculated does not match`) before the app was reached, while the same
- * body on a PATCH, and a DELETE without one, passed. Why is not established, so nothing here says so.
+ * Refuses a DELETE that carries a body on a simulated server that is not a hosted demo, so an app's author meets it in
+ * `pnpm dev` and the e2e runs rather than on a deployment (safeinsights/sssb#1342). Behind `SssbApp`'s distribution
+ * such a request has been seen to answer 403 (`The request signature we calculated does not match`) before the app was
+ * reached, while the same body on a PATCH, and a DELETE without one, passed. Why is not established, so nothing here
+ * says so.
  *
  * It runs in the request proxy (./proxy.ts), which sees every `/api` route, those under `webhooks/` and `service/`
- * included, where the cross-site guard does not run. A real build is left alone: behind `SssbApp` the request never
- * reaches it, and an app served another way may take one.
+ * included, where the cross-site guard does not run. What is deployed is left alone, a real build and a hosted demo
+ * alike: behind `SssbApp` the request never reaches it, and an app served another way may take one.
  *
  * What says there is a body is the request's framing, never `request.body`: Next hands the proxy and a route handler a
  * stream for every DELETE, one without a body included (measured on 16.5.3). A `Content-Length` above zero is a body.

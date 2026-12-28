@@ -144,23 +144,26 @@ describe('withAuthProxy and a DELETE with a body (safeinsights/sssb#1342)', () =
     const deleting = (path: string, headers: Record<string, string> = { 'content-length': '7' }) =>
         new NextRequest(`http://localhost:3100${path}`, { method: 'DELETE', headers })
 
-    test.each(['0', '1'])(
-        "refuses it before the app's proxy runs, machine routes included, and lets one without a body through (DEMO_MODE=%s)",
-        async (demo) => {
-            h.simulated = true
-            vi.stubEnv('DEMO_MODE', demo)
-            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-            const proxy = await load()
-            for (const path of ['/api/items/1', '/api/service/items/1', '/api/webhooks/items']) {
-                const response = await proxy(deleting(path), event)
-                expect(response?.status, path).toBe(400)
-                expect(await response?.json(), path).toMatchObject({ error: 'delete-with-body' })
-            }
-            expect(appProxy).not.toHaveBeenCalled()
-            expect((await proxy(deleting('/api/items/1', {}), event))?.headers.get('x-app-proxy')).toBe('ran')
-            warn.mockRestore()
-        },
-    )
+    test("refuses it before the app's proxy runs, machine routes included, and lets one without a body through", async () => {
+        h.simulated = true
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const proxy = await load()
+        for (const path of ['/api/items/1', '/api/service/items/1', '/api/webhooks/items']) {
+            const response = await proxy(deleting(path), event)
+            expect(response?.status, path).toBe(400)
+            expect(await response?.json(), path).toMatchObject({ error: 'delete-with-body' })
+        }
+        expect(appProxy).not.toHaveBeenCalled()
+        expect((await proxy(deleting('/api/items/1', {}), event))?.headers.get('x-app-proxy')).toBe('ran')
+        warn.mockRestore()
+    })
+
+    test('leaves it alone on a hosted demo (DEMO_MODE=1), which is deployed', async () => {
+        h.simulated = true
+        vi.stubEnv('DEMO_MODE', '1')
+        const proxy = await load()
+        expect((await proxy(deleting('/api/items/1'), event))?.headers.get('x-app-proxy')).toBe('ran')
+    })
 
     test('leaves it alone in real mode, where an app not served through SssbApp may take one', async () => {
         h.simulated = false

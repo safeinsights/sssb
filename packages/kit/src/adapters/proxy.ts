@@ -24,7 +24,7 @@ type ProxyResult = Awaited<ReturnType<NextProxy>>
  * (./dev-host.ts): the guard against a rebound page driving the simulated world, its pages and its Simulator alike,
  * which signs anyone in without a credential.
  *
- * On every simulated server it refuses a DELETE that carries a body, which has been seen to fail behind `SssbApp`'s
+ * On the same servers it refuses a DELETE that carries a body, which has been seen to fail behind `SssbApp`'s
  * distribution (./delete-body.ts).
  *
  * Use it as the default export of `src/proxy.ts`:
@@ -54,8 +54,7 @@ function forgetClientNonce(request: NextRequest): void {
 function guarded(proxy: NextProxy): (request: NextRequest, event: NextFetchEvent) => Promise<ProxyResult> {
     if (isSimulated) {
         return async (request, event) =>
-            (guardsLocalHosts ? refuseNonLocalDevHost(request) : null) ??
-            (await refuseDeleteWithBody(request)) ??
+            (guardsLocalHosts ? (refuseNonLocalDevHost(request) ?? (await refuseDeleteWithBody(request))) : null) ??
             proxy(request, event)
     }
     let real: Promise<(request: NextRequest, event: NextFetchEvent) => Promise<ProxyResult>> | undefined
