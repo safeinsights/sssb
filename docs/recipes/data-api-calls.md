@@ -132,6 +132,8 @@ rows from the cursor on. An empty page carries no total, so the snippet says it 
   large one, into inserts in the same `withTenant`.
 - Each number of rows is a statement of its own, so each is described on its own.
 - Many audit rows are one call too: `recordAuditEventsIn` (`@sssb/kit/db/audit`). Each event still gets its row.
+- Many webhook events are three, as one event is: `enqueueWebhookEventsIn` (`@sssb/kit/db/webhooks`), with one more for
+  each further 250 deliveries, 3 MiB of payloads or 1,000 teams.
 - SSSB's driver sends no `BatchExecuteStatement`. A multi-row insert already does that job in one call.
 
 ## Raw SQL: cast every parameter
