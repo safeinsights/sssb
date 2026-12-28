@@ -6,7 +6,7 @@
 
 **Kind.** migration
 
-**Action.** required
+**Action.** optional
 
 **What changed.** The Data API driver asks Postgres for a statement's parameter types the first time a server sends it.
 Migration `0047_describe_statement` adds `public.sssb_describe(text)`, which answers in one call where the driver made
@@ -20,13 +20,8 @@ that changes the schema, or its own `search_path`, no longer uses types remember
 the simulated database behave as before.
 
 **To adopt.** Run the migrations as usual. A server deployed before its migration keeps working, with about the old number
-of calls. Required only of an app on the Data API that switches to a database role of its own with no `USAGE` on schema
-`public` (`app_user` has it): the first such transaction on each new server can now fail with `permission denied for
-schema public`, before the driver goes back to asking the old way. Grant it before you upgrade:
-
-```sql
-GRANT USAGE ON SCHEMA public TO your_role;
-```
+of calls. If your app switches to a database role of its own, read "A database role of your own on the RDS Data API needs
+`USAGE` on schema `public`", under Operator actions: that role may need a grant before you deploy.
 
 To save the last call on a raw statement your app sends often in an ordinary `withTenant`, cast its parameters:
 
