@@ -33,8 +33,8 @@ export const roleSpecs = {
     /**
      * An admin of a team who can invite and manage it, with no second factor set up, and who owns no data another test
      * erases, with the locale `en`: an invitation's link is in its inviter's locale, and the team spec follows it to
-     * `/en/`. No other role's locale matters, since the specs open every page under `/en/`. In the generated seed: the
-     * admin of a customer team, not of the operator team.
+     * `/en/`. No other role's locale matters to the specs. In the generated seed: the admin of a customer team, not of
+     * the operator team.
      */
     teamAdmin: { id: 'person-owner', role: 'admin' },
     /** A plain member of the same team as `teamAdmin`, with no second factor set up and no admin powers. */

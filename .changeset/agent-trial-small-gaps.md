@@ -26,7 +26,7 @@
 - `/sssb:new-route` covers a one-record page, `/sssb:new-slice` asks for the static demo's twin of every screen, and
   `/sssb:upgrade` reads the guide's diff without the files where only the stamp moved.
 - About 0.40.0's "Route tests run in Node": a `// @vitest-environment node` line on a test that is not a route test
-  (`src/proxy.test.ts`) stays. The names that collide are an app `web`'s and an app `web-routes`'s; one is renamed through
+  (`src/proxy.test.ts`) stays: only route tests moved. The names that collide are an app `web`'s and an app `web-routes`'s; one is renamed through
   `options`, a function of the app's directory:
   `workspaceAppProjects({ root, options: (appDir) => (appDir.endsWith('web-routes') ? { name: 'web-routes-app' } : {}) })`.
   To check that the change took, run `pnpm exec sssb doctor`: it lists the contract runner under one project (`<app>`)

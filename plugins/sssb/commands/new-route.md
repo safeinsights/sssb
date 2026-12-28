@@ -57,8 +57,7 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
     `try { authorize(…the row…) } catch (error) { if (error instanceof ForbiddenError) notFound(); throw error }`.
     The generated app has no `not-found.tsx`, and Next's own page is English: add a translated one beside the page.
 
-    A link to a list page goes in the frame's nav (`tests/page-frame.ts` pins the nav's
-    links, so add it there); a link to one record's page goes on its row in the list. Copy
+    A link to a list page goes in the frame's nav (`tests/page-frame.ts` names the links it checks there, so add yours); a link to one record's page goes on its row in the list. Copy
     goes in every locale's catalog (`messages/<locale>.json`) under the app's namespace, listed in `APP_NAMESPACES`
     (`src/app-config/messages.ts`). A page of the signed-in frame gets its twin in the static demo through `DemoShell`'s
     `appRoute` (`src/demo-static/app.tsx`; read the route with `matchHashRoute`, `@sssb/kit/demo-static/hash-route`).

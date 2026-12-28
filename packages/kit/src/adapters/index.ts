@@ -94,7 +94,7 @@ if (isSimulated && process.env.NODE_ENV === 'production' && !isDemoMode && !isE2
 // inside the process — so say so loudly rather than starting quietly. Whoever is reading logs when this
 // turns out to be the wrong machine will see it.
 //
-// ONCE A BUILD, ONCE A SERVER (safeinsights/sssb#1272). `next build` loads this module in a dozen or more worker processes,
+// ONCE A BUILD, ONCE A SERVER (safeinsights/sssb#1272). `next build` loads this module in many worker processes,
 // so `@sssb/tools/next` says it in the build's main process and marks the environment its workers inherit with that
 // process's id. The mark silences this copy only in a build, and only in a child of the process it names, so one left in
 // the environment by anything else silences nothing: a server says it for itself.
