@@ -20,7 +20,7 @@ import { AUTHORIZED_PARTIES_UNSET, authorizedPartiesRequired, clerkAuthorizedPar
  * - A token in `Authorization`. Clerk accepts any kind of token there and verifies its machine tokens (`ak_`, `mt_`,
  *   `oat_`) through its API on every request. SSSB signs its users in by Clerk's session cookie and never sends a Clerk
  *   token in a header; its machine credentials are its own (the webhook secret, service callers' JWTs), checked by the route.
- *   So Clerk is shown the request without its `Authorization` header (`withoutAuthorization`), and the app's proxy and
+ *   So Clerk is shown the request without its `Authorization` header (`shownToClerk`), and the app's proxy and
  *   the route still get it (`keepAuthorization`).
  * - A session token whose key id Clerk has not cached, which makes Clerk fetch its signing keys. `CLERK_JWT_KEY` stops
  *   that: Clerk does not read it from the environment, so it is passed on here as `jwtKey`, and Clerk then verifies
@@ -31,6 +31,9 @@ import { AUTHORIZED_PARTIES_UNSET, authorizedPartiesRequired, clerkAuthorizedPar
  * (./clerk-authorized-parties.ts). With it, Clerk refuses a session token minted for any other origin, or naming none. This is the one place SSSB verifies a
  * Clerk session token: the auth adapter's `auth()` and `currentUser()` (./auth.ts) read what this middleware decided,
  * from the request headers it writes over any a client sent, and do not verify the token again.
+ *
+ * On a development instance (a `pk_test_` key) Clerk is also shown the request without another instance's handshake
+ * cookies (`withoutHandshakeCookies`, safeinsights/sssb#1275).
  */
 export function withClerk(
     proxy: NextProxy,
@@ -41,6 +44,7 @@ export function withClerk(
     if (authorizedParties === undefined && authorizedPartiesRequired(process.env.NODE_ENV)) {
         throw new Error(AUTHORIZED_PARTIES_UNSET)
     }
+    const development = (process.env['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY'] ?? '').startsWith('pk_test_')
     // Clerk hands its handler the request it was given, which may be the copy: the app's proxy gets the original. What
     // the handler learns (whether the app's proxy listed the headers to forward) decides whether Authorization is put
     // back.
@@ -57,7 +61,7 @@ export function withClerk(
     )
     return async (request, event) => {
         const authorization = request.headers.get('authorization')
-        const shown = authorization === null ? request : withoutAuthorization(request)
+        const shown = shownToClerk(request, development)
         const state = { original: request, proxyListed: false }
         requests.set(shown, state)
         const response = await clerk(shown, event)
@@ -66,13 +70,46 @@ export function withClerk(
 }
 
 /**
- * The request as Clerk is shown it: no `Authorization` header, and no body. Clerk reads a body only in its Frontend API
- * proxy (`frontendApiProxy`, or a production key on a `.vercel.app` host), which SSSB does not use.
+ * The request as Clerk is shown it: no `Authorization` header and, on a development instance, no handshake cookies. The
+ * request itself when it has neither. Otherwise a copy with no body: Clerk reads a body only in its Frontend API proxy
+ * (`frontendApiProxy`, or a production key on a `.vercel.app` host), which SSSB does not use.
  */
-function withoutAuthorization(request: NextRequest): NextRequest {
+function shownToClerk(request: NextRequest, development: boolean): NextRequest {
+    const sent = request.headers.get('cookie')
+    const cookie = development && sent !== null ? withoutHandshakeCookies(sent) : sent
+    if (cookie === sent && !request.headers.has('authorization')) return request
     const headers = new Headers(request.headers)
     headers.delete('authorization')
+    if (cookie !== sent) {
+        if (cookie) headers.set('cookie', cookie)
+        else headers.delete('cookie')
+    }
     return new NextRequest(request.url, { method: request.method, headers })
+}
+
+const HANDSHAKE_COOKIES = ['__clerk_handshake', '__clerk_handshake_nonce']
+
+/**
+ * A `Cookie` header less Clerk's two handshake cookies, every other cookie byte for byte as it was sent.
+ *
+ * A live instance hands its handshake back in these cookies, set on its parent domain, so a browser sends them to a
+ * development instance on a subdomain too, and their names say nothing of whose they are. Clerk's middleware reads them
+ * for either kind of instance. On a development one it throws for a token it cannot verify (a 500 on every page), and for
+ * a nonce it calls Clerk's API and redirects to the same address, for as long as the cookie is there. A development
+ * instance's own handshake comes back in the query string (`resolveHandshake` and
+ * `handleTokenVerificationErrorInDevelopment` in @clerk/backend 3.41), which is left alone, so it loses nothing; and one
+ * that Clerk cannot verify still throws, since that means a wrong pair of keys.
+ *
+ * The route is not sent them either, unless the app's proxy lists its own request headers: Clerk forwards the request it
+ * was shown, and nothing that reads the session behind the proxy reads them.
+ */
+function withoutHandshakeCookies(cookie: string): string {
+    // As Clerk's own parser does (the `cookie` package): split on every semicolon, quotes or not, and trim the name.
+    const isHandshake = (pair: string) => HANDSHAKE_COOKIES.some((name) => pair.split('=', 1)[0]?.trim() === name)
+    return cookie
+        .split(';')
+        .filter((pair) => !isHandshake(pair))
+        .join(';')
 }
 
 const OVERRIDE = 'x-middleware-override-headers'

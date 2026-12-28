@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { generateKeyPairSync } from 'node:crypto'
-import { NextRequest, NextResponse, type NextFetchEvent } from 'next/server'
+import { NextRequest, NextResponse, type NextFetchEvent, type NextProxy } from 'next/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 // Clerk's middleware, faked after @clerk/nextjs 7.10 (`clerkMiddleware`, and `decorateRequest` with
@@ -11,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 const h = vi.hoisted(() => ({
     options: [] as unknown[],
     shown: [] as (string | null)[],
+    shownCookies: [] as (string | null)[],
+    given: [] as unknown[],
     handshake: false,
     substitute: false,
 }))
@@ -24,6 +27,8 @@ vi.mock('@clerk/nextjs/server', async () => {
             h.options.push(options)
             return async (request: NextRequest, event: unknown) => {
                 h.shown.push(request.headers.get('authorization'))
+                h.shownCookies.push(request.headers.get('cookie'))
+                h.given.push(request)
                 if (h.handshake) return Response.redirect('https://clerk.example.org/v1/client/handshake')
                 const handed = h.substitute ? new Request(request.url, { headers: request.headers }) : request
                 const response = (await handler(() => null, handed, event)) ?? Response.next()
@@ -106,12 +111,15 @@ beforeEach(() => {
     // The tests below set the Clerk settings they need; none comes from the shell running them.
     vi.stubEnv('CLERK_JWT_KEY', undefined)
     vi.stubEnv('CLERK_AUTHORIZED_PARTIES', undefined)
+    vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', undefined)
 })
 
 afterEach(() => {
     vi.unstubAllEnvs()
     h.options = []
     h.shown = []
+    h.shownCookies = []
+    h.given = []
     h.handshake = false
     h.substitute = false
 })
@@ -239,5 +247,80 @@ describe('withClerk', () => {
         vi.stubEnv('CLERK_AUTHORIZED_PARTIES', 'https://app.example.org/')
         expect(() => withClerk(() => undefined)).toThrow(/CLERK_AUTHORIZED_PARTIES: .* is not a bare origin/)
         expect(h.options).toEqual([])
+    })
+
+    describe('the handshake cookies of a live instance on a parent domain (safeinsights/sssb#1275)', () => {
+        const STRAY = '__clerk_handshake=a.b.c; __clerk_handshake_nonce=n'
+        function pageRequest(cookie: string | null, authorization?: string) {
+            const headers = { ...(cookie !== null && { cookie }), ...(authorization && { authorization }) }
+            return new NextRequest('https://app.test.example.org/en', { headers })
+        }
+        async function run(key: string | undefined, request: NextRequest) {
+            vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', key)
+            const appProxy = vi.fn<NextProxy>(() => NextResponse.next())
+            const response = await withClerk(appProxy)(request, event)
+            return { appProxy, headers: forwarded(request, response) }
+        }
+
+        test.each([
+            ['between others', '__session=a; __clerk_handshake=x.y.z; theme=dark', '__session=a; theme=dark'],
+            ['first', `${STRAY}; __session=a`, '__session=a'],
+            ['last', `__session=a; ${STRAY}`, '__session=a'],
+            ['more than once', '__clerk_handshake=1; a=1; __clerk_handshake=2', 'a=1'],
+            [
+                'with no space, or odd space, around them',
+                'a=1;__clerk_handshake=x;b=2;\t__clerk_handshake_nonce =n',
+                'a=1;b=2',
+            ],
+            ['alone', STRAY, null],
+        ])('on a test key, hides them from Clerk when they come %s', async (_where, sent, shown) => {
+            const request = pageRequest(sent)
+            const { appProxy, headers } = await run('pk_test_x', request)
+            expect(h.shownCookies).toEqual([shown])
+            expect(appProxy.mock.calls[0]?.[0]).toBe(request) // the app's proxy still gets the request as it was sent
+            expect(headers.get('cookie')).toBe(shown)
+        })
+
+        test('on a test key, leaves every other cookie byte for byte as it was sent', async () => {
+            const others = [
+                'a="quoted, value"',
+                'b=x=y==',
+                'c=%7B%22k%22%3A1%7D',
+                'dup=1',
+                'dup=2',
+                'bare',
+                'empty=',
+                '__clerk_handshake_other=1',
+                'x__clerk_handshake=1',
+                '__Clerk_Handshake=1',
+                'v=__clerk_handshake=1',
+                'latin=caf\u00e9',
+            ].join('; ')
+            const { headers } = await run('pk_test_x', pageRequest(`${others}; ${STRAY}`))
+            expect(h.shownCookies).toEqual([others])
+            expect(headers.get('cookie')).toBe(others)
+        })
+
+        test('on a test key, hides them beside Authorization, which the route still gets', async () => {
+            const { headers } = await run('pk_test_x', pageRequest(`a=1; ${STRAY}`, 'Bearer ak_x'))
+            expect(h.shown).toEqual([null])
+            expect(h.shownCookies).toEqual(['a=1'])
+            expect(headers.get('authorization')).toBe('Bearer ak_x')
+            expect(headers.get('cookie')).toBe('a=1')
+        })
+
+        test.each([
+            ['a live key', 'pk_live_x', `a=1; ${STRAY}`],
+            ['no key', undefined, `a=1; ${STRAY}`],
+            ['a test key and neither cookie', 'pk_test_x', 'a=1; v=__clerk_handshake'],
+            ['a test key, neither cookie and a no-break space at the end', 'pk_test_x', 'a=1; v=x\u00a0'],
+            ['a test key and no cookie at all', 'pk_test_x', null],
+        ])('passes on the very request it was given with %s', async (_case, key, cookie) => {
+            const request = pageRequest(cookie)
+            const { headers } = await run(key, request)
+            expect(h.given[0]).toBe(request)
+            expect(h.shownCookies).toEqual([cookie])
+            expect(headers.get('cookie')).toBe(cookie)
+        })
     })
 })
