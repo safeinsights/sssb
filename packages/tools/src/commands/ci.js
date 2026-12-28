@@ -54,6 +54,7 @@ import {
     workspaceApps,
     workspaceRootOf,
 } from '../app.js'
+import { shellSegments } from './doctor-checks.js'
 
 const PLAYWRIGHT_CONFIGS = [
     'playwright.config.ts',
@@ -343,15 +344,28 @@ function runShard(appDir, flags, shard) {
 
 /**
  * A split app that has no `destructive` project runs Playwright itself where it ran `test:e2e`, so anything else the
- * script does is left out, and so are its `pretest:e2e` and `posttest:e2e`, which `pnpm run` runs around it. Says so (a
- * GitHub Actions annotation on CI) unless the script is a bare `playwright test`, the telemetry switch aside, which the
- * workflow sets itself: any other variable may change which tests there are.
+ * script does is left out, and so are its `pretest:e2e` and `posttest:e2e`, which `pnpm run` runs around it. A script of
+ * several commands, or one that names a config, is refused: the shards would leave its other tests out and pass. Anything
+ * else that is left out is said (a GitHub Actions annotation on CI), but for the telemetry switch, which the workflow
+ * sets itself: any other variable may change which tests there are.
  * @param {string} appDir
  */
-function warnScriptLeftOut(appDir) {
+function judgeScriptLeftOut(appDir) {
     const scripts = readJson(path.join(appDir, 'package.json')).scripts ?? {}
     const script = scripts['test:e2e']
-    const bare = /^(NEXT_TELEMETRY_DISABLED=\S*\s+)*playwright test$/
+    if (typeof script === 'string') {
+        const commands = shellSegments(script)
+        const named = commands.some((words) => words.some((word) => /^(-c|--config)(=|$)/.test(word)))
+        if (commands.length > 1 || named) {
+            throw new UsageError(
+                `sssb ci e2e: ${appDir}'s \`test:e2e\` (${script}) ${named ? 'names a config' : 'is several commands'}, and a ` +
+                    'shard runs `playwright test` alone, so what else the script runs would be left out of a green job. Make it ' +
+                    'one `playwright test` over one config (projects can hold the rest) and run anything else in a step of your ' +
+                    'own, or do not split this app (`"sssb": { "e2eShards": 1 }` in its package.json)',
+            )
+        }
+    }
+    const bare = /^(NEXT_TELEMETRY_DISABLED=\S*\s+)*((pnpm exec|npx)\s+)?playwright test$/
     const left = [
         ...(typeof script === 'string' && !bare.test(script.trim()) ? [`\`test:e2e\` (${script})`] : []),
         ...['pretest:e2e', 'posttest:e2e'].filter((name) => scripts[name] !== undefined).map((name) => `\`${name}\``),
@@ -677,7 +691,7 @@ export async function run(args) {
         }
         // The app's own script, unless the run is split: `--shard` on a script of several commands would reach only one.
         if (project === undefined && shard !== undefined) {
-            warnScriptLeftOut(appDir)
+            judgeScriptLeftOut(appDir)
             return runShard(appDir, [], shard)
         }
         if (project === undefined) return sh(appDir, ['pnpm', 'run', 'test:e2e'])

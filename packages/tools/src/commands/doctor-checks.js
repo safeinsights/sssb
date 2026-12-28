@@ -953,7 +953,7 @@ export function vitestInvocations(scripts) {
  * @param {string} command
  * @returns {string[][]}
  */
-function shellSegments(command) {
+export function shellSegments(command) {
     /** @type {string[][]} */
     const segments = [[]]
     /** @type {string | null} */
