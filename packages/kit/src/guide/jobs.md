@@ -115,10 +115,10 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
       "System" there and is in neither the filter nor the search. A kind a person starts records that person, from the
       payload.
     - **The change** and its audit rows commit together, a batch a transaction, the rows in one statement
-      (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first, and tell them in a `finally`: a run
-      that closed some records and then failed would tell nobody, and the next finds nothing left to count. Bound the run, which under the in-process runner
-      shares the tick's time. What it leaves, or a night with no run, the next run finds, so select records by their
-      state, never as "yesterday's".
+      (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first, and tell them in a
+      `finally`: a run that closed some records and then failed would otherwise tell nobody, and the next finds nothing
+      left to count. Bound the run, which under the in-process runner shares the tick's time. What it leaves, or a night
+      with no run, the next run finds, so select records by their state, never as "yesterday's".
     - **Its settings**: `teamSchedules` runs it for every team, and `jobNotify` `'failure'` keeps its end from sending the
       same people a second notice every night (both below). No route submits it: a
       route that takes a job's kind from its request names the kinds a person may start, since registering a kind admits
