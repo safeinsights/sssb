@@ -21,7 +21,8 @@ role or standing is cached between requests.
   `apps/showcase/tests/contract/data-api-cost.test.ts`. `pnpm test:contract` runs such a file with your other contract
   tests.
 - In a deployment: turn on the request-timing line (SSSB's guide, topic `vendors-and-environment`). A request's Data
-  API calls are its `dbCalls` plus its `dbDescribeCalls`, and `dbWallMs` is the time any of them was in flight.
+  API calls are its `dbCalls` plus its `dbDescribeCalls`, and `dbWallMs` is the time any of them was in flight, or the
+  request waited for a describe another request was making.
 
 ## What a tenant read costs
 
@@ -40,7 +41,9 @@ are the `withTenant` work alone, ordinary where they do not say read-only.
 | Five rows in one `insert`, not five inserts                          | 4, not 8  | 6, not 10  | 4                 |
 | Four things a screen shows in one statement, not four                | 4, not 7  | 6, not 12  | 3                 |
 | An audited read's three statements in one `withTenant`, not in three | 6, not 12 | 10, not 16 | 6                 |
-| Every parameter of a raw statement cast                              | the same  | one fewer  | 0                 |
+| Every parameter of a raw statement cast                              | the same  | one fewer¹ | 0                 |
+
+¹ Two fewer where that statement would have been the first the server asks about.
 
 ## Work that only reads
 
@@ -93,8 +96,8 @@ new server it is 12 calls and a wait of 6, against 8 and 8. Merge them to make f
 
 `keysetPage` opens its own `withTenant`, as some other functions of SSSB's that take `db` do. Keep two blocks, too,
 where something else comes between them, such as a provider, a model or storage (the Data API ends a transaction left
-idle for three minutes), where one must commit whether or not the other does, where a failed statement is tried again,
-or where a job commits in batches.
+idle for three minutes), where `authorize` needs the row before the change, where one must commit whether or not the
+other does, where a failed statement is tried again, or where a job commits in batches.
 
 ## A list and its total
 

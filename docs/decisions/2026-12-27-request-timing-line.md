@@ -17,7 +17,8 @@ building it:
   describe would read as a change to the queries. `pg`'s waits for a pooled connection are apart too (`dbAcquires`,
   `dbAcquireMs`): on a warm pool they are near zero, and a new connection's TLS handshake is `pg`'s cold cost.
   `dbWallMs` is the time any database call was in flight. It is less than the sum of the three when calls overlap
-  (`Promise.all` over reads), so the sum and the wall time are both on the line.
+  (`Promise.all` over reads), so the sum and the wall time are both on the line. A request that waits for a describe
+  another request is making (#1230 shares them) makes no call, so the wait is in `dbWallMs` and in no count.
 - **Next exposes the route pattern publicly only through OpenTelemetry.** Next sets `next.route` as an attribute of its
   root span, for pages and route handlers alike. But it creates those spans only while OpenTelemetry is enabled, a tracer
   provider registered (`isOpenTelemetryEnabled` in `next/dist/server/lib/trace/tracer.js`), and Sentry registers its own provider where it is
