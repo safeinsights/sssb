@@ -13,8 +13,8 @@
 # `integration` or an `int-*` branch) never takes the fast path.
 #
 # THE CURRENT BASE IS READ FROM THE API, because a re-run of a run reuses its event: "Re-run all jobs" on a run started
-# into an integration branch, after the pull request was retargeted at `main`, would skip again and post newer passes
-# over retarget.yml's failures (safeinsights/sssb#1180; docs/decisions/2026-12-28-retarget-live-proof.md). It fails
+# into an integration branch, after the pull request was retargeted at `main`, would skip again, a pass for a job that
+# did not run (safeinsights/sssb#1180; docs/decisions/2026-12-28-retarget-live-proof.md). It fails
 # closed: an API that errors or answers nothing is the full run. Reading it can only take a fast path away.
 #
 # A pull request's base can change with no push, and no run: retarget.yml judges that (retarget.sh asks this script

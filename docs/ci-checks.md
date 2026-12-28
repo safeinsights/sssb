@@ -85,8 +85,8 @@ GitHub runs nothing else when a pull request's base changes, and a required chec
 a pull request retargeted from an integration branch at `main` would keep the integration fast path's passes of
 `adoption-probe` and `pack-and-consume`. Its two jobs report under those names on every edit, since of a workflow's runs
 on a commit GitHub counts only the latest one's checks, so an edit reporting under other names would drop an earlier
-failure (`docs/decisions/2026-12-28-retarget-live-proof.md`). A job fails where the base changed since the head commit
-was pushed, unless the base is an integration branch, and its message asks for a push, which is what makes `checks.yml`
+failure (`docs/decisions/2026-12-28-retarget-live-proof.md`). A job fails on a base change, and on a later edit while the base has
+changed since the head commit was pushed, unless the base is an integration branch, and its message asks for a push, which is what makes `checks.yml`
 run both in full against the base.
 
 | Job                | Runs                          | Local command                                                                                                                                                  | In `pnpm verify` |

@@ -64,8 +64,22 @@ what matters between two runs of one workflow is which was started, never which 
   event could work: a title edit after a retarget looks like any title edit.
 - **`int-pr.sh` reads the pull request's current base** and takes the fast path only when that and the run's own base
   are both integration branches, failing to the full run on any error. It can only take a fast path away. It covers the
-  race above and a base change that starts no `retarget` run, and it is what safeinsights/sssb#1180 asked for.
+  race above and a base change that starts no `retarget` run, and it is what safeinsights/sssb#1180 asked for, but for its stacked
+  case (below).
 - **`pull-requests: read`** on the four jobs that read the pull request. Nothing writes.
+
+## The new gate, seen live
+
+On a second throwaway pull request carrying it (safeinsights/sssb#1298, closed unmerged), with the token's
+`contents: read` and `pull-requests: read` enough for both reads:
+
+- A title edit with an `int-*` base passed; a retarget at `main` failed both jobs, on the event's own word.
+- **A title edit while still at `main` failed both**, "the base changed at 07:00:12, and this commit was pushed before
+  that, at 06:58:28": the hole, closed.
+- A push then a retarget, again: once the `checks` run's event already carried `main`, and once it carried
+  `int-p2-wave9` and read `main` ("this run started when it was int-p2-wave9"). It took the full path both times (cancelled before finishing),
+  and the `retarget` run failed.
+- A push at `main`, then a title edit: passed, "pushed at 07:11:50, after the last base change at 07:10:50".
 
 ## Accepted, and not covered
 

@@ -11,12 +11,12 @@
 # under other names would drop the failure an earlier run of this workflow reported. Across workflows every latest
 # check of a name must pass, so a pass here overrides nothing checks.yml reported.
 # `.github/scripts/retarget.sh` is the verdict: red on a base change, and on any later edit while the base has changed
-# since the head commit was pushed, unless the base is an integration branch. (A job whose `if` is false still reports a check, concluded skipped, which satisfies a
-# required check: so no job here has an `if`.)
+# since the head commit was pushed, unless the base is an integration branch. (A job whose `if` is false still reports
+# a check, concluded skipped, which satisfies a required check: so no job here has an `if`.)
 #
 # Pull requests only: no push may create a check of these names (tests/tooling/retarget-workflow.test.ts).
-# No concurrency group: two edits seconds apart would cancel the first one's run, and a group shared with checks.yml
-# would let an edit cancel the pull request's real run. Each run here takes seconds.
+# No concurrency group: one of its own would let an edit cancel another edit's run, and one shared with checks.yml would
+# let an edit cancel the pull request's real run. Each run here takes seconds.
 name: retarget
 
 on:
