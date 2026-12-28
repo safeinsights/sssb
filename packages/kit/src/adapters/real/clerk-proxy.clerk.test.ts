@@ -8,7 +8,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
  * the @clerk/backend it installs), offline: session tokens are signed here with a key generated for the test and
  * verified by Clerk against `CLERK_JWT_KEY`, so no request leaves the process (`fetch` fails the test if one tries).
  * What the route is told is what Clerk writes for it (`x-clerk-auth-status` and `x-clerk-auth-reason`), as Next would
- * forward them. ./clerk-proxy.test.ts covers the rest of `withClerk` with Clerk faked.
+ * forward them. ./clerk-proxy.test.ts covers the rest of `withClerk` with Clerk faked, and
+ * ./clerk-proxy-development.clerk.test.ts runs a development instance, whose key Clerk reads when its modules load.
  */
 
 const { publicKey, privateKey } = generateKeyPairSync('rsa', {
@@ -121,6 +122,13 @@ describe("withClerk around Clerk's own middleware", () => {
     test('with CLERK_AUTHORIZED_PARTIES set, accepts a token for a listed origin', async () => {
         vi.stubEnv('CLERK_AUTHORIZED_PARTIES', `${OTHER}, ${APP}`)
         expect(await routeIsTold(signedInRequest(sessionToken(APP)))).toEqual({ status: 'signed-in', reason: null })
+    })
+
+    test('on a live instance, takes the session from a handshake cookie, which is how its handshake comes back', async () => {
+        const token = new URL(handshakeRequest(sessionToken(APP)).url).searchParams.get('__clerk_handshake')
+        const cookie = `__clerk_handshake=${token}`
+        const request = new NextRequest(`${APP}/en`, { headers: { 'sec-fetch-dest': 'document', cookie } })
+        expect(await routeIsTold(request)).toEqual({ status: 'signed-in', reason: null })
     })
 
     test.each([
