@@ -14,7 +14,8 @@ was timed on AWS.** "Chain" is the longest run of calls made one after another, 
 | A first sighting                                      |    12 → 10 |      7 → 6 |          9 |          5 |
 | A first sighting under a fixed org source             |    15 → 11 |      8 → 6 |    12 → 10 |      6 → 5 |
 
-`data-api-budget.contract.test.ts` holds every row.
+`data-api-budget.contract.test.ts` holds every row, and the read an acceptance makes (`readAgreement`), which costs what
+the second row does now.
 
 ## Who waits for each read, and which moved (safeinsights/sssb#1265)
 
@@ -28,7 +29,7 @@ and none reads what its own request has just written.
 | `listUserAcceptanceRecords`                          | The showcase's profile page, and the operators' search for an erased person's acceptances                           |
 | `readPrefRows` (the issue's `listNotificationPrefs`) | The profile's preferences grid, and a notice's fan-out, once for each person told                                   |
 | `orgTimeZone`                                        | The team page's time zone card. Otherwise a deferred email or SMS, and a job, which nobody waits for                |
-| `readDirectory`, `readSightings`                     | A page that names people, once; the Simulator's People tab                                                          |
+| `readDirectory`, `readSightings`                     | The activity list, each time it names people the member list does not; the Simulator's People tab                   |
 
 - **A page that shows times does not call `orgTimeZone`.** It calls `orgTimeZoneForSlugs`, which reads
   `organizations` outside any tenant's scope and was one call already.
