@@ -91,6 +91,32 @@ export type DemoInboundResult =
 
 export type DemoInboundHandler = (ctx: DemoInboundContext) => DemoInboundResult
 
+/** A job in the world's list (`DemoWorld.jobs`): its status, its timeline, and who started it. */
+export type { DemoJob } from './rows'
+
+/** A job that ended `completed`, as `DemoWorldOptions.onJobCompleted` is told of it. */
+export interface DemoCompletedJob {
+    kind: string
+    /** The job's id in `DemoWorld.jobs`, where its timeline is. */
+    jobId: string
+    tenantSlug: string
+    /** The team it ran for; null for a job with none. */
+    orgSlug: string | null
+    /** Who started it; null for a job a schedule did, whose changes are `SCHEDULER_AUDIT_ACTOR`'s. */
+    requestedBy: string | null
+    /** The world's time as the callback runs, ISO 8601: what the server's handler reads from `db.now()`. */
+    at: string
+}
+
+/**
+ * What `DemoWorldOptions.onJobCompleted` records and tells people with: the world's own, handed over because the callback is
+ * written before `useDemoWorld` has answered. `logAudit` asks for its `by` here: a job's change is seldom the signed-in
+ * person's, in the team on screen. `notifyAdminsOf` tells the job's own tenant's team of that slug, and no other's.
+ */
+export interface DemoJobEffects extends Pick<DemoWorld, 'notifyAdminsOf' | 'notifyMemberOf'> {
+    logAudit: (...change: Required<Parameters<DemoWorld['logAudit']>>) => void
+}
+
 /**
  * What a STATIC half of a demo-preset operation kind is given (@sssb/kit/core/presets.ts) — the twin of the
  * server half's context, plus the handful of world operations an app twin needs to act as an EXPLICIT
@@ -196,6 +222,27 @@ export interface DemoWorldOptions {
      * `undefined` completes it. Absent, every job completes. This is how a demo, or a test, makes a job fail.
      */
     jobOutcome?: (job: { kind: string; attempt: number }) => { error: string } | undefined
+    /**
+     * Applies a job's effect to the composition root's own rows: the twin of what its handler does, which this world
+     * never runs (it walks a job's status timeline). Called once for each job that ends `completed`, of any kind and
+     * whoever started it: a person (`startJob`), a schedule, a retry, Run pending or an actor. A failed attempt has no
+     * effect to apply.
+     *
+     * The clock's Advance runs a schedule once however many of its slots it passes, as the server's tick does, so it makes
+     * one job and one call for each schedule that was due, and `at` says the world's time then, never a slot's.
+     *
+     * The calls come in the order the jobs ended, each in a render of its own once the world shows the job completed: the
+     * callback reads the app's rows and the world as the call before left them, and changes them as any handler of the
+     * app's does. A reset or a preset's load drops the calls still to come, whose jobs it took away. A callback that
+     * throws undoes nothing: its job stays completed, the calls after it come, and the error is the page's uncaught error.
+     *
+     *     onJobCompleted: ({ kind, tenantSlug, orgSlug, at }, { logAudit }) => {
+     *         if (kind !== 'sweep-items' || orgSlug === null) return
+     *         // ... find the team's items that are late at `at`, and change them with the app's own setter ...
+     *         logAudit('item.updated', 'Item', id, { actorUserId: SCHEDULER_AUDIT_ACTOR, tenantSlug, orgSlug })
+     *     },
+     */
+    onJobCompleted?: (job: DemoCompletedJob, world: DemoJobEffects) => void
     /**
      * Static halves of the app's demo-preset operation kinds, keyed by kind — the twins of its server
      * halves (`@sssb/app-config/preset-operations`), supplied here for the same reason `inboundHandlers` are:
@@ -353,7 +400,17 @@ export interface DemoWorld {
 
     // Recording surfaces.
     logEvent: (event: string, properties?: Record<string, unknown>) => void
-    logAudit: (action: string, subjectType: string, subjectId: string | null) => void
+    /**
+     * Records a change on the audit trail: as the signed-in person's, in the team on screen, or, with `by`, as someone
+     * else's in the team it names. `by` is for a change nobody made at the keyboard, such as a scheduled job's
+     * (`SCHEDULER_AUDIT_ACTOR`, `@sssb/kit/core/audit`), whose team need not be the one on screen.
+     */
+    logAudit: (
+        action: string,
+        subjectType: string,
+        subjectId: string | null,
+        by?: { actorUserId: string; tenantSlug: string; orgSlug: string },
+    ) => void
     pushNotice: (text: string) => void
 
     // Emissions an app's own mutations trigger, exactly as the real routes do after they commit.

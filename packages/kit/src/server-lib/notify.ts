@@ -28,7 +28,6 @@ import { NotificationEmail } from '../email/templates/notification-email'
 import type { AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailPort } from '../ports/email'
-import { deferAfterResponse } from './defer'
 import type { SmsChannel } from './sms'
 
 /**
@@ -64,6 +63,75 @@ export interface NotifyDeps {
      * (`DISPLAY_TIME_ZONE`), applies. `browser` names no zone outside a browser, so it is passed over the same way.
      */
     resolveTimeZone?: ((userId: string) => string | undefined) | undefined
+    /**
+     * SSSB's own: what `runFanOut` (`@sssb/kit/testing`) sets, and a server never does. A test has no request to
+     * translate or defer in, and has to hear of the failures a server swallows.
+     */
+    harness?: NotifyHarness | undefined
+}
+
+/** One fan-out failure, as a test hears of it: which channel, of what notice, to whom, and why. */
+export interface NotifyFailure {
+    /** Null for what stopped the whole notice (its preferences could not be read, its copy threw), and for an in-app
+     *  failure's second telling, with the same `cause`, as it leaves the fan-out. */
+    channel: NotificationChannel | null
+    kind: NotificationKind
+    recipientUserId: string
+    cause: unknown
+}
+
+/** What a test stands in for (`NotifyDeps.harness`). */
+export interface NotifyHarness {
+    /** In place of next-intl's `getTranslations({ locale })`, which needs a Next request. */
+    translator(locale: Locale): Promise<(key: string, values?: Record<string, string>) => string>
+    /** Told of each row written for the bell, by id, as it is written. */
+    wrote(notificationId: string): void
+    /** Told of each failure the fan-out isolates or gets past; its answer to the caller is unchanged. */
+    failed(failure: NotifyFailure): void
+}
+
+/**
+ * The defer seam (./defer.ts), loaded once, with the first notice, and never with this module: it imports the adapter
+ * registry, which `server-only` keeps out of a test. One load for recipients told side by side; one that fails is tried
+ * again.
+ */
+let deferLoad: Promise<typeof import('./defer')> | undefined
+const deferSeam = () =>
+    (deferLoad ??= import('./defer').catch((error: unknown) => {
+        deferLoad = undefined
+        throw error
+    }))
+
+/**
+ * How this notice sends its deferred channels: after the response, where a failure is recorded and swallowed (./defer.ts),
+ * or, under a test's harness, at once, where the harness is told of it. Asked before any channel is tried, so a server that
+ * cannot load the seam delivers none of the notice and answers so, never the bell's row alone.
+ */
+async function deferrer(
+    deps: NotifyDeps,
+    input: NotifyInput,
+): Promise<(channel: 'email' | 'sms', work: () => Promise<void>) => Promise<void>> {
+    if (!deps.harness) {
+        const { deferAfterResponse } = await deferSeam()
+        return (channel, work) => deferAfterResponse(`notify-${channel}:${input.kind}`, work)
+    }
+    return async (channel, work) => {
+        try {
+            await work()
+        } catch (cause) {
+            tellHarness(deps, input, channel, cause)
+        }
+    }
+}
+
+/** Tells a test's harness, where there is one, of a failure the fan-out isolates. */
+function tellHarness(
+    { harness }: NotifyDeps,
+    { kind, recipientUserId }: Pick<NotifyInput, 'kind' | 'recipientUserId'>,
+    channel: NotifyFailure['channel'],
+    cause: unknown,
+): void {
+    harness?.failed({ channel, kind, recipientUserId, cause })
 }
 
 /**
@@ -157,6 +225,7 @@ interface Fanned {
  * `notifyMember` turn the throw into "not reached".
  */
 async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
+    const sendDeferred = await deferrer(deps, input)
     const prefs = await readPrefRows(deps.db, input.tenantId, input.orgId, input.recipientUserId)
     // Email to a recipient with no address (a member list's account known by a phone or a username) cannot be tried, so
     // it is not due: a member whose own preferences leave only that channel counts as reached, as one who turned the
@@ -171,16 +240,18 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     // the deferred channels; it is thrown once they are handed off.
     if (channels.includes('in_app')) {
         try {
-            await insertNotification(deps.db, {
+            const row = await insertNotification(deps.db, {
                 tenantId: input.tenantId,
                 orgId: input.orgId,
                 recipientUserId: input.recipientUserId,
                 kind: input.kind,
                 payload: input.payload,
             })
+            deps.harness?.wrote(row.id)
             written.push('in_app')
         } catch (error) {
             inAppFailure = error ?? new Error('the in-app notification could not be written')
+            tellHarness(deps, input, 'in_app', inAppFailure)
         }
     }
 
@@ -199,15 +270,17 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
         ))
     }
 
+    // Root translator, not a namespace-scoped one: an APP kind's copy lives in the app's own
+    // catalog, so the namespace comes from the copy itself (core/notifications.ts).
+    const translator = async () => deps.harness?.translator(locale) ?? getTranslations({ locale })
+
     // email — deferred (a slow provider must not add request latency); deferAfterResponse isolates
     // failures. Skipped when the recipient has no address to send to.
     if (channels.includes('email') && input.recipientEmail) {
         const to = input.recipientEmail
         const actionUrl = input.actionUrl
-        await deferAfterResponse(`notify-email:${input.kind}`, async () => {
-            // Root translator, not a namespace-scoped one: an APP kind's copy lives in the app's own
-            // catalog, so the namespace comes from the copy itself (core/notifications.ts).
-            const t = await getTranslations({ locale })
+        await sendDeferred('email', async () => {
+            const t = await translator()
             const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
             const labels = {
@@ -221,17 +294,28 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
                 copy,
                 actionUrl,
                 (key, values) => t(key, values),
-                () => warnRefusedActionUrl(input.kind),
+                () => {
+                    warnRefusedActionUrl(input.kind)
+                    // Never the URL itself, here as in the warning.
+                    tellHarness(
+                        deps,
+                        input,
+                        'email',
+                        new Error('its actionUrl is not an absolute http(s) URL, so it has no link'),
+                    )
+                },
             )
             // The app's template, if it registers one (`notificationEmailHtml`), makes the HTML part from escaped copy;
             // SSSB's template still makes the plain-text part, from the same copy.
             const html = appNotificationEmailHtml(
                 { kind: input.kind, locale, labels, ...(action && { action }) },
-                (error) =>
+                (error) => {
                     // One line, and only the start of the template's own message: it may quote the copy it was given.
                     console.warn(
                         `SSSB notificationEmailHtml failed for "${input.kind}", sent SSSB's template instead: ${(error instanceof Error ? `${error.name}: ${error.message}` : String(error)).replace(/\s+/g, ' ').slice(0, 200)}`,
-                    ),
+                    )
+                    tellHarness(deps, input, 'email', error)
+                },
             )
             await sendTemplate(deps.email, {
                 to,
@@ -247,8 +331,8 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     // Deferred + isolated like email.
     if (channels.includes('sms')) {
         const to = input.recipientName ?? input.recipientEmail ?? input.recipientUserId
-        await deferAfterResponse(`notify-sms:${input.kind}`, async () => {
-            const t = await getTranslations({ locale })
+        await sendDeferred('sms', async () => {
+            const t = await translator()
             const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
             await deps.sms({
@@ -319,6 +403,9 @@ export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): 
                 kind: input.kind,
                 payload: input.payload,
                 ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
+            }).catch((cause: unknown) => {
+                tellHarness(deps, { kind: input.kind, recipientUserId: admin.id }, null, cause)
+                throw cause
             }),
         ),
     )
@@ -358,8 +445,9 @@ export async function notifyMember(deps: NotifyDeps, input: NotifyMemberInput): 
             ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
         })
         return reached(fanned)
-    } catch {
+    } catch (cause) {
         // Same posture as notifyAdmins: the notification layer is never load-bearing for the request.
+        tellHarness(deps, input, null, cause)
         return false
     }
 }

@@ -53,7 +53,8 @@ House shape for a slice:
    what goes in their copy, and `app_user`'s UPDATE on those columns or its DELETE), under `covers` if the inventory's
    `erase` hook takes care of it, else under `noPersonalData`. The conformance suite's `personal-data` check fails a
    table in none of the three; an `export` section needs `personalDataSections.<section>.title` and `.description` in
-   every catalog. The app guide's `personal-data` topic says how to write the entry.
+   every catalog. The app guide's `personal-data` topic says how to write the entry, and how a test of your own proves it
+   where the seed has no rows in the table (`erasePerson`, then `expectPersonErased`).
 5. **App vocabulary** registers through the matching seam module, never a framework union: job kinds and handlers
    in `src/app-config/jobs.ts`, notification kinds, payloads and copy in `src/app-config/notifications.ts`,
    outbound webhook event kinds in `src/app-config/webhooks.ts`, inbound-email handlers in

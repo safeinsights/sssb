@@ -194,6 +194,27 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   in-process runner's invocation ended, or a CodeBuild build ended without posting its webhook) is failed by the
   runner's sweep on the scheduled tick, and retried like any failure. If the static demo starts the kind,
   pass the same map as `useDemoWorld`'s `jobRetry`.
+- The static demo runs a job's status timeline and never its handler. To show what the job does, apply it to the demo's
+  own rows in `useDemoWorld`'s `onJobCompleted`, called once for each job that ends completed, whoever started it:
+
+    ```ts
+    onJobCompleted: ({ kind, tenantSlug, orgSlug, at }, { logAudit, notifyAdminsOf }) => {
+        if (kind !== 'sweep-items' || orgSlug === null) return
+        const late = items.filter((i) => i.tenantSlug === tenantSlug && i.orgSlug === orgSlug && isLate(i, at))
+        if (late.length === 0) return
+        setItems((prev) => prev.map((i) => (late.includes(i) ? { ...i, overdue: true } : i)))
+        const by = { actorUserId: SCHEDULER_AUDIT_ACTOR, tenantSlug, orgSlug } // @sssb/kit/core/audit
+        for (const item of late) logAudit('item.updated', 'Item', item.id, by)
+        notifyAdminsOf(orgSlug, 'items.overdue', { count: late.length })
+    },
+    ```
+
+    `at` is the world's time, which the Simulator's clock moves; `requestedBy` is who started the job, or null for a
+    schedule's, so a job a person started records them. An advance over several of a schedule's slots makes one job,
+    and one call. Each call reads the rows as the one before left them, and a reset or a preset's load drops those
+    still to come. To test it, keep the rows and the `useDemoWorld` call in a hook of your own, render that, call
+    `world.clock.advance(ms)` in an `act`, and read the rows after it.
+
 - Under the in-process jobs runner (`ports.jobs` `'in-process'`), a job that a schedule spawns or a retry starts runs
   inside the scheduled tick, in the server's function, before the tick's later work. The tick's windows are set by the
   server's time limit, `params.server.timeoutSeconds` (30 by default; call it T): schedules start until T less 24

@@ -11,6 +11,26 @@ Read this before writing tests, running the app in development, or ticking sched
   file sits in. Where a check that sets its own timeout (`rls-pglite`, `migration-order`, `app-roles`, `personal-data`,
   `demo-presets`) times out on a slow or loaded machine, raise the suite's `timeoutMs` (the least time each of those tests gets, in
   milliseconds; every other check keeps your Vitest `testTimeout`) rather than opting the check out.
+- A unit test runs over the simulated database, the app's own migrations and seed in it, in a directory of its own:
+
+    ```ts
+    const tmp = makeTestTmpDir('app-items-') // @sssb/tools/testing/tmp-dir
+    let db: DbPort // @sssb/kit/ports/db
+    beforeAll(async () => {
+        process.env.APP_DATA_DIR = tmp // before the database is first used, or the test opens the app's own .data
+        db = (await import('@sssb/kit/adapters/fake/db')).fakeDb
+        await db.ready() // migrated and seeded
+    }, 60_000)
+    afterAll(() => {
+        delete process.env.APP_DATA_DIR
+    })
+    ```
+
+    `@sssb/kit/testing` has what such a test proves with: `runFanOut`, whom a change tells and what it says (the
+    `notifications` topic); `erasePerson` and `expectPersonErased`, that an erasure clears a table (`personal-data`); and
+    `expectAuditHooksScoped` (`teams-and-audit`). `@sssb/kit/adapters/index`, the server's registry, does not load in a
+    test (it imports `server-only`), so a test of code that imports it replaces it with `vi.mock`.
+
 - On the RDS Data API every statement, begin and commit is an HTTPS call. To hold a route to a number of them, call
   `emulatedDataApi` (`@sssb/kit/testing/contract`) in a contract test file of its own and hand its `db` to the route:
   `measure(() => GET(request), { cold: true })` answers the calls, how many ran at once, and the longest chain of them.
