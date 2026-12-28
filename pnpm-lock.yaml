@@ -336,9 +336,6 @@ importers:
       '@next/eslint-plugin-next':
         specifier: ^16.5.3
         version: 16.5.3(eslint@10.17.0(jiti@2.7.0))
-      eslint:
-        specifier: ^10.13.0
-        version: 10.17.0(jiti@2.7.0)
       eslint-config-prettier:
         specifier: ^10.2.0
         version: 10.2.0(eslint@10.17.0(jiti@2.7.0))
@@ -357,6 +354,10 @@ importers:
       typescript-eslint:
         specifier: ^8.76.0
         version: 8.77.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3)
+    devDependencies:
+      eslint:
+        specifier: ^10.17.0
+        version: 10.17.0(jiti@2.7.0)
 
   packages/kit:
     dependencies:
@@ -387,45 +388,24 @@ importers:
       '@formatjs/icu-messageformat-parser':
         specifier: ^3.5.23
         version: 3.5.23
-      '@mantine/core':
-        specifier: ^9.7.3
-        version: 9.9.1(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mantine/form':
         specifier: ^9.9.1
         version: 9.9.1(react@19.3.1)
       '@sentry/nextjs':
         specifier: ^11.28.0
         version: 11.29.0(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))(webpack@5.108.4(esbuild@0.28.2)(postcss@8.5.35))
-      '@types/node':
-        specifier: ^26.6.5
-        version: 26.6.12
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
-      '@types/react':
-        specifier: ~19.3.0
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: ~19.3.0
-        version: 19.3.0(@types/react@19.3.4)
       fflate:
         specifier: 0.8.4
         version: 0.8.4
       jose:
         specifier: ^6.3.1
         version: 6.3.1
-      kysely:
-        specifier: ^0.29.7
-        version: 0.29.10
       mailgun.js:
         specifier: ^14.1.2
         version: 14.1.2
-      next:
-        specifier: ^16.4.6
-        version: 16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      next-intl:
-        specifier: ^4.14.9
-        version: 4.17.5(@swc/helpers@0.5.24)(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -435,12 +415,6 @@ importers:
       qrcode.react:
         specifier: ^4.2.0
         version: 4.2.0(react@19.3.1)
-      react:
-        specifier: ~19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: ~19.3.1
-        version: 19.3.1(react@19.3.1)
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
@@ -451,12 +425,39 @@ importers:
       '@electric-sql/pglite':
         specifier: ^0.6.3
         version: 0.6.3
+      '@mantine/core':
+        specifier: ^9.9.1
+        version: 9.9.1(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      '@types/react':
+        specifier: ~19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: ~19.3.0
+        version: 19.3.0(@types/react@19.3.4)
       embedded-postgres:
         specifier: 18.4.0-beta.17
         version: 18.4.0-beta.17
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
+      kysely:
+        specifier: ^0.29.10
+        version: 0.29.10
+      next:
+        specifier: ^16.5.3
+        version: 16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      next-intl:
+        specifier: ^4.17.4
+        version: 4.17.5(@swc/helpers@0.5.24)(@types/react@19.3.4)(next@16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ~19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ~19.3.1
+        version: 19.3.1(react@19.3.1)
       typescript:
         specifier: ~6.0.3
         version: 6.0.3
@@ -475,21 +476,22 @@ importers:
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
-      next:
-        specifier: ^16.4.6
-        version: 16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       postcss:
         specifier: ^8.5.35
         version: 8.5.35
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
+    devDependencies:
+      next:
+        specifier: ^16.5.3
+        version: 16.5.3(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.66.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       vite:
-        specifier: ^8.3.5
+        specifier: ^8.4.4
         version: 8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/coverage-v8@4.1.12)(happy-dom@21.0.4)(msw@2.15.0(@types/node@26.6.12)(typescript@6.0.3))(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))
-      yaml:
-        specifier: ^2.9.1
-        version: 2.9.1
 
   spikes/kysely-pglite:
     devDependencies:
