@@ -8,6 +8,7 @@ import { measureDatabaseCall } from '../../observability/request-timing-probe'
 import type { DbPort } from '../../ports/db'
 import { refuseTlsInUrl, type DatabaseSsl } from './database-transport'
 import { dbPortFor } from './db-port'
+import { warnOpenTransaction } from './open-transaction'
 
 /**
  * A Postgres `date` is a calendar day — no time, no zone — and it reaches application code as the wire
@@ -110,19 +111,14 @@ export function createServerDb(databaseUrl: string, ssl: DatabaseSsl): DbPort {
 }
 
 /**
- * Whether a connection on its way back to the pool still has a transaction open, by the status Postgres sends with
- * every answer: such a one is closed, which rolls the transaction back, and never handed to the next query, which would run
- * in it, as its role and in its tenant. Kysely releases one so when the work throws ANOTHER transaction's
- * `AbortedTransactionError` or `CommittedTransactionError` (a `withTenant` inside a `withTenant`, a finished `trx` used
- * again): it takes that for this transaction's end, and sends no rollback.
+ * Whether a connection on its way back to the pool still has a transaction open (./open-transaction.ts says how it comes
+ * to), by the status Postgres sends with every answer. Such a one is closed, which rolls the transaction back, and never
+ * handed to the next query, which would run in it, as its role and in its tenant.
  */
 function leftInTransaction(client: PostgresPoolClient): boolean {
     const status = (client as Partial<Pick<PoolClient, 'getTransactionStatus'>>).getTransactionStatus?.()
     if (status !== 'T' && status !== 'E') return false
-    console.warn(
-        'SSSB db: a connection came back with its transaction still open, so it was closed and the transaction rolled ' +
-            'back: look for a withTenant inside another, or a trx used after its transaction ended',
-    )
+    warnOpenTransaction('it was closed, which rolls the transaction back')
     return true
 }
 
