@@ -15,6 +15,7 @@ import { i18nParity, i18nPartition } from './i18n'
 import { jobSchedulesCheck } from './job-schedules'
 import { llmStreamFailure } from './llm-stream-failure'
 import { notificationCopyCheck } from './notification-copy'
+import { operatorTeam } from './operator-team'
 import { orgIdSources, type OrgIdSources } from './org-id-sources'
 import { personalDataCheck } from './personal-data'
 import { personalTokensCheck } from './personal-tokens'
@@ -72,6 +73,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'audit-seam': auditSeam,
     'job-schedules': jobSchedulesCheck,
     'org-id-sources': orgIdSources,
+    'operator-team': operatorTeam,
 }
 
 export interface ConformanceOptions {
