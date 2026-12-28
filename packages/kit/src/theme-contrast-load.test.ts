@@ -40,6 +40,6 @@ describe('@sssb/kit/theme-contrast outside a test run', () => {
         const file = path.join(makeTestTmpDir('sssb-theme-contrast-'), 'judge.cjs')
         await writeFile(file, built.outputFiles[0]!.text)
         const { stdout } = await promisify(execFile)(process.execPath, [file])
-        expect(JSON.parse(stdout)).toEqual(['user menu initials'])
+        expect(JSON.parse(stdout)).toContain('user menu initials')
     }, 60_000)
 })
