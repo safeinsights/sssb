@@ -37,7 +37,8 @@ endpoint through it. Without that index the same query is the slowest of the thr
 tenant with more endpoints behind than that would list only those whose oldest delivery is oldest, and a new event for
 another would wait again. And each endpoint would list one row, so one whose claim fails every time would hold its
 endpoint's place for good. Listing two puts every endpoint in the tick's shuffle: with 150 behind, a tick starts 100 of
-them, a fresh 100 each time. The listing stops at 4,000 rows, 2,000 endpoints, for the RDS Data API's 1 MiB a response.
+them, a fresh 100 each time. The listing stops at 4,000 rows (two
+each for 2,000 endpoints), for the RDS Data API's 1 MiB a response.
 
 Nothing about the claim, the backoff or the turns between tenants changed: two overlapping ticks still start each
 delivery once (`packages/kit/src/db/overlap.contract.test.ts`).
