@@ -1,8 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { CommitTransactionCommand, ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
-import { AbortedTransactionError, PostgresIntrospector, sql, type Kysely } from 'kysely'
+import { CommitTransactionCommand, ExecuteStatementCommand, RollbackTransactionCommand } from '@aws-sdk/client-rds-data'
+import {
+    AbortedTransactionError,
+    CommittedTransactionError,
+    PostgresIntrospector,
+    sql,
+    type Kysely,
+    type Transaction,
+} from 'kysely'
 import { Migrator } from 'kysely/migration'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { runRlsProofs } from '../../db/rls-proof-runner'
 import type { DB } from '../../db/schema'
 import type { DbPort } from '../../ports/db'
@@ -232,6 +239,74 @@ describe('SSSB on the RDS Data API driver (contract, through the emulator)', () 
         ).rejects.toThrow('boom')
         const rows = await db().selectFrom('tenants').select('id').where('slug', '=', inside).execute()
         expect(rows).toEqual([])
+    })
+
+    test("a transaction left open by another one's error is rolled back when its connection is released", async () => {
+        const NOBODY = '00000000-0000-0000-0000-000000000000'
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const prefix = `left-open-${Date.now()}`
+        const from = emulator.calls.length
+        // A slug each: a row left uncommitted would hold up the next one's insert of the same.
+        const insert = (trx: Transaction<DB>) =>
+            trx
+                .insertInto('tenants')
+                .values({ slug: `${prefix}-${randomUUID()}`, name: prefix })
+                .execute()
+        /** Each work throws an error of ANOTHER transaction's, which Kysely reads as this one's end. */
+        const outer = async (work: (trx: Transaction<DB>) => Promise<unknown>) => {
+            const before = emulator.calls.length
+            const thrown = await db()
+                .transaction()
+                .execute(async (trx) => {
+                    await insert(trx)
+                    await work(trx)
+                })
+                .then(
+                    () => undefined,
+                    (error: unknown) => error,
+                )
+            return { thrown, calls: emulator.calls.slice(before) }
+        }
+        try {
+            const nested = await outer(() =>
+                dataApi.withTenant(NOBODY, async (inner) => {
+                    await sql`select 1 / 0`.execute(inner).catch(() => undefined)
+                }),
+            )
+            expect(nested.thrown).toBeInstanceOf(AbortedTransactionError)
+            let finished: Transaction<DB> | undefined
+            await dataApi.withTenant(NOBODY, async (trx) => void (finished = trx))
+            const stale = await outer(() => insert(finished!))
+            expect(stale.thrown).toBeInstanceOf(CommittedTransactionError)
+            // Every transaction begun was ended, once, and the outer one last.
+            for (const { calls } of [nested, stale]) {
+                const ids = (operation: string) =>
+                    calls.filter((call) => call.operation === operation).map((call) => call.transactionId)
+                expect(ids('RollbackTransaction').sort()).toEqual(ids('BeginTransaction').sort())
+                expect(calls.at(-1)).toMatchObject({
+                    operation: 'RollbackTransaction',
+                    transactionId: calls[0]!.transactionId,
+                })
+            }
+            expect(warned.mock.calls).toEqual(
+                Array.from({ length: 2 }, () => [
+                    expect.stringMatching(/still open, so the transaction was rolled back/),
+                ]),
+            )
+            expect(await db().selectFrom('tenants').select('id').where('name', '=', prefix).execute()).toEqual([])
+            const { rows } = await sql`
+                SELECT pid FROM pg_stat_activity WHERE datname = ${DATABASE} AND state LIKE 'idle in transaction%'
+            `.execute(viaPg.getDb())
+            expect(rows).toEqual([])
+        } finally {
+            warned.mockRestore()
+            // Where this fails, what it left open would keep the emulator from closing until the suite's timeout.
+            for (const { operation, transactionId } of emulator.calls.slice(from)) {
+                if (operation !== 'BeginTransaction') continue
+                const rollback = new RollbackTransactionCommand({ ...EMULATED_ARNS, transactionId })
+                await emulator.send(rollback).catch(() => undefined)
+            }
+        }
     })
 
     test('an EXPLAIN of a parameterised statement is typed by the statement it explains', async () => {

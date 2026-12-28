@@ -63,7 +63,8 @@ under `pg-pools:v1`. It is the one handle kept there.
   requests of one copy already; one pool would have carried it to the other. The release reads the transaction status
   `pg` keeps from Postgres's last answer, warns, and closes the connection, which rolls the work back.
   Two neighbours are left: a `query_timeout` in `DATABASE_URL` that gives up on `begin` (safeinsights/sssb#1301), and the
-  Data API's own transactions (safeinsights/sssb#1304).
+  Data API's own transactions (safeinsights/sssb#1304; settled the same day,
+  `docs/decisions/2026-12-28-data-api-open-transaction.md`).
 - **Any code in the process can reach the pool** through the registered symbol. It could already open one from
   `DATABASE_URL`.
 

@@ -7,7 +7,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { Kysely, sql } from 'kysely'
+import { CommittedTransactionError, Kysely, sql } from 'kysely'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runWithTenant, transactionKeepingWorkError } from '../../db/with-tenant'
 import type { DB } from '../../db/schema'
@@ -858,6 +858,45 @@ describe('a rollback that fails after the work threw', () => {
         await vi.advanceTimersByTimeAsync(60_000)
         expect((await done).error).toBe(thrown)
         expect(warn).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+        ['a throttled', throttled, true],
+        ['a timed-out', timedOut, false],
+    ])(
+        "keeps the work's error through %s rollback at release, of a transaction Kysely took for ended",
+        async (_label, failure, resent) => {
+            const h = failingRollback(failure)
+            const other = new CommittedTransactionError()
+            const done = tenant(h, () => Promise.reject(other))
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect((await done).error).toBe(other)
+            // A throttled one is sent again, as any rollback is; a failed one is not tried once more after that.
+            if (resent) expect(h.at('rollback').length).toBeGreaterThan(1)
+            else expect(h.at('rollback')).toHaveLength(1)
+            expect(warn.mock.calls).toEqual([
+                [expect.stringMatching(/still open, so its rollback was sent, and failed/)],
+            ])
+        },
+    )
+
+    it('sends a failed rollback once: its connection comes back with no transaction to roll back', async () => {
+        const h = failingRollback(timedOut)
+        const { error } = await tenant(h, () => Promise.reject(new Error('mine')))
+        expect((error as Error).message).toBe('mine')
+        expect(h.calls.map((call) => call.kind)).toEqual(['begin', 'statement', 'rollback'])
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('still open'))
+    })
+
+    it('sends one rollback after a failed commit, and none after a commit that was answered', async () => {
+        const failed = harness((call) => (call.kind === 'commit' ? timedOut() : undefined))
+        expect((await tenant(failed, async () => 'done')).error).toBeInstanceOf(DatabaseUnavailableError)
+        expect(failed.calls.map((call) => call.kind)).toEqual(['begin', 'statement', 'commit', 'rollback'])
+        const fine = harness(() => undefined)
+        expect((await tenant(fine, async () => 'done')).value).toBe('done')
+        expect(fine.calls.map((call) => call.kind)).toEqual(['begin', 'statement', 'commit'])
+        expect(warn).not.toHaveBeenCalled()
     })
 
     it("says nothing when the rollback succeeds, and throws the work's error as before", async () => {
