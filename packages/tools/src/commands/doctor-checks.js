@@ -1312,8 +1312,8 @@ export const WORKFLOW_USES =
     /^(\s*(?:-\s+)?uses:\s*['"]?([\w.-]+\/[\w.-]+)\/(\.github\/workflows\/[^@\s'"]+)@)([^\s'"#]+)([\s\S]*)$/
 
 /**
- * Every call of a reusable workflow of `repository` in the workspace's workflow files, a job's `uses:` as the YAML reads
- * it, the owner and name compared as GitHub compares them, without case. `unread`: a file that is not YAML and holds a
+ * Every call of a reusable workflow of `repository` in the workspace's workflow files, a `uses:` as the YAML reads it,
+ * the owner and name compared as GitHub compares them, without case. `unread`: a file that is not YAML and holds a
  * pin's line.
  * @param {string} repository `owner/name`, lowercased
  * @param {{ file: string, text: string }[]} workflows

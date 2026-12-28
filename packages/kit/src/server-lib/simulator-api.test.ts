@@ -1134,6 +1134,42 @@ describe("a hosted demo's world at its size bound (safeinsights/sssb#829)", () =
         }
     })
 
+    test("a full world still takes the clock's reset, which pulls its schedules back (safeinsights/sssb#1339)", async () => {
+        const { forgetDemoWorldUsage } = await import('../adapters/fake/world-budget')
+        const { fakeDb } = await import('../adapters/fake/db')
+        await fakeDb.ready()
+        const db = fakeDb.getDb()
+        const team = await db.selectFrom('organizations').select(['id', 'tenant_id']).limit(1).executeTakeFirstOrThrow()
+        const { id } = await fakeDb.withTenant(team.tenant_id, (trx) =>
+            trx
+                .insertInto('job_schedules')
+                .values({
+                    tenant_id: team.tenant_id,
+                    org_id: team.id,
+                    kind: 'export-dockets',
+                    spec: { type: 'daily', atUtcHour: 2, atUtcMinute: 0 },
+                    next_run_at: new Date(Date.now() + 90 * 86_400_000),
+                    created_by: 'seed',
+                })
+                .returning('id')
+                .executeTakeFirstOrThrow(),
+        )
+        vi.stubEnv('DEMO_MODE', '1')
+        vi.stubEnv('DEMO_WORLD_MAX_BYTES', '1')
+        forgetDemoWorldUsage()
+        try {
+            expect((await call('clock', { json: { action: 'reset' } })).status).toBe(200)
+        } finally {
+            vi.unstubAllEnvs()
+            forgetDemoWorldUsage()
+        }
+        const row = await fakeDb.withTenant(team.tenant_id, (trx) =>
+            trx.selectFrom('job_schedules').select('next_run_at').where('id', '=', id).executeTakeFirstOrThrow(),
+        )
+        expect(new Date(row.next_run_at).getTime()).toBeLessThanOrEqual(Date.now() + 86_400_000)
+        await fakeDb.withTenant(team.tenant_id, (trx) => trx.deleteFrom('job_schedules').where('id', '=', id).execute())
+    })
+
     test("a full world's server that starts again still opens it: its reads answer, its writes are 507", async () => {
         const { forgetDemoWorldUsage } = await import('../adapters/fake/world-budget')
         const { closeFakeDb, fakeDb } = await import('../adapters/fake/db')

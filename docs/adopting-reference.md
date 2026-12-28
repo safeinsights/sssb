@@ -2054,8 +2054,9 @@ in them. The steps say why each is there:
    writes it to both, printing each pin it changed with the commit it replaced; run again, it changes nothing. It edits the
    two files' text and nothing else in them but the version in a workflow comment (`# @sssb/create 0.2.0`, `# v0.2.0`) after the pin and the secret scan's `SSSB_TOOLS_FLOOR`, which it only raises. It refuses, and writes nothing, when there is no commit to read (SSSB's own
    repository, where the kit is source, or a kit packed by hand without a stamp) or when a file is not the shape it
-   edits: no workflow calls SSSB's reusable workflow, or `.claude/settings.json` is not JSON or declares no marketplace
-   from SSSB's repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
+   edits: no workflow calls SSSB's reusable workflow, a call not yet on the commit is on a line it cannot edit, a workflow
+   that holds a pin is not YAML, or `.claude/settings.json` is not JSON or declares no marketplace from SSSB's
+   repository. When it refuses, make the two edits by hand, to the release's commit: the one `sssb doctor` names beside a pin that differs, or, for a kit with no stamp,
    which doctor cannot compare, the one the release's tag `v<version>` names; the pin takes the SHA, never the tag, and raise
    the secret scan's `SSSB_TOOLS_FLOOR`, where the workflow declares one, to the lower bound of your `@sssb/tools` range, as the command would. A workspace with no `.claude/settings.json` has no second pin, and the command raises
    the first alone. It also raises the secret scan's floor, `SSSB_TOOLS_FLOOR` in the `secret-scan` job's check step, to

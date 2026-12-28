@@ -9,8 +9,9 @@
 //   - It says what it changed, file and line, with the commit it replaced.
 //   - It refuses, and writes nothing, when there is no commit to pin to (SSSB's own repository, where the kit is source,
 //     or a kit packed by hand without a stamp), or when the workspace's files are not the shape it can edit: no workflow
-//     calls SSSB's reusable workflow, `.claude/settings.json` is not JSON or declares no marketplace from SSSB's
-//     repository. Every pin is judged before the first file is written.
+//     calls SSSB's reusable workflow, a call not yet on the commit is on a line it cannot edit or in a file that is not
+//     YAML, `.claude/settings.json` is not JSON or declares no marketplace from SSSB's repository. Every pin is judged
+//     before the first file is written.
 //   - A `.claude/settings.json` that is missing is not a refusal, as it is not one for doctor: a workspace whose people do
 //     not use Claude Code has no plugin and so no second pin. Its workflow pin is raised and the run says so.
 //
@@ -67,9 +68,9 @@ function withVersionComment(rest, version) {
 }
 
 /**
- * The workflow files' pins of `repository`'s reusable workflows, moved to `commit`: each job's `uses:` as the YAML reads
- * it, rewritten on its line. A call this cannot rewrite, and a file that holds a pin's line and is not YAML, are
- * refusals.
+ * The workflow files' pins of `repository`'s reusable workflows, moved to `commit`: each `uses:` as the YAML reads it,
+ * rewritten on its line. A call that is not on the commit and that this cannot rewrite, and a file that holds a pin's
+ * line and is not YAML, are refusals.
  * @param {SourceFile[]} workflows
  * @param {string} repository `owner/name`, lowercased
  * @param {string} commit
