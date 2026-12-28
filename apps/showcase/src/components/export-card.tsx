@@ -15,8 +15,8 @@ export interface ExportJob {
 }
 
 /**
- * Router-agnostic "Export the queue" card: kicks off an export job and lists the team's recent exports
- * (most-recent-first — the caller orders them), each showing its live status timeline. A download
+ * Router-agnostic "Export the queue" card: kicks off an export job and lists the background work the team's people
+ * recently asked for, exports and bundle analyses (most-recent-first — the caller orders them), each showing its live status timeline. A download
  * link appears once a job completes and its artifact is ready; a failed job surfaces its error
  * inline. The card is presentational — running the job and refreshing the list is the glue's job.
  * `canCreate` mirrors the route's Job-create ability (restricted members read, never submit), the

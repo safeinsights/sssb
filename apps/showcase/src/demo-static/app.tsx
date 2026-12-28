@@ -398,9 +398,11 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
         // in the file:// demo changes the product here exactly as it does server-side.
         const slaHighlight = world.featureFlags.find((f) => f.flag === 'sla-breach-banner')?.enabled ?? false
 
-        // The active team's jobs drive the ExportCard (tenant + org scoped, like GET /api/jobs); the
+        // The jobs the active team's people asked for drive the ExportCard (as GET /api/jobs lists them); the
         // Simulator Jobs tab gets the whole cross-tenant list. Both stay newest-first.
-        const dashboardJobs = world.jobs.filter((j) => j.tenantSlug === tenant.slug && j.orgSlug === activeOrgSlug)
+        const dashboardJobs = world.jobs.filter(
+            (j) => j.tenantSlug === tenant.slug && j.orgSlug === activeOrgSlug && j.requestedBy,
+        )
         // The active team's whole queue: tenant + active team, the two boundaries RLS and the app-level
         // filter enforce server-side. SCOPE FIRST, then page — the cursor never supplies either.
         const teamTickets: TicketItem[] = demoTickets

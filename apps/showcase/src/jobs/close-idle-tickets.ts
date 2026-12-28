@@ -1,4 +1,3 @@
-import { sql } from 'kysely'
 import { SCHEDULER_AUDIT_ACTOR } from '@sssb/kit/core/audit'
 import { zonedDayStart } from '@sssb/kit/core/time-zone'
 import { recordAuditEventsIn } from '@sssb/kit/db/audit'
@@ -60,7 +59,8 @@ export const closeIdleTicketsHandler: JobHandler = async (_payload, ctx) => {
                 if (found.length === 0) return found
                 await trx
                     .updateTable('tickets')
-                    .set({ status: 'resolved', updated_at: sql`now()` })
+                    // The clock `idleBefore` was read from. SQL's `now()` stays on real time, wherever the world's is.
+                    .set({ status: 'resolved', updated_at: now.toISOString() })
                     .where('id', 'in', found)
                     .execute()
                 const rows = found.map((id) => ({
