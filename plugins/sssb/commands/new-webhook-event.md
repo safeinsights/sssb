@@ -49,5 +49,7 @@ registered, so the steps below end at an event that is delivered, not one that i
    `job.status_changed` (copy it, with your kind and payload); and the route that emits, that it queues on its own
    transaction. A Playwright spec registers an endpoint through the card with `registerWebhookEndpoint` from
    `@sssb/kit/testing/e2e`, which picks the kinds for it: the picker's input sits under Mantine's pills, so a plain
-   click never opens it. If the static demo emits your kind, mirror the emit in `src/demo-static/app.tsx` with
-   `world.enqueueWebhook(kind, payload)` and inspect it in the panel's Hooks tab. Finish with `pnpm verify`.
+   click never opens it. If the static demo emits your kind, mirror the emit in `src/demo-static/app.tsx`: for a change
+   the person on screen makes, `world.enqueueWebhook(kind, payload)`; for what a job does, the `enqueueWebhook` that
+   `useDemoWorld`'s `onJobCompleted` is handed, which sends to the job's own team, where `world.enqueueWebhook` would send
+   to the team on screen. See the deliveries on the team page or in the panel's Hooks tab. Finish with `pnpm verify`.

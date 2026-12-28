@@ -31,7 +31,11 @@ import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
 import { ThemeProvider, type ThemeProviderProps } from '../components/theme-provider'
 import type { ScreenLayoutProps } from '../components/parts'
-import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
+import {
+    WebhookDeliveriesCard,
+    type WebhookDeliveryItem,
+    WebhookEndpointsCard,
+} from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
 import { NOTIFICATION_CHANNELS_IN_USE, unreadCount } from '../core/notifications'
 import { resolveWorldStart } from '../core/presets'
@@ -685,6 +689,28 @@ export function DemoShell({
             />
         )
 
+    /** The world's deliveries as the Simulator's Hooks tab and the team page's card show them, newest first. */
+    const deliveryRows = () =>
+        world.deliveries.map((d) => {
+            const endpoint = world.endpoints.find((e) => e.id === d.endpointId)
+            return {
+                id: d.id,
+                endpointId: d.endpointId,
+                endpointUrl: endpoint?.url ?? '',
+                eventKind: d.eventKind,
+                status: d.status as WebhookDeliveryItem['status'],
+                attemptCount: d.attemptCount,
+                nextAttemptAt: new Date(d.nextAttemptAtMs).toISOString(),
+                lastError: d.lastError,
+                createdAt: new Date(d.createdAtMs).toISOString(),
+                deliveredAt: d.deliveredAtMs ? new Date(d.deliveredAtMs).toISOString() : null,
+                tenantSlug: d.tenantSlug,
+                orgSlug: d.orgSlug,
+                signature: d.signature,
+                body: d.body,
+            } satisfies HookDeliveryRow & WebhookDeliveryItem
+        })
+
     const screen = (() => {
         // A sign-in the welcome screen began, for a person with an authenticator app: their code, on the same route.
         if (path === '') return person === null && codeStepScreen !== null ? codeStepScreen : welcomeScreen
@@ -848,23 +874,34 @@ export function DemoShell({
                             </Anchor>
                         ) : null}
                         {canManage && WEBHOOK_ENDPOINTS_OFFERED ? (
-                            <WebhookEndpointsCard
-                                endpoints={world.endpoints
-                                    .filter((e) => e.tenantSlug === tenant.slug && e.orgSlug === activeOrgSlug)
-                                    .map((e) => ({
-                                        id: e.id,
-                                        url: e.url,
-                                        eventKinds: e.eventKinds,
-                                        enabled: e.enabled,
-                                        createdAt: '',
-                                    }))}
-                                eventKindOptions={[...WEBHOOK_EVENT_KINDS]}
-                                newSecret={world.newWebhookSecret}
-                                onDismissSecret={world.dismissNewWebhookSecret}
-                                onCreate={(input) => granting(() => world.createEndpoint(input))}
-                                onToggle={async (id, enabled) => world.toggleEndpoint(id, enabled)}
-                                onDelete={async (id) => world.deleteEndpoint(id)}
-                            />
+                            <>
+                                <WebhookEndpointsCard
+                                    endpoints={world.endpoints
+                                        .filter((e) => e.tenantSlug === tenant.slug && e.orgSlug === activeOrgSlug)
+                                        .map((e) => ({
+                                            id: e.id,
+                                            url: e.url,
+                                            eventKinds: e.eventKinds,
+                                            enabled: e.enabled,
+                                            createdAt: '',
+                                        }))}
+                                    eventKindOptions={[...WEBHOOK_EVENT_KINDS]}
+                                    newSecret={world.newWebhookSecret}
+                                    onDismissSecret={world.dismissNewWebhookSecret}
+                                    onCreate={(input) => granting(() => world.createEndpoint(input))}
+                                    onToggle={async (id, enabled) => world.toggleEndpoint(id, enabled)}
+                                    onDelete={async (id) => world.deleteEndpoint(id)}
+                                />
+                                {/* The world's deliveries are whole and live, so there is no older page or Refresh. */}
+                                <WebhookDeliveriesCard
+                                    deliveries={deliveryRows().filter(
+                                        (d) => d.tenantSlug === tenant.slug && d.orgSlug === activeOrgSlug,
+                                    )}
+                                    hasMore={false}
+                                    loading={false}
+                                    onMore={() => undefined}
+                                />
+                            </>
                         ) : null}
                     </OrgScreen>
                 )
@@ -1064,24 +1101,7 @@ export function DemoShell({
                             tenantSlug: e.tenantSlug,
                             orgSlug: e.orgSlug,
                         })),
-                        deliveries: world.deliveries.map((d): HookDeliveryRow => {
-                            const endpoint = world.endpoints.find((e) => e.id === d.endpointId)
-                            return {
-                                id: d.id,
-                                endpointUrl: endpoint?.url ?? '',
-                                eventKind: d.eventKind,
-                                status: d.status,
-                                attemptCount: d.attemptCount,
-                                nextAttemptAt: new Date(d.nextAttemptAtMs).toISOString(),
-                                lastError: d.lastError,
-                                createdAt: new Date(d.createdAtMs).toISOString(),
-                                deliveredAt: d.deliveredAtMs ? new Date(d.deliveredAtMs).toISOString() : null,
-                                tenantSlug: d.tenantSlug,
-                                orgSlug: d.orgSlug,
-                                signature: d.signature,
-                                body: d.body,
-                            }
-                        }),
+                        deliveries: deliveryRows(),
                         failingEndpointIds: world.failingEndpointIds,
                         onToggleFail: world.toggleEndpointFailure,
                         onRunDue: world.runDueDeliveriesNow,

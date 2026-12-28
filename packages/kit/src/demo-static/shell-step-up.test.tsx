@@ -19,6 +19,7 @@ import { useDemoWorld } from './world'
  */
 const card = vi.hoisted(() => ({ created: 0 }))
 vi.mock('../components/webhook-endpoints-card', () => ({
+    WebhookDeliveriesCard: () => null,
     WebhookEndpointsCard: ({
         endpoints,
         onCreate,
