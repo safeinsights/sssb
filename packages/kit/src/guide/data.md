@@ -141,7 +141,8 @@ Read this before writing a query, a migration, a table, a database role or funct
     The exception repairs nothing. Before you write the repair, look at every deployment's rows: the owner's own
     `SELECT` answers none, so lift `FORCE` to look, in one transaction that you roll back. A default of `now()` left each
     deployment an instant of its own: take it as text (`updated_at::text`), since a JavaScript `Date` drops the
-    microseconds and matches no row.
+    microseconds and matches no row. Check it against
+    `kysely_migration`'s time for the migration, since the app's own bulk edit shares an instant too.
 
 - A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
   PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;
