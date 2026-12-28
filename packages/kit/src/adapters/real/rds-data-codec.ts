@@ -609,13 +609,22 @@ function decodeScalar(raw: unknown, type: string): unknown {
         case 'timestamp':
             return parseTimestamp(String(raw), false)
         case 'bytea':
-            return raw instanceof Uint8Array ? Buffer.from(raw) : Buffer.from(String(raw).replace(/^\\x/, ''), 'hex')
+            return raw instanceof Uint8Array ? Buffer.from(raw) : byteaOf(String(raw))
         default:
             return raw
     }
 }
 
-const TIMESTAMP = /^(\d{4,})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d(?::?\d\d)?)?( BC)?$/
+/** A `bytea`'s output text: hex after `\x`, or, under `bytea_output = 'escape'`, its bytes with `\\` and `\ooo` escaped. */
+function byteaOf(text: string): Buffer {
+    if (text.startsWith('\\x')) return Buffer.from(text.slice(2), 'hex')
+    const bytes = text.replace(/\\(?:\\|([0-7]{3}))/g, (_, octal: string | undefined) =>
+        octal === undefined ? '\\' : String.fromCharCode(Number.parseInt(octal, 8)),
+    )
+    return Buffer.from(bytes, 'latin1')
+}
+
+const TIMESTAMP = /^(\d{4,})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d(?::?\d\d){0,2})?( BC)?$/
 
 /**
  * The Data API returns `timestamptz` as a UTC wall-clock string (`2026-11-16 23:00:00.123456`), and
@@ -639,12 +648,13 @@ function parseTimestamp(value: string, utc: boolean): Date | number | string {
         date.setUTCHours(Number(h), Number(mi), Number(s), ms)
         if (zone && zone !== 'Z') {
             const sign = zone.startsWith('-') ? -1 : 1
-            const [zh, zm] = zone
+            // With seconds before a place had standard time: Postgres writes 1880's Denver as `-06:59:56`.
+            const [zh, zm, zs] = zone
                 .slice(1)
-                .replace(':', '')
-                .match(/^(\d\d)(\d\d)?$/)!
+                .replace(/:/g, '')
+                .match(/^(\d\d)(\d\d)?(\d\d)?$/)!
                 .slice(1)
-            date.setTime(date.getTime() - sign * (Number(zh) * 60 + Number(zm ?? 0)) * 60_000)
+            date.setTime(date.getTime() - sign * (Number(zh) * 3600 + Number(zm ?? 0) * 60 + Number(zs ?? 0)) * 1000)
         }
         return date
     }

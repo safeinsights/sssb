@@ -42,7 +42,8 @@ Read this before writing a query, a migration, a table, a database role or funct
   Reads that must agree with each other go in one statement: in an ordinary `withTenant` too, each statement sees what has
   been committed by then.
 - The SQL text you run in `withTenant`, read-only or not, is trusted as your own code, and nothing below it stops a hostile
-  one: a statement can set the role or the tenant itself. So a value from a request goes in only as a parameter
+  one: a statement can set the role or the tenant itself, and on `pg` a text of several can commit and then write, out of
+  read-only work too. So a value from a request goes in only as a parameter
   (`${value}`), and no text is built from one: no `sql.raw` of it, and no table, column or direction taken from it.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
   with `parseDbKeysetCursor` and answer 400 when it is `invalid`; clamp the page size on the server; fix the

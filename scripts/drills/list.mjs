@@ -257,6 +257,38 @@ export const DRILLS = [
     },
     // ---- the one-call read of one tenant ----
     {
+        id: 'tenant-read-role',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: '        SET role = app_user\n        AS $fn$',
+        leave: '        AS $fn$',
+        ...reading,
+        fails: 'is clean as shipped, and the RLS coverage check needs no exception for it',
+    },
+    {
+        id: 'tenant-read-scope',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "PERFORM pg_catalog.set_config('app.current_tenant', COALESCE(p_tenant, ''), true);",
+        leave: '',
+        ...reading,
+        fails: 'reads what ordinary work reads, in its order',
+    },
+    {
+        id: 'tenant-read-one-statement',
+        file: `${DB}/migrations/0048_tenant_read.ts`,
+        take: "IF p_sql IS NULL OR pg_catalog.strpos(p_sql, ';') OPERATOR(pg_catalog.>) 0 THEN",
+        leave: 'IF p_sql IS NULL THEN',
+        ...reading,
+        fails: 'fails a second statement, and leaves nothing on the connection',
+    },
+    {
+        id: 'tenant-read-asks-the-catalog',
+        file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
+        take: ' || (await this.mayReadTenants())',
+        leave: '',
+        ...reading,
+        fails: 'a value that says the function is missing is not believed',
+    },
+    {
         id: 'tenant-read-login-only',
         file: `${DB}/migrations/0048_tenant_read.ts`,
         take: 'REVOKE EXECUTE ON FUNCTION public.sssb_tenant_read(text, text, jsonb) FROM PUBLIC, app_user',

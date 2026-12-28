@@ -100,8 +100,8 @@ END
  *   what the login may do, so row-level security applies. An invoker function, never SECURITY DEFINER.
  * - The body's FIRST statement makes the transaction read-only, which is what refuses a write: a function that writes,
  *   `nextval`, `FOR UPDATE`. (It has to be VOLATILE: PREPARE is refused in a STABLE one, which would not have refused a
- *   function that writes anyway.) It cannot be undone, so inside a longer transaction it would leave the rest of it
- *   read-only: the driver refuses the call there. A transaction-scoped lock or a `pg_notify` still runs, and the lock is
+ *   function that writes anyway.) Nothing in the call can undo it, so inside a longer transaction it would leave the rest
+ *   of it (or of its savepoint) read-only: the driver refuses the call there. A transaction-scoped lock or a `pg_notify` still runs, and the lock is
  *   gone with the statement.
  * - The tenant and the parameters are transaction-local, and put back as they were at the end; an error undoes them. They
  *   are not in the function's `SET` clause, which only a superuser, or a role granted SET on it, may write for a setting Postgres does not

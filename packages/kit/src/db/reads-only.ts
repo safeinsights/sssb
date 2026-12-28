@@ -7,9 +7,10 @@ import type { DB } from './schema'
  * would take a `SET LOCAL` or a savepoint, the RDS Data API's would not, and code that passed under `pnpm dev` would fail
  * only when deployed.
  *
- * It names the mistake; it is not the guard. The database is, which refuses a write however it is made
- * (`transaction_read_only`): a function that writes, a `WITH` that inserts, a statement that opens with a comment, or one
- * that reaches the driver already compiled (`CompiledQuery`), which no plugin sees.
+ * It names the mistake; it is not the guard. The database is (`transaction_read_only`), which refuses a function that writes, a
+ * `WITH` that inserts, a statement that opens with a comment, or one that reaches the driver already compiled
+ * (`CompiledQuery`), which no plugin sees. Neither withstands a hostile text: `pg` runs every statement of one with no
+ * parameters, so a `commit` in it ends the read-only transaction, and what follows writes as the login.
  */
 
 /** Thrown for a statement that is not a read. Its `code` is the one Postgres gives a write in a read-only transaction. */

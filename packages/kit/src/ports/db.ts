@@ -28,7 +28,8 @@ export interface TenantWork {
     /**
      * The work only READS, and each of its statements stands alone. A write is refused, by every adapter: a statement that
      * is not a read before it is sent (`NotAReadError`, `../db/reads-only`), and one that writes some other way, a locking
-     * read included, by the database.
+     * read included, by the database. The text is still trusted: on `pg`, one of several statements can commit and then
+     * write, as in any `withTenant`.
      *
      * In exchange the adapter owes the statements no shared transaction. Over the RDS Data API each is then one call, where
      * a transaction adds three; `pg` and the simulated database still run them in one. So count on nothing passing from one
