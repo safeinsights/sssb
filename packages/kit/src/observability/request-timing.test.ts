@@ -457,7 +457,7 @@ describe('the request-timing line', () => {
     it("times every Data API call at the dialect, a parameter-type describe's calls apart from the work", async () => {
         const sent: string[] = []
         const send = async (command: RdsDataCommand): Promise<unknown> => {
-            await sleep(2)
+            await sleep('sql' in command.input && command.input.sql?.includes('public.sssb_describe(CAST') ? 40 : 2)
             // Told apart by name: the SDK is imported only in adapters.
             const name = command.constructor.name
             if (name === 'BeginTransactionCommand') {
@@ -501,6 +501,17 @@ describe('the request-timing line', () => {
         expect(line).toMatchObject({ dbCalls: 3, dbDescribeCalls: 1 })
         expect(line.dbWallMs).toBeGreaterThanOrEqual(line.dbMs + line.dbDescribeMs - 1)
         expect(sent.filter((text) => text.includes('public.sssb_describe(CAST'))).toHaveLength(2)
+        // Two requests at once, new to one statement: one describes it and the other waits for that call, which is
+        // the database's time on its line and no call of its own.
+        answer(() => sql`select ${3} as k`.execute(db))
+        const before = lines.length
+        await Promise.all(['/', '/'].map(async (path) => (await fetch(`${origin}${path}`)).text()))
+        for (let i = 0; i < 100 && lines.length < before + 2; i++) await sleep(5)
+        const [waited, asked] = lines.slice(before).sort((a, b) => a.dbDescribeCalls - b.dbDescribeCalls)
+        expect(asked).toMatchObject({ dbCalls: 1, dbDescribeCalls: 1 })
+        expect(waited).toMatchObject({ dbCalls: 1, dbDescribeCalls: 0, dbDescribeMs: 0 })
+        expect(waited!.dbWallMs).toBeGreaterThan(waited!.dbMs + 20)
+        expect(sent.filter((text) => text.includes('public.sssb_describe(CAST'))).toHaveLength(3)
         await db.destroy()
     })
 })

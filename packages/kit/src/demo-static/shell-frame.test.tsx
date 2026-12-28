@@ -3,7 +3,7 @@ import { loadAppMessages } from '@sssb/app-config/messages'
 import { NextIntlClientProvider } from 'next-intl'
 import { act, type ReactElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppFrameProps } from '../components/app-frame'
 import type { NotificationItem } from '../components/notifications/notification-bell'
 import { totpCode } from '../core/totp'
@@ -364,9 +364,14 @@ describe("DemoShell's app routes", () => {
         expect(window.location.hash).toBe('#/items/7')
         await press(`person-${CREW}`)
         await pickerCode(totpCode(secret, Date.now() + 30_000))
+        expect(world.current.person?.id).toBe(CREW)
         expect(world.current.pendingSecondFactor).toBe(false)
         expect(window.location.hash).toBe('#/items/7')
-        expect(there('item-7')).toBe(true)
+        // The shell hears of the hash by an event on a timer, which a busy machine may deliver after `run`'s one turn.
+        await vi.waitFor(async () => {
+            await settle()
+            expect(there('item-7')).toBe(true)
+        })
     })
 })
 

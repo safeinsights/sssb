@@ -9,11 +9,15 @@
  * can be two instances, and only the global is shared.
  */
 
-/** What a database call was: the work itself, a lookup of a statement's parameter types (the Data API's describe), or the wait for a pooled connection (`pg`). */
-export type DatabaseCallKind = 'statement' | 'describe' | 'acquire'
+/**
+ * What a database call was: the work itself, a lookup of a statement's parameter types (the Data API's describe), the
+ * wait for a pooled connection (`pg`), or the wait for a describe another request is making (`sharedDescribe`), which is
+ * no call of this request's: its time is the database's and its count nobody's.
+ */
+export type DatabaseCallKind = 'statement' | 'describe' | 'acquire' | 'sharedDescribe'
 
 /** What the line times a call against. */
-export type TimingBucket = 'db' | 'dbDescribe' | 'dbAcquire' | 'idp' | 'storage' | 'other'
+export type TimingBucket = 'db' | 'dbDescribe' | 'dbAcquire' | 'dbShared' | 'idp' | 'storage' | 'other'
 
 /** The line's state, as a driver reaches it: one function that starts timing a call in the request current now. */
 export interface RequestTimingHub {
@@ -31,6 +35,7 @@ const BUCKET_OF: Readonly<Record<DatabaseCallKind, TimingBucket>> = {
     statement: 'db',
     describe: 'dbDescribe',
     acquire: 'dbAcquire',
+    sharedDescribe: 'dbShared',
 }
 
 function hub(): RequestTimingHub | undefined {

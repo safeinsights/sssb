@@ -115,6 +115,8 @@ export interface CoachmarkOptions {
 export type CoachmarkSetting = CoachmarkOptions | false | ((route: string) => CoachmarkOptions | false)
 
 const DEFAULT_COACHMARK_PLACEMENT: CoachmarkPlacement = 'top-end'
+/** The pill's place: above a running tour's bar, which is taller than 76 px on a narrow screen (safeinsights/sssb#1223). */
+const PILL_BOTTOM = 'max(76px, var(--sssb-tour-clearance, 0px))'
 /** The space between the pill and a coachmark beside it, and the least it keeps from the viewport's edge. */
 const COACHMARK_GAP = 14
 const COACHMARK_EDGE = 8
@@ -619,7 +621,7 @@ export function SimulatorPanel({
                         style={{
                             position: 'fixed',
                             ...(coachPlacement === DEFAULT_COACHMARK_PLACEMENT
-                                ? { bottom: 132, right: 16 }
+                                ? { bottom: `calc(${PILL_BOTTOM} + 56px)`, right: 16 }
                                 : coachSpot?.placement === coachPlacement
                                   ? { left: coachSpot.left, top: coachSpot.top, width: 'max-content' }
                                   : { left: 0, top: 0, width: 'max-content', visibility: 'hidden' }),
@@ -665,8 +667,7 @@ export function SimulatorPanel({
                     onClick={() => toggle()}
                     style={{
                         position: 'fixed',
-                        // Above a running tour's bar, which is taller than 76 px on a narrow screen (safeinsights/sssb#1223).
-                        bottom: 'max(76px, var(--sssb-tour-clearance, 0px))',
+                        bottom: PILL_BOTTOM,
                         right: 16,
                         zIndex: 1000,
                         display: 'flex',

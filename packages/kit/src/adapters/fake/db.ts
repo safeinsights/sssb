@@ -158,6 +158,8 @@ export async function closeFakeDb(): Promise<void> {
  */
 export async function rewriteFakeWorld<T>(rewrite: () => T | Promise<T>): Promise<T> {
     const shared = world()
+    // Refused at once, before it could take the place of the rewrite `ready()` is waiting for.
+    if (shared.dialect.insideOpenTransaction()) return shared.dialect.exclusive(async () => rewrite())
     let finished!: () => void
     const turn = new Promise<void>((resolve) => (finished = resolve))
     shared.turn = turn
