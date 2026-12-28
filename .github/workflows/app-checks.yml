@@ -97,7 +97,7 @@ on:
                     its own with a world of its own (`e2e (<app>-<i>-of-<n>)`). A project named `destructive` stays a
                     shard of its own, never split, and an app's package.json `sssb.e2eShards` overrides this for that
                     app. Over 1, the shards run `playwright test` themselves rather than the app's `test:e2e`, and a shard
-                    left with no test to run (none, or skipped ones alone) fails. A project another depends on runs whole
+                    left with no test to run (none, or ones declared skipped alone) fails. A project another depends on runs whole
                     in every shard that has a test of a dependent, so split only suites whose dependencies are set-up
                     projects. 1, the default, changes nothing for an app that sets no number of its own.
                 type: number

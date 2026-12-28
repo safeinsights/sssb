@@ -13,7 +13,7 @@
 which splits each app's browser tests over that many runners with Playwright's `--shard`, each with a server and a world
 of its own, in jobs named `e2e (<app>-<i>-of-<n>)`. An app's `package.json` can set its own number,
 `"sssb": { "e2eShards": <n> }`. A project named `destructive` stays one job, found by its name written literally in the
-config. A shard left with no test to run, or with skipped ones alone, fails. Behind it, `sssb ci matrix` takes
+config. A shard left with no test to run, or with tests declared skipped alone, fails, and so does a committed `.only`. Behind it, `sssb ci matrix` takes
 `--e2e-shards <n>` and `sssb ci e2e` takes `--shard <i>/<n>`. At 1, with no app setting a number of its own, the jobs
 and their names are unchanged. The app guide names the input.
 

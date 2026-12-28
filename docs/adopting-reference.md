@@ -159,12 +159,14 @@ ends as the signal asked.
   it is the safe way to go faster where more Playwright workers are not. A project named `destructive` stays one job,
   never split: write its name literally in the config (`name: 'destructive'`), which is how it is found, or the shard
   that would run it fails. What changes when you split: the shards run `playwright test` themselves, so whatever else
-  your `test:e2e` script does is not run (every project a bare `playwright test` runs is), and for an app with no
-  `destructive` project the job warns when its script is more than that; a project another project depends on runs
+  your `test:e2e` script does is not run (every project a bare `playwright test` runs is), nor are its `pretest:e2e`
+  and `posttest:e2e`, and for an app with no `destructive` project the job warns when there is more than a bare
+  `playwright test`; a committed `.only` fails; each shard is listed before it runs, which runs no `globalSetup`, so no
+  spec may read, as it loads, what that writes; a project another project depends on runs
   whole in every shard that has a test of a dependent, which is right for a set-up project and repeats a suite named as
   a dependency only to order it; Playwright splits by spec file (by test with `fullyParallel`), so specs that lean on
-  what an earlier file left behind can fail apart; and a shard left with no test to run, or with skipped ones alone,
-  fails, which fewer files than shards, or one file far larger than the rest, can leave. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
+  what an earlier file left behind can fail apart; and a shard left with no test to run, or with tests declared skipped
+  alone (a skip decided while a test runs is not seen), fails, which fewer files than shards, or one file far larger than the rest, can leave. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over every commit a pull request would bring to your default
   branch (measured from that branch, not the pull request's base, so a pull request opened into another branch and
   retargeted later was already read in full), and over a push to `main`'s whole history, never every branch

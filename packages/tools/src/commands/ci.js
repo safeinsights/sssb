@@ -267,7 +267,8 @@ function playwrightListing(appDir, flags) {
         const runnable = report?.runnable
         if (listing.status !== 0 || !Array.isArray(projects) || !Array.isArray(reached) || !Array.isArray(runnable)) {
             throw new UsageError(
-                `sssb ci e2e: Playwright could not list ${appDir}'s projects (exit ${listing.status})\n${listing.stderr ?? ''}`,
+                `sssb ci e2e: Playwright could not list ${appDir}'s projects (exit ${listing.status})\n${listing.stderr ?? ''}` +
+                    'A listing runs no `globalSetup`, so a spec that reads, as it loads, what that writes cannot be listed',
             )
         }
         const listed = projects.map((p) => ({
@@ -336,19 +337,27 @@ function runShard(appDir, flags, shard) {
             `sssb ci e2e: ${whole.join(', ')}: a dependency of another project, so it runs whole in every shard that has a test of one that depends on it, never split`,
         )
     }
-    return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...flags, at])
+    // `--forbid-only`: a listing counts the tests a committed `.only` then drops, which could leave this shard with none.
+    return sh(appDir, ['pnpm', 'exec', 'playwright', 'test', ...flags, at, '--forbid-only'])
 }
 
 /**
  * A split app that has no `destructive` project runs Playwright itself where it ran `test:e2e`, so anything else the
- * script does is left out. Says so (a GitHub Actions annotation on CI) unless the script is a bare `playwright test`,
- * environment variables aside.
+ * script does is left out, and so are its `pretest:e2e` and `posttest:e2e`, which `pnpm run` runs around it. Says so (a
+ * GitHub Actions annotation on CI) unless the script is a bare `playwright test`, the telemetry switch aside, which the
+ * workflow sets itself: any other variable may change which tests there are.
  * @param {string} appDir
  */
 function warnScriptLeftOut(appDir) {
-    const script = readJson(path.join(appDir, 'package.json')).scripts?.['test:e2e']
-    if (typeof script !== 'string' || /^([A-Za-z_]\w*=\S*\s+)*playwright test$/.test(script.trim())) return
-    const note = `the shards run \`playwright test\`, not ${appDir}'s \`test:e2e\` (${script}): whatever else it does is not run`
+    const scripts = readJson(path.join(appDir, 'package.json')).scripts ?? {}
+    const script = scripts['test:e2e']
+    const bare = /^(NEXT_TELEMETRY_DISABLED=\S*\s+)*playwright test$/
+    const left = [
+        ...(typeof script === 'string' && !bare.test(script.trim()) ? [`\`test:e2e\` (${script})`] : []),
+        ...['pretest:e2e', 'posttest:e2e'].filter((name) => scripts[name] !== undefined).map((name) => `\`${name}\``),
+    ]
+    if (left.length === 0) return
+    const note = `the shards run \`playwright test\`, not ${appDir}'s ${left.join(' and ')}: whatever else that does is not run`
     console.log(process.env['GITHUB_ACTIONS'] ? `::warning title=sssb ci::${note}` : `WARNING: ${note}`)
 }
 

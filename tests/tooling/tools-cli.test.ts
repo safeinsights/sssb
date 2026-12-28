@@ -999,8 +999,19 @@ process.exit(run.status ?? 1)
             expect(runs.flatMap((run) => run.tests)).not.toContain('destructive wipe')
         }, 120_000)
 
+        // A listing counts what a `.only` then drops, so the run itself must refuse it.
+        it('fails a shard of a suite with a committed `.only`, whatever the config says', () => {
+            const { root, runShard } = realApp('ci-shards-only', ["module.exports = { testDir: './t' }"], {
+                b: ['b'],
+            })
+            write(path.join(root, 'apps/alpha/t/a.spec.cjs'), "require('@playwright/test').test.only('a', () => {})\n")
+            const runs = matrix(root, ['--e2e-shards', '2']).shards.map(runShard)
+            expect(runs.map((run) => run.result.status)).toEqual([1, 1])
+        }, 120_000)
+
         it.each<[string, boolean]>([
             ['playwright test', false],
+            ['SUITE=full playwright test', true],
             ['NEXT_TELEMETRY_DISABLED=1 playwright test', false],
             ['playwright test && playwright test -c other.config.cjs', true],
             ['playwright test --workers=1', true],
@@ -1018,6 +1029,24 @@ process.exit(run.status ?? 1)
                 const run = runShard(matrix(root, ['--e2e-shards', '2']).shards[0]!)
                 expect(run.result.status, run.result.stderr).toBe(0)
                 expect(run.result.stdout.includes('WARNING: the shards run `playwright test`, not')).toBe(warns)
+            },
+            120_000,
+        )
+
+        it.each(['pretest:e2e', 'posttest:e2e'])(
+            'warns that splitting leaves out a `%s` hook',
+            (hook) => {
+                const { root, runShard } = realApp('ci-shards-hook', ["module.exports = { testDir: './t' }"], {
+                    one: ['1'],
+                    two: ['2'],
+                })
+                write(
+                    path.join(root, 'apps/alpha/package.json'),
+                    JSON.stringify({ name: 'alpha', scripts: { 'test:e2e': 'playwright test', [hook]: 'true' } }),
+                )
+                const run = runShard(matrix(root, ['--e2e-shards', '2']).shards[0]!)
+                expect(run.result.status, run.result.stderr).toBe(0)
+                expect(run.result.stdout).toContain(`\`${hook}\`: whatever else that does is not run`)
             },
             120_000,
         )
