@@ -11,7 +11,7 @@ import {
     type SqlParameter,
 } from '@aws-sdk/client-rds-data'
 import { Pool, type PoolClient } from 'pg'
-import { isMultistatement, sqlSegments } from './rds-data-codec'
+import { type ArrayText, isMultistatement, parseArrayText, sqlSegments } from './rds-data-codec'
 import type { RdsDataClientLike, RdsDataCommand } from './rds-data-dialect'
 
 /**
@@ -334,7 +334,7 @@ const DOUBLE_TYPES = new Set(['float4', 'float8'])
 function encodeField(raw: string | null, typeName: string, longAsString: boolean): Field {
     if (raw === null) return { isNull: true }
     if (typeName.startsWith('_'))
-        return { arrayValue: encodeArray(parseArrayLiteral(raw), typeName.slice(1), longAsString) }
+        return { arrayValue: encodeArray(parseArrayText(raw), typeName.slice(1), longAsString) }
     if (LONG_TYPES.has(typeName)) return longAsString ? { stringValue: raw } : { longValue: Number(raw) }
     if (DOUBLE_TYPES.has(typeName)) return { doubleValue: Number(raw) }
     if (typeName === 'bool') return { booleanValue: raw === 't' }
@@ -348,11 +348,9 @@ function utcTimestamp(raw: string): string {
     return raw.replace(/\+00(?::?00)?$/, '')
 }
 
-type Nested = (string | null | Nested)[]
-
-function encodeArray(items: Nested, baseType: string, longAsString: boolean): ArrayValue {
+function encodeArray(items: ArrayText, baseType: string, longAsString: boolean): ArrayValue {
     if (items.some((item) => Array.isArray(item))) {
-        return { arrayValues: items.map((item) => encodeArray((item ?? []) as Nested, baseType, longAsString)) }
+        return { arrayValues: items.map((item) => encodeArray((item ?? []) as ArrayText, baseType, longAsString)) }
     }
     const flat = items as (string | null)[]
     if (LONG_TYPES.has(baseType) && !longAsString)
@@ -362,38 +360,4 @@ function encodeArray(items: Nested, baseType: string, longAsString: boolean): Ar
     if (baseType === 'bool') return { booleanValues: flat.map((v) => (v === null ? null : v === 't')) as boolean[] }
     const strings = baseType === 'timestamptz' ? flat.map((v) => (v === null ? null : utcTimestamp(v))) : flat
     return { stringValues: strings as string[] }
-}
-
-/** Postgres's array output (`{a,"b c",NULL,{1,2}}`) to nested arrays of strings and nulls. */
-function parseArrayLiteral(text: string): Nested {
-    let i = 0
-    const parse = (): Nested => {
-        const out: Nested = []
-        i += 1 // `{`
-        while (i < text.length && text[i] !== '}') {
-            if (text[i] === ',') {
-                i += 1
-            } else if (text[i] === '{') {
-                out.push(parse())
-            } else if (text[i] === '"') {
-                let value = ''
-                i += 1
-                while (text[i] !== '"') {
-                    if (text[i] === '\\') i += 1
-                    value += text[i]
-                    i += 1
-                }
-                i += 1
-                out.push(value)
-            } else {
-                let value = ''
-                while (text[i] !== ',' && text[i] !== '}') value += text[i++]
-                out.push(value === 'NULL' ? null : value)
-            }
-        }
-        i += 1 // `}`
-        return out
-    }
-    // A lower-bound decoration (`[0:1]={…}`) only appears for non-default bounds; SSSB never writes one.
-    return parse()
 }

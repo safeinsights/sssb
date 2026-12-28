@@ -551,10 +551,10 @@ export function decodeText(text: string, type: string): unknown {
     return parseArrayText(text).map(decode)
 }
 
-type ArrayText = (string | null | ArrayText)[]
+export type ArrayText = (string | null | ArrayText)[]
 
 /** Postgres's array output, `{a,"b \\"c\\"",NULL,{1,2}}`, past the bounds (`[0:1]=`) it writes when they are not from 1. */
-function parseArrayText(text: string): ArrayText {
+export function parseArrayText(text: string): ArrayText {
     let i = text.indexOf('{')
     const list = (): ArrayText => {
         const items: ArrayText = []

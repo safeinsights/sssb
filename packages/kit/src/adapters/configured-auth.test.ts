@@ -1353,6 +1353,8 @@ describe('the people directory (safeinsights/sssb#474) and the sign-in rows (#95
         expect(seen.mock.calls[0]![0]).toEqual({
             user: { ...PROVIDER_USER, tenantSlug: 'harbor' },
             org: { tenantId: 'tenant-harbor', orgId: 'row-depot', providerOrgId: 'org_depot' },
+            // No simulated world here, as in a deployment: the one world it starts in.
+            world: 0,
         })
     })
 

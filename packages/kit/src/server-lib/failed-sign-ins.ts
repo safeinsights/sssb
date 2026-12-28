@@ -1,4 +1,5 @@
 import { describeFailure } from '../adapters/people-directory'
+import { worldEpoch } from '../adapters/world-epoch'
 import { processState } from '../core/process-state'
 import { FAILED_SIGN_IN_WINDOW_MS, type FailedSignIn, recordFailedSignIn } from '../db/sign-ins'
 import type { DbPort } from '../ports/db'
@@ -40,7 +41,7 @@ const CAPPED_LOG_MS = 60 * 1_000
 
 /** What a process remembers of the refusals it met. */
 interface RefusedMemory {
-    /** Token row id (within its tenant) → until when this process records nothing more for it. */
+    /** Token row id (within its tenant and simulated world) → until when this process records nothing more for it. */
     readonly recordedUntil: Map<string, number>
     unmatched: { count: number; loggedAt: number }
     /** Teams (by org id) whose refusals went unrecorded for a cap since the last line, with how many; and when that was. */
@@ -73,7 +74,8 @@ export async function recordRefusedToken(
 ): Promise<void> {
     const now = options.now ?? Date.now
     const log = options.log ?? ((message: string) => console.error(message))
-    const key = `${refused.tenantId} ${refused.credentialId}`
+    // With the simulated world, since a restored snapshot brings the token back without the row (safeinsights/sssb#1260).
+    const key = `${worldEpoch()} ${refused.tenantId} ${refused.credentialId}`
     const at = now()
     if ((recordedUntil.get(key) ?? 0) > at) return
     if (recordedUntil.size >= REMEMBERED) recordedUntil.clear()

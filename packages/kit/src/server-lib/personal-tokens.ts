@@ -1,5 +1,6 @@
 import { auth, db } from '../adapters/index'
 import { describeFailure } from '../adapters/people-directory'
+import { worldEpoch } from '../adapters/world-epoch'
 import { issuedBeforeMembership } from '../authz/authorize'
 import type { Credential } from '../core/abilities'
 import { processState } from '../core/process-state'
@@ -80,7 +81,7 @@ const TOKENS_ACTOR = 'system:personal-tokens'
 const KEPT_RECHECK_MS = 5 * 60 * 1_000
 /** The most tokens {@link keptUntil} remembers; past it, it forgets them all. */
 const KEPT_MAX = 1_000
-/** Token row id → until when `standingLost` leaves it alone. */
+/** Simulated world and token row id → until when `standingLost` leaves it alone. */
 const keptUntil = processState('personal-tokens.kept:v1', () => new Map<string, number>())
 
 /**
@@ -376,7 +377,9 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
             new Date(Date.now() + SIGN_IN_WRITE_DEADLINE_MS),
         )
         const now = Date.now()
-        if ((keptUntil.get(verified.credential.id) ?? 0) > now) return
+        // Of this world: a restored snapshot brings the same token ids back (safeinsights/sssb#1260).
+        const key = `${worldEpoch()} ${verified.credential.id}`
+        if ((keptUntil.get(key) ?? 0) > now) return
         // The member read answers null for states that end without the person leaving: a team row not yet bound to
         // its provider organization (a cutover), a ban lifted later, a provider that briefly cannot find the
         // organization. A revocation cannot be undone, so it waits for the team's own member list, read without
@@ -400,7 +403,7 @@ export const personalTokens: PersonCredentialVerifier = Object.freeze({
                 return
             }
             if (keptUntil.size >= KEPT_MAX) keptUntil.clear()
-            keptUntil.set(verified.credential.id, now + KEPT_RECHECK_MS)
+            keptUntil.set(key, now + KEPT_RECHECK_MS)
             return
         }
         await revokePersonalTokensInTeam(db, {

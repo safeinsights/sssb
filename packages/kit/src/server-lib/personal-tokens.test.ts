@@ -18,12 +18,17 @@ afterAll(() => {
 const standing: { member: MemberStanding | null; listed: Membership[] } = { member: null, listed: [] }
 /** What the port answers when asked whether the deployment requires a second factor of a token's person. */
 const coverage = { asked: [] as string[], answer: (): Promise<boolean> => Promise.resolve(false) }
+/** How often the team's member list was asked for. */
+const asked = { members: 0 }
 vi.mock('../adapters/index', async () => ({
     db: (await import('../adapters/fake/db')).fakeDb,
     auth: {
         requireUser: () => Promise.reject(new AuthRequiredError()),
         getMember: () => Promise.resolve(standing.member),
-        listMembers: () => Promise.resolve(standing.listed),
+        listMembers: () => {
+            asked.members += 1
+            return Promise.resolve(standing.listed)
+        },
         secondFactorCoversAccount: (tenantSlug: string, userId: string) => {
             coverage.asked.push(`${tenantSlug} ${userId}`)
             return coverage.answer()
@@ -47,6 +52,7 @@ const { tenantIdForSlug } = await import('../db/tenant-lookup')
 const { orgIdForSlug } = await import('../db/org-lookup')
 const { issuePersonalToken, personalTokens, PersonalTokenRefusedError } = tokens
 const { forgetRefusedTokens } = await import('./failed-sign-ins')
+const { leaveWorld } = await import('../adapters/world-epoch')
 
 let harbor = ''
 let depot = ''
@@ -273,6 +279,23 @@ describe('a token at a route (requirePersonCaller with personalTokens)', () => {
         expect((await tokens.listOwnPersonalTokens(harbor, who)).map((t) => t.revokedAt)).toEqual([null])
         standing.member = { role: 'member', restricted: false } as MemberStanding
         expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
+    })
+
+    test("a token the member list still names is asked about again once the Simulator's world changes (#1260)", async () => {
+        const { token } = await issue()
+        standing.member = null
+        standing.listed = [{ id: who, name: null, email: `${who}@example.test`, role: 'member', status: 'active' }]
+        const refuse = () =>
+            expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        asked.members = 0
+        await refuse()
+        await refuse()
+        // Left alone for a while: one look at the team's member list, not one per request.
+        expect(asked.members).toBe(1)
+        // A restore brings the same token ids back, so what was remembered of the old world is not the new one's.
+        leaveWorld()
+        await refuse()
+        expect(asked.members).toBe(2)
     })
 
     test('a person no longer in the team is refused, and their tokens there are revoked for it', async () => {
