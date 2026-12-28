@@ -24,7 +24,9 @@ Read this before writing a query, a migration, a table, a database role or funct
   timer), and never carry on past its failure.
 - Inside `withTenant`, use only the `trx` you are handed. A second `withTenant`, a `recordAuditEvent`, or any function
   that takes `db` and opens a transaction commits apart from yours on real Postgres; the simulated database, which has
-  one connection, throws.
+  one connection, throws. On `pg` it takes a second of the server's five connections while yours holds the first: with
+  all five held so, each waits for the others until SSSB refuses it, once no connection has been given back for 18
+  seconds (`DatabaseUnavailableError`, a 503), with a line in the server's log that names the likely cause.
 - Don't open one `withTenant` after another for database work that one would hold: each costs a begin, a scope and a
   commit of its own, and on the RDS Data API each of those is an HTTPS call. Two are right where something else comes
   between them (a provider, a model, storage, an HTTP call, slow computation: hold no transaction open over it), where

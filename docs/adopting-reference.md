@@ -1153,7 +1153,8 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
   work (`{ ok: false, error: 'tick-incomplete', starved, sweepFailed, … }`, with the counts): a wake of a second or more
   left a drain no time to start anything, or left the sweep none to read a tenant's jobs (`starved` names it), or the
   jobs port's sweep threw, as SSSB's runners do when they cannot list the tenants. A drain that meets the database
-  unavailable on a row (a throttled statement on the RDS Data API) stops the tick there, and it answers the first 503:
+  unavailable on a row (a throttled statement on the RDS Data API, or on `pg` a wait of 18 seconds
+  in which none of the server's connections came free) stops the tick there, and it answers the first 503:
   the rows after it would meet it too, so none of them is counted failed or backed off (safeinsights/sssb#394). Running the tick again is
   safe, and `SssbApp`'s tick function does it once, after the `Retry-After`; a scheduler of your own should too.
   `runScheduledTick` itself throws in those cases (`DatabaseUnavailableError`, `ScheduledTickIncompleteError`), so a

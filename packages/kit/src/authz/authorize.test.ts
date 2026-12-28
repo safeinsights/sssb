@@ -5,7 +5,7 @@ import { ForbiddenError } from '../ports/errors'
 import type { ServiceIdentity } from '../service-auth/verify'
 import { type AbilityActor, defineAbilitiesFor } from '../core/abilities'
 import type { OrgIdentity } from '../db/org-lookup'
-import { noteNoOrgForSlug, noteOrgRow, noteTenantRow } from '../db/session-org'
+import { noteNoOrgForSlug, noteNoTenantForSlug, noteOrgRow, noteTenantRow } from '../db/session-org'
 import type { MemberStanding } from '../ports/auth'
 import {
     abilityActorFromCredential,
@@ -212,6 +212,28 @@ describe("the org is the session's active org (safeinsights/sssb#377)", () => {
         )
     })
 
+    test('counts no id under a tenant slug whose latest lookup found no tenant, and says nothing of an unread row', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            noteTenantRow({ id: 'tenant-g-row', slug: 'tenant-g' })
+            noteOrgRow({ id: 'org-g', tenantId: 'tenant-g-row', slug: 'team-g' })
+            const g = user({ role: 'admin', tenantSlug: 'tenant-g', orgSlug: 'team-g' })
+            const byId = () => authorize(g, 'org-g', 'manage', { type: 'Membership', orgId: 'org-g' })
+            expect(byId).not.toThrow()
+            noteNoTenantForSlug('tenant-g')
+            expect(byId).toThrow(ForbiddenError)
+            // The session's own slug is not a noted fact: it still names its active org.
+            expect(() => authorize(g, 'team-g', 'manage', { type: 'Membership', orgId: 'team-g' })).not.toThrow()
+            // Another tenant's session, and one whose tenant is read again, count as before.
+            expect(() => authorize(admin, 'org-a', 'read', { type: 'Job', orgId: 'org-a' })).not.toThrow()
+            noteTenantRow({ id: 'tenant-g-row', slug: 'tenant-g' })
+            expect(byId).not.toThrow()
+            expect(warn).not.toHaveBeenCalled()
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
     // The refusal's body is the same whatever the cause; the server's log says when the cause is a row this process
     // never read, which is what an app's own query or a lookup cached across requests looks like.
     test("says in the log, once per id, when the org or the session's tenant was never read in this process", () => {
@@ -237,6 +259,8 @@ describe("the org is the session's active org (safeinsights/sssb#377)", () => {
             for (const line of said()) expect(line).not.toMatch(/org-never-read|forged|xxxx/)
 
             const unreadTenant = user({ role: 'admin', tenantSlug: 'tenant-never-read' })
+            // Looked for and not found is no row read: nothing is kept for a slug that never named one.
+            noteNoTenantForSlug('tenant-never-read')
             expect(() => authorize(unreadTenant, 'org-a', 'read', { type: 'Job', orgId: 'org-a' })).toThrow(
                 ForbiddenError,
             )

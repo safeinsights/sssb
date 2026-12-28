@@ -1,5 +1,5 @@
 import type { DbPort } from '../ports/db'
-import { noteTenantRow } from './session-org'
+import { noteNoTenantForSlug, noteTenantRow } from './session-org'
 import { textValue } from './typed-value'
 
 /**
@@ -17,6 +17,7 @@ export async function tenantIdForSlug(db: DbPort, slug: string): Promise<string 
         .where((eb) => eb('slug', '=', textValue(eb, slug)))
         .executeTakeFirst()
     if (row) noteTenantRow({ id: row.id, slug })
+    else noteNoTenantForSlug(slug)
     return row?.id ?? null
 }
 

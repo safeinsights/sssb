@@ -50,9 +50,9 @@ function namedUrl(name: string): string {
 }
 
 /** `createServerDb` from a copy of the module of its own, as each of Next's two graphs has. */
-async function copyOf(url: string): Promise<DbPort> {
+async function copyOf(url: string, poolWaitMs?: number): Promise<DbPort> {
     vi.resetModules()
-    return (await import('./db')).createServerDb(url, CONTRACT_SSL)
+    return (await import('./db')).createServerDb(url, CONTRACT_SSL, poolWaitMs)
 }
 
 async function backends(name: string): Promise<number[]> {
@@ -106,6 +106,35 @@ describe('two copies of the kit in one server process', () => {
         const later = await copyOf(namedUrl(name))
         expect(await backendOf(later)).toBeTypeOf('number')
         await later.getDb().destroy()
+    })
+
+    test('a copy that joins once the other holds every connection is refused one within the limit', async () => {
+        const url = namedUrl(`full-${randomUUID()}`)
+        const routes = await copyOf(url)
+        let letGo = () => {}
+        const released = new Promise<void>((resolve) => (letGo = resolve))
+        let held = 0
+        const holders = Array.from({ length: 5 }, () =>
+            routes.withTenant(TENANTS.harbor, async () => {
+                held += 1
+                await released
+            }),
+        )
+        await vi.waitFor(() => expect(held).toBe(5))
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const pages = await copyOf(url, 500)
+        try {
+            await expect(backendOf(pages)).rejects.toMatchObject({
+                name: 'DatabaseUnavailableError',
+                message: expect.stringContaining('with 5 in use'),
+            })
+        } finally {
+            warned.mockRestore()
+            letGo()
+        }
+        await Promise.all(holders)
+        expect(await backendOf(pages)).toBeTypeOf('number')
+        await Promise.all([routes.getDb().destroy(), pages.getDb().destroy()])
     })
 
     test('different settings get different pools', async () => {
