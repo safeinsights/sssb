@@ -556,8 +556,9 @@ function installedLines({ key, entry, settings, file, repository, known }) {
  * `<config dir>/plugins/installed_plugins.json`, under `plugins["<plugin>@<marketplace>"]`, a list of entries with a
  * `scope`, a `version`, a `gitCommitSha` and, for a project or local one, the project's `projectPath` (version 2 of the
  * record, as 2.1.354 writes it): installed for this workspace when an entry is a user-scope (or managed) one, or one
- * whose `projectPath` is this very directory. Of those, the FIRST is judged, being the one a session loads (observed
- * with 2.1.354, a user-scope install recorded ahead of a project one; its docs do not say).
+ * whose `projectPath` is this very directory. Of those, the FIRST is judged, being the one a session loads (watched
+ * with 2.1.354's non-interactive runs, a user-scope and a project-scope install recorded in either order; its docs do
+ * not say).
  * @param {{
  *   settings: { file: string, text: string } | null,
  *   installed: { file: string, text: string } | null,
@@ -679,7 +680,7 @@ function judgePlugin({ settings, installed, root, repository = null, known = nul
             title:
                 `${what}: ${stale.join(', ')} ${stale.length === 1 ? 'is' : 'are'} not at the commit ${settings.file} ` +
                 'pins the marketplace at (reported, not failed: until it is updated, the commands you run are another ' +
-                "release's; the install is yours, not the workspace's)",
+                "commit's; the install is yours, not the workspace's)",
             lines,
         }
     if (unknown.length > 0)

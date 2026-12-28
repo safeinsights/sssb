@@ -285,8 +285,9 @@ function unboundJobs(text) {
  * The secret scan's floor against the root `package.json`'s `@sssb/tools` range. A floor below the range's lower bound
  * lets a pull request lower the range to the floor, to a release whose check lacks a later pass, and nothing else says
  * so. Reported: a floor behind the range, a floor line `sssb pin` cannot edit, and a job that runs the check with no
- * floor, or with one no script reads. A range that is no registry version, or a workflow that is not YAML, is "not
- * checked", never `ok`. None for a workspace with neither a floor nor the check.
+ * floor, or with one no script reads. A floor beside a range that is no registry version, a workflow that names the
+ * check and is not YAML, and a job whose script sets the floor's name are "not checked", never `ok`. None for a
+ * workspace with neither a floor nor the check.
  * @param {readonly { file: string, text: string }[]} workflows
  * @param {string | null} toolsSpec the root `package.json`'s `@sssb/tools` (`toolsSpecOf`)
  * @returns {Report[]}
@@ -360,7 +361,7 @@ export function secretScanFloorReport(workflows, toolsSpec) {
         return [
             {
                 status: 'report',
-                title: 'secret scan: not checked: doctor cannot compare SSSB_TOOLS_FLOOR with the @sssb/tools range',
+                title: 'secret scan: not checked: doctor cannot tell whether SSSB_TOOLS_FLOOR holds the @sssb/tools range',
                 lines: unread,
             },
         ]

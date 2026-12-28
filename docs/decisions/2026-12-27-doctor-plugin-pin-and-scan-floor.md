@@ -14,8 +14,8 @@ docs do not say:
   notes give, answer "already at the latest version". So doctor prints `claude plugin marketplace add
 '<repo>#<sha>' --scope project` ahead of them, which re-points the marketplace and leaves the settings file as it was
   (safeinsights/sssb#1278 is the same gap in `sssb pin`'s own output).
-- With a user-scope and a project-scope install, a session loads the one recorded first, watched with them in either
-  order. Doctor judges that one, and its update command names that one's scope: installing at project scope would not
+- With a user-scope and a project-scope install, a session loads the one recorded first, watched in non-interactive
+  runs with them in either order. Doctor judges that one, and its update command names that one's scope: installing at project scope would not
   displace an earlier user-scope one.
 
 **Only SSSB's marketplace, at a full SHA, is compared.** Its plugins are directories of the marketplace's repository, so
