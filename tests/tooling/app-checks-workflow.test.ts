@@ -394,6 +394,7 @@ describe("checks.yml's call to it", () => {
             'coverage',
             'docs-only',
             'e2e-browsers',
+            'e2e-shards',
             'synth',
             'unit-shards',
         ])
