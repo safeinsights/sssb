@@ -17,8 +17,8 @@ such a statement (`packages/kit/src/db/migration-row-security.ts`).
   column that is still empty, since the check cannot tell; lifting `FORCE` around it does no harm.
 - **Around each migration, not on the role or the connection.** Setting it transaction-locally before each `up` and
   putting it back after lets the message name the migration, lets one be excepted, works on both transports, and cannot
-  reach the proofs, which need the policies applied. The pass fails if a transport ran a migration from any registry but the one
-  it was handed, or if a migration ended with the setting back on.
+  reach the proofs, which need the policies applied. The pass fails if a transport ran a migration from any registry but
+  the one it was handed, or if a migration ended with the setting back on.
 - **Never in the migrator a deployment runs.** It would stop a migration that is right because it sets each tenant.
 - **Exceptions are `rlsMigrationExceptions`, in the seam's `db/rls-proofs` module,** beside `rlsPolicyExceptions` and
   `rlsDefinerExceptions`, rather than an option of `contractSuite`: it is the same kind of statement, both transports
@@ -33,7 +33,7 @@ such a statement (`packages/kit/src/db/migration-row-security.ts`).
   names a forced table was refused though the migration never ran it. The superuser's passes still check bodies.
 
 What it does not see: a statement not reached on an empty database (the body of a loop over the tenants, a branch on what
-a table holds, a function or a trigger that runs once a row), and a refusal a migration catches and does not throw again. Not putting a tenant there for the loops was a choice: every right loop would then need
-an exception, and a wrong one is rarer than a plain backfill.
+a table holds, a function or a trigger that runs once a row), and a refusal a migration catches and does not throw
+again. Putting a tenant there would reach the loops, but every right one would then need an exception.
 
 The framework's migrations, both apps' and the fixture's pass, `up` and `down`.

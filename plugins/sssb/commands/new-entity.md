@@ -29,8 +29,8 @@ generated it: its subject in `src/app-config/abilities.ts`, its table in
    without `FORCE` the table's owner skips the policy; the `data` topic prints the whole migration). An app table may
    reference a framework table, never the reverse. A table a list pages through gets its index here too, on
    `(tenant_id, org_id, created_at desc, id desc)` (the `data` topic). A later migration that fills in or deletes rows of
-   the table, or adds a foreign key to a column that has values, lifts `FORCE` around that statement, or on a deployment it reaches no row and says
-   nothing (the `data` topic has the snippet). Then write the table's section in `src/app-config/db/rls-proofs.ts`, using
+   the table, or adds a foreign key to an existing column, lifts `FORCE` around that statement, or on a deployment it
+   reaches no row and says nothing (the `data` topic has the snippet). Then write the table's section in `src/app-config/db/rls-proofs.ts`, using
    BOTH tenants the proof runner hands that file (`alphaTenantId`, `demoTenantId`): reads isolated both ways under
    unfiltered selects, and a cross-tenant INSERT rejected by `WITH CHECK`. The coverage check only proves the table
    is protected; nothing else proves your proofs cross a tenant boundary
