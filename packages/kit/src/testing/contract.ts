@@ -247,7 +247,7 @@ export interface EmulatedDataApi {
  *         const { GET } = await import('../../src/app/api/items/route')
  *         const { result, cost } = await dataApi.measure(() => GET(request), { cold: true })
  *         expect(result.status).toBe(200)
- *         expect(cost).toMatchObject({ calls: 8, chain: 8 })
+ *         expect(cost).toMatchObject({ calls: 4, chain: 4 })
  *     })
  *
  * The route is imported inside the test, once `dataApi` exists for the mock to hand it. Put the rows it needs there first

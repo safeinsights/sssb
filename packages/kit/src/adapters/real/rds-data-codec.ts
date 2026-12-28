@@ -709,7 +709,7 @@ const MESSAGE_CODES: readonly [RegExp, string][] = [
     // A `lock_timeout` that ran out: on an advisory lock's wait as on a row's.
     [/canceling statement due to lock timeout/, '55P03'],
     [/relation "[^"]+" does not exist/, '42P01'],
-    [/cannot execute .+ in a read-only transaction/, '25006'],
+    [/cannot execute .{1,80} in a read-only transaction/, '25006'],
 ]
 
 const DATABASE_ERROR_NAMES = new Set(['DatabaseErrorException', 'BadRequestException'])

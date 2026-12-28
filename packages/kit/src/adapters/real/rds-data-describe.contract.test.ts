@@ -134,6 +134,35 @@ describe('public.sssb_describe', () => {
 })
 
 describe('a role that may not call the function', () => {
+    test('one with no USAGE on schema public is asked about in the three calls', async () => {
+        const superuser = viaPg.getDb()
+        const role = `sssb_no_public_${randomUUID().slice(0, 8)}`
+        await sql`create role ${sql.id(role)} nologin`.execute(superuser)
+        try {
+            // PUBLIC's USAGE is every role's: this one is without it only once that is gone.
+            await sql`revoke usage on schema public from public`.execute(superuser)
+            await sql`grant usage on schema public to app_user`.execute(superuser)
+            const asRole = (db: Kysely<DB>, n: number) =>
+                reasonOf(
+                    db.transaction().execute(async (trx) => {
+                        await sql`set local role ${sql.id(role)}`.execute(trx)
+                        return sql`select ${sql.lit(n)} where ${'a'} = 'a'`.execute(trx)
+                    }),
+                )
+            const fresh = driver()
+            expect(await asRole(fresh.db, 1)).toBe('ran')
+            expect(inOneCall(fresh.sent)).toEqual([])
+            // Where the login has called it, one transaction is lost to finding out, and no more.
+            const asLogin = driver()
+            await readTenant(asLogin.db)
+            expect(await asRole(asLogin.db, 2)).toMatch(/permission denied for schema public/)
+            expect(await asRole(asLogin.db, 3)).toBe('ran')
+        } finally {
+            await sql`grant usage on schema public to public`.execute(superuser)
+            await sql`drop role ${sql.id(role)}`.execute(superuser)
+        }
+    })
+
     const NOBODY = '00000000-0000-0000-0000-000000000000'
     const readDockets = (port: DbPort) =>
         port.withTenant(NOBODY, (trx) => sql`select id from dockets where org_id = ${NOBODY}`.execute(trx))

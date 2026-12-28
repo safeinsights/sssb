@@ -297,18 +297,26 @@ const MAY_HAVE_PAUSED_MS = 5 * 60 * 1000
 /** How long a call waits for another's answer to the same question before it asks for itself. */
 const SHARED_WAIT_MS = 5000
 
+/**
+ * Asks whether the current role may call a function of `public`'s: answered, never refused, for one that is not there and for a
+ * role with no USAGE on the schema, which `to_regprocedure` refuses to look in.
+ */
+function mayCall(signature: string): string {
+    return `SELECT CASE WHEN has_schema_privilege(to_regnamespace('public'), 'USAGE') THEN has_function_privilege(to_regprocedure('${signature}'), 'EXECUTE') END IS TRUE AS present`
+}
+
 /** The one-call describe (migration 0047), whether the database has it and lets this role call it, and its answer when not. */
 const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
-const HAS_DESCRIBER = `SELECT has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') IS TRUE AS present`
+const HAS_DESCRIBER = mayCall('public.sssb_describe(text)')
 const NOT_CALLABLE =
-    /function public\.sssb_describe\(text\) does not exist|permission denied for function sssb_describe/
+    /function public\.sssb_describe\(text\) does not exist|permission denied for (?:function sssb_describe|schema public)/
 
 /** A read of one tenant in one call (migration 0048), and what a database answers that has none, or not for this login. */
 const TENANT_READ =
     'SELECT head, cells FROM public.sssb_tenant_read(CAST(:kp1 AS text), CAST(:kp2 AS text), CAST(:kp3 AS jsonb))'
-const HAS_TENANT_READ = `SELECT has_function_privilege(to_regprocedure('public.sssb_tenant_read(text, text, jsonb)'), 'EXECUTE') IS TRUE AS present`
+const HAS_TENANT_READ = mayCall('public.sssb_tenant_read(text, text, jsonb)')
 const NO_TENANT_READ =
-    /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for function sssb_tenant_read/
+    /function public\.sssb_tenant_read\(text, text, jsonb\) does not exist|permission denied for (?:function sssb_tenant_read|schema public)/
 
 /**
  * The most its parameters may come to: their JSON's length, times their number. Each is read out of the whole of it, so this

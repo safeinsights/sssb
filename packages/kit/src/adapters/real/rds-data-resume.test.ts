@@ -469,7 +469,7 @@ describe('what is sent again, and what never is', () => {
     })
 
     const DESCRIBE = 'SELECT public.sssb_describe(CAST(:kp1 AS text)) AS types'
-    const OPENING = `SELECT has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') IS TRUE AS present`
+    const OPENING = `SELECT CASE WHEN has_schema_privilege(to_regnamespace('public'), 'USAGE') THEN has_function_privilege(to_regprocedure('public.sssb_describe(text)'), 'EXECUTE') END IS TRUE AS present`
     /** Fails the first call that sends `text`. */
     const failFirst = (text: string, error: () => Error) => {
         let failed = false
