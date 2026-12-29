@@ -36,7 +36,7 @@ import {
     vitestInvocations,
     workspacePackages,
 } from '../../packages/tools/src/commands/doctor-checks.js'
-import { peerRangeProblems } from '../../packages/tools/src/commands/doctor-peers.js'
+import { peerRangeProblems, updateCommand } from '../../packages/tools/src/commands/doctor-peers.js'
 import { pinReport } from '../../packages/tools/src/commands/doctor-pins.js'
 import {
     listTimeoutMs,
@@ -387,6 +387,26 @@ describe('peer versions against the ranges @sssb/kit declares (safeinsights/sssb
         expect(check({ '@electric-sql/pglite': '0.5.5' }).problems).toEqual([
             "@electric-sql/pglite 0.5.5 is below ^0.5.11 || ^0.6.0, the range @sssb/kit 0.43.0 declares: pnpm --filter @acme/a add '@electric-sql/pglite@^0.5.11'",
         ])
+    })
+
+    it('takes a later prerelease for one past the floor, never for one below it', () => {
+        const later = check({ 'embedded-postgres': '18.5.0-beta.1', next: '16.6.0-canary.3' })
+        expect(later.problems).toEqual([])
+        expect(later.reports).toEqual([
+            expect.stringMatching(/^next 16\.6\.0-canary\.3 is outside \^16\.4\.6,/),
+            expect.stringMatching(/^embedded-postgres 18\.5\.0-beta\.1 is outside \^18\.4\.0-beta\.17,/),
+        ])
+        expect(check({ next: '16.4.6-canary.1', 'embedded-postgres': '18.4.0-beta.16' }).problems).toHaveLength(2)
+    })
+
+    it('asks for -w in the workspace root, and names an override, which `pnpm add` would not move', () => {
+        const alone = realpathSync(makeTestTmpDir('sssb-doctor-peer-root-'))
+        pkg(alone, { name: 'alone', dependencies: { kysely: '0.29.9' } })
+        expect(updateCommand(alone, alone, 'kysely', '^0.29.10')).toBe("pnpm -w add 'kysely@^0.29.10'")
+        write(path.join(alone, 'pnpm-workspace.yaml'), "overrides:\n    'web>kysely@0.29': 0.29.9\n")
+        expect(updateCommand(alone, alone, 'kysely', '^0.29.10')).toBe(
+            'an override in pnpm-workspace.yaml holds kysely: raise it to ^0.29.10 or remove it, then pnpm install',
+        )
     })
 
     it('passes a version in the range, a prerelease floor met and a peer the app does not install', () => {
@@ -2106,6 +2126,7 @@ describe('pinReport: the workflow and plugin pins against the kit’s release st
         'HTTPS://GitHub.com/SafeInsights/SSSB',
         'git+https://github.com/safeinsights/sssb.git',
         'git://github.com/safeinsights/sssb.git',
+        'https://www.github.com/safeinsights/sssb.git',
         'ssh://git@github.com/safeinsights/sssb.git',
         'git+ssh://git@github.com/safeinsights/sssb.git',
         'git@github.com:safeinsights/sssb.git',

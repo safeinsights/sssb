@@ -19,7 +19,7 @@ const CALL = /^([\w.-]+\/[\w.-]+)\/(\.github\/workflows\/[^@\s]+)@([\s\S]+)$/
 
 /**
  * The text's YAML document and its plain data, or why it is not YAML this can read: the first line of the parser's
- * first error, which names the line and column (safeinsights/sssb#1362).
+ * first error, which names the line and column where the parser does (safeinsights/sssb#1362).
  * @param {string} text
  */
 function readDocument(text) {

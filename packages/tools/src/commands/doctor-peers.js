@@ -2,8 +2,10 @@
 // `sssb doctor`'s check of the versions of `@sssb/kit`'s peers against the ranges the installed kit declares
 // (safeinsights/sssb#1321): pnpm only warns about a peer outside its range, and installs it. Apart from
 // doctor-checks.js because it takes the `semver` package, and commands that run with nothing installed load that module.
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import semver from 'semver'
+import { parse } from 'yaml'
 import { readJson } from '../app.js'
 import { printable } from './doctor-checks.js'
 
@@ -47,18 +49,48 @@ const word = (/** @type {string} */ value) =>
  * @returns {string}
  */
 export function updateCommand(root, app, name, range) {
+    // `pnpm add` rewrites package.json and installs what the override says all the same.
+    const override = overriddenIn(root, name)
+    if (override !== null)
+        return `an override in ${override} holds ${name}: raise it to ${range} or remove it, then pnpm install`
     const own = declaredSpec(app, name)
     const shared = own === null && app !== root ? declaredSpec(root, name) : null
-    if ((own ?? shared)?.startsWith('catalog:'))
-        return `set ${name} to ${range} in pnpm-workspace.yaml's catalog, then pnpm install`
-    const atRoot = app === root || shared !== null
-    const manifest = atRoot ? null : readJson(path.join(app, 'package.json'))
-    const target = atRoot
-        ? app === root
-            ? ''
-            : ' -w'
-        : ` --filter ${word(typeof manifest.name === 'string' ? manifest.name : `./${path.relative(root, app)}`)}`
+    const catalog = /^catalog:(.*)$/.exec(own ?? shared ?? '')?.[1]
+    if (catalog !== undefined) {
+        const named = catalog === '' || catalog === 'default' ? 'catalog' : `${printable(catalog)} catalog`
+        return `set ${name} to ${range} in pnpm-workspace.yaml's ${named}, then pnpm install`
+    }
+    // pnpm refuses an `add` in a workspace's root without -w.
+    let target = ' -w'
+    if (app !== root && shared === null) {
+        const manifest = readJson(path.join(app, 'package.json'))
+        target = ` --filter ${word(typeof manifest.name === 'string' ? manifest.name : `./${path.relative(root, app)}`)}`
+    }
     return `pnpm${target} add ${word(`${name}@${range}`)}`
+}
+
+/**
+ * The file whose `overrides` set the version of `name`, or null: pnpm-workspace.yaml's, or the root package.json's
+ * `pnpm.overrides`. A key is a package, with a version or a `parent>` before it.
+ * @param {string} root
+ * @param {string} name
+ * @returns {string | null}
+ */
+function overriddenIn(root, name) {
+    const holds = (/** @type {unknown} */ overrides) =>
+        Object.keys(typeof overrides === 'object' && overrides ? overrides : {}).some((key) => {
+            const last = key.slice(key.lastIndexOf('>') + 1)
+            return last === name || last.startsWith(`${name}@`)
+        })
+    const workspace = path.join(root, 'pnpm-workspace.yaml')
+    if (existsSync(workspace)) {
+        try {
+            if (holds(parse(readFileSync(workspace, 'utf8'))?.overrides)) return 'pnpm-workspace.yaml'
+        } catch {
+            // Doctor's workspace walk says what it cannot read of this file.
+        }
+    }
+    return holds(readJson(path.join(root, 'package.json')).pnpm?.overrides) ? 'package.json' : null
 }
 
 /**
@@ -91,18 +123,24 @@ export function peerRangeProblems({ root, app, kitVersion, ranges, found }) {
         }
         if (semver.satisfies(version, range)) continue
         const parts = range.split('||').map((part) => part.trim())
-        const below = semver.ltr(version, range)
-        const where = below ? 'below' : semver.gtr(version, range) ? 'above' : 'outside'
+        // Against the range's lowest version, not `semver.ltr`, which calls a later release's prerelease "less than" a
+        // caret range too (`18.5.0-beta.1` against `^18.4.0-beta.17`).
+        const lowest = semver.minVersion(range)
+        const below = lowest !== null && semver.lt(version, lowest)
+        // A prerelease whose numbers the range holds is one the range does not take, not one past its end.
+        const inside = !below && semver.satisfies(version, range, { includePrerelease: true })
+        const where = below ? 'below' : !inside && semver.gtr(version, range) ? 'above' : 'outside'
         const said = `${name} ${version} is ${where} ${range}, the range @sssb/kit ${kitVersion} declares`
         // Up to the range's lowest part from below it, to its newest from anywhere else.
         const target = /** @type {string} */ (below ? parts[0] : parts.at(-1))
         const command = updateCommand(root, app, name, target)
-        const moves = semver.minor(version) !== semver.minVersion(target)?.minor
+        const to = semver.minVersion(target)
+        const moves = semver.major(version) !== to?.major || semver.minor(version) !== to.minor
         const reset =
             name === PGLITE && moves
                 ? ', then delete .data/pglite: a world one pglite release wrote is not opened by another'
                 : ''
-        if (below || NEVER_ABOVE.has(name)) problems.push(`${said}: ${command}${reset}`)
+        if (below || (NEVER_ABOVE.has(name) && !inside)) problems.push(`${said}: ${command}${reset}`)
         else reports.push(`${said} (reported, not failed: SSSB has not tested it; to move back: ${command})`)
     }
     return { problems, reports }
