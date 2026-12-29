@@ -2,26 +2,26 @@ import { createHash, randomUUID } from 'node:crypto'
 import { ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
 import { type ExpressionBuilder, Kysely, sql } from 'kysely'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
-import { EMULATED_ARNS } from '../adapters/real/contract-data-api'
-import { CONTRACT_SSL, startContractServer, type ContractServer } from '../adapters/real/contract-postgres'
-import { createRealDb } from '../adapters/real/db'
-import { createRealDataApiDb } from '../adapters/real/db-data-api'
-import { dbPortFor } from '../adapters/real/db-port'
-import { statedTypes } from '../adapters/real/rds-data-casts'
-import type { RdsDataCommand } from '../adapters/real/rds-data-dialect'
-import { RdsDataEmulator } from '../adapters/real/rds-data-emulator'
-import type { DbPort } from '../ports/db'
-import { recordAuditEvent, recordAuditEventIn, recordAuditEventsIn } from './audit'
-import { recordJobStatus, submitJob } from './jobs'
-import { migrateToLatest } from './migrate'
-import { insertNotification } from './notifications'
-import { recordSighting } from './people-directory'
-import { findAndTouchLivePersonalToken, findDeadPersonalToken, insertPersonalToken } from './personal-tokens'
-import type { DB } from './schema'
-import { recordFailedSignIn, recordSessionSignIn } from './sign-ins'
-import { instantValue, integerValue, jsonTextValue, textValue, uuidValue } from './typed-value'
-import { createEndpoint, enqueueWebhookEvent, enqueueWebhookEventsIn } from './webhooks'
+import { openPglite, PGliteDialect } from '../fake/pglite-dialect'
+import { EMULATED_ARNS } from './contract-data-api'
+import { CONTRACT_SSL, startContractServer, type ContractServer } from './contract-postgres'
+import { createRealDb } from './db'
+import { createRealDataApiDb } from './db-data-api'
+import { dbPortFor } from './db-port'
+import { statedTypes } from './rds-data-casts'
+import type { RdsDataCommand } from './rds-data-dialect'
+import { RdsDataEmulator } from './rds-data-emulator'
+import type { DbPort } from '../../ports/db'
+import { recordAuditEvent, recordAuditEventIn, recordAuditEventsIn } from '../../db/audit'
+import { recordJobStatus, submitJob } from '../../db/jobs'
+import { migrateToLatest } from '../../db/migrate'
+import { insertNotification } from '../../db/notifications'
+import { recordSighting } from '../../db/people-directory'
+import { findAndTouchLivePersonalToken, findDeadPersonalToken, insertPersonalToken } from '../../db/personal-tokens'
+import type { DB } from '../../db/schema'
+import { recordFailedSignIn, recordSessionSignIn } from '../../db/sign-ins'
+import { instantValue, integerValue, jsonTextValue, textValue, uuidValue } from '../../db/typed-value'
+import { createEndpoint, enqueueWebhookEvent, enqueueWebhookEventsIn } from '../../db/webhooks'
 
 /**
  * WHAT THE KIT'S OWN WRITES STORE, on every engine: the simulated database's, `pg` and the RDS Data API driver (its
@@ -29,7 +29,7 @@ import { createEndpoint, enqueueWebhookEvent, enqueueWebhookEventsIn } from './w
  * alone.
  *
  * And THAT THEIR CASTS ARE THE COLUMNS' OWN TYPES (safeinsights/sssb#1369): the writes that ride in an app's own changes
- * cast every value (./typed-value.ts), and a cast to another type may convert one without a word. So each statement is
+ * cast every value (../../db/typed-value.ts), and a cast to another type may convert one without a word. So each statement is
  * put to Postgres again without its casts, and what it infers must be what they say.
  */
 

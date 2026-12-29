@@ -373,8 +373,8 @@ async function startRetry(
 
 /**
  * Lists a team's jobs newest-first, each with its full timeline embedded (two read-only queries, the second for the
- * jobs the first found: a change that commits between them shows in the timeline alone, as it could in one transaction). `requestedOnly` keeps the jobs a person asked for (submitted with `requestedBy`, and their retries),
- * filtered before `limit` counts, so a schedule's runs never push them out. Org-filtered — the team collaboration boundary, an app-level WHERE on top of the
+ * jobs the first found: a change that commits between them shows in the timeline alone, as it could in one transaction).
+ * `requestedOnly` keeps the jobs a person asked for (submitted with `requestedBy`, and their retries), filtered before `limit` counts, so a schedule's runs never push them out. Org-filtered — the team collaboration boundary, an app-level WHERE on top of the
  * tenant RLS scope (the same shape an app’s own list route has).
  */
 export async function listJobs(

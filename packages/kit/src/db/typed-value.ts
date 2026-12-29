@@ -7,7 +7,7 @@ import type { ExpressionBuilder, ExpressionWrapper } from 'kysely'
  * RDS Data API the driver otherwise asks Postgres for a statement's parameter types the first time a server sends it, one
  * call more (safeinsights/sssb#1230); on `pg` and pglite it is the type Postgres would infer. The type must be the
  * column's own, or the comparison is another one, and a written value may be converted without a word:
- * ./kit-writes.contract.test.ts asks Postgres what each should be.
+ * ../adapters/real/kit-writes.contract.test.ts asks Postgres what each should be.
  *
  * `eb` is the expression builder Kysely hands the query's own callback, `where((eb) => …)`. This module takes Kysely's
  * types alone, and so must the lookups that use it: an abilities seam may import one, and the static demo bundles that
@@ -39,8 +39,8 @@ export const booleanValue = <DB, TB extends keyof DB>(
 ): ExpressionWrapper<DB, TB, boolean> => eb.cast<boolean>(eb.val(value), 'boolean')
 
 /**
- * A value the driver itself writes as JSON text: an object, a number, or a string that is JSON text already; a null is SQL's. Never an
- * array, which the drivers write as a Postgres one: `family.json` (./family.ts) encodes a value of any shape.
+ * A value the driver itself writes as JSON text: an object, a number, or a string that is JSON text already; a null is
+ * SQL's. Never an array, which the drivers write as a Postgres one: `family.json` (./family.ts) encodes a value of any shape.
  */
 export const jsonTextValue = <DB, TB extends keyof DB, V>(
     eb: ExpressionBuilder<DB, TB>,
