@@ -1270,7 +1270,7 @@ export const personalDataCheck: CheckImpl = (() => {
                 if (typeof policy.selfExport !== 'boolean') {
                     problems.push(`policy.selfExport is ${JSON.stringify(policy.selfExport)}, not true or false`)
                 }
-                for (const hook of ['precheck', 'erase', 'export'] as const) {
+                for (const hook of ['precheck', 'lock', 'erase', 'export'] as const) {
                     const value: unknown = personalData[hook]
                     if (value !== undefined && typeof value !== 'function') problems.push(`${hook} is not a function`)
                 }

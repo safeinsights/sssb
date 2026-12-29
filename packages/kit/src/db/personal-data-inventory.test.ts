@@ -1,5 +1,5 @@
 import { personalData } from '@sssb/app-config/personal-data'
-import { Kysely, sql, type Transaction } from 'kysely'
+import { Kysely, type KyselyPlugin, sql, type Transaction } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import type { AppPersonalData } from '../core/personal-data'
@@ -368,6 +368,34 @@ describe('eraseInventoryTables', () => {
         expect(seen).toEqual([input.userId, 'app_user'])
     })
 
+    it('without a lock hook, sends what it sent before there was one', async () => {
+        const input = person()
+        await running(harbor, input)
+        const dockets = { ...personalData, tables: personalData.tables.filter((entry) => entry.table === 'dockets') }
+        const sent = async (...lock: [((trx: Transaction<DB>) => Promise<unknown>)?]) => {
+            const kinds: string[] = []
+            const recorder: KyselyPlugin = {
+                transformQuery: ({ node }) => {
+                    kinds.push(node.kind)
+                    return node
+                },
+                transformResult: ({ result }) => Promise.resolve(result),
+            }
+            const watched: DbPort = {
+                ...port,
+                withTenant: (tenant, fn) => port.withTenant(tenant, (trx) => fn(trx.withPlugin(recorder))),
+            }
+            await eraseInventoryTables(watched, harbor, input, dockets, ...lock)
+            return kinds
+        }
+        expect(await sent()).toEqual(['SelectQueryNode', 'UpdateQueryNode'])
+        expect(await sent((trx) => sql`SELECT 1`.execute(trx))).toEqual([
+            'SelectQueryNode',
+            'RawNode',
+            'UpdateQueryNode',
+        ])
+    })
+
     it('calls no lock hook where every entry has a generated eraser: there is no transaction to lock in', async () => {
         const input = person()
         await running(harbor, input)
@@ -380,6 +408,11 @@ describe('eraseInventoryTables', () => {
         ['an UPDATE', (trx: Transaction<DB>) => trx.updateTable('dockets').set({ label: 'x' }).execute()],
         ['a raw DELETE', (trx: Transaction<DB>) => sql`DELETE FROM dockets`.execute(trx)],
         ['a role change', (trx: Transaction<DB>) => sql`RESET ROLE`.execute(trx)],
+        ['a write behind a comment', (trx: Transaction<DB>) => sql`/* tidy */ DELETE FROM dockets`.execute(trx)],
+        [
+            'an explained write',
+            (trx: Transaction<DB>) => sql`EXPLAIN ANALYZE UPDATE dockets SET label = 'x'`.execute(trx),
+        ],
         ['a setting', (trx: Transaction<DB>) => sql`SELECT set_config('role', 'none', true)`.execute(trx)],
     ])('refuses %s in the lock hook, and changes nothing', async (_, statement) => {
         const input = person()

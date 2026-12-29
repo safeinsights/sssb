@@ -19,16 +19,22 @@ called in that transaction before the first table.
   after five seconds on both drivers: the outer transaction waits in the server's own code, where Postgres sees no cycle.
   An app can still reach a port it put in `appContext`; the simulated database refuses that, and the guide warns of it.
 - **Lock only, held to it as far as costs nothing.** Its `trx` refuses a statement that opens as anything but a read
-  (`locksOnly`, the check read-only tenant work already makes, in words of its own), which also stops a `RESET ROLE` or a
-  `set_config` from leaving the tenant's scope by accident. A read-only transaction cannot hold it, since Postgres refuses `FOR
-UPDATE` in one. A write inside a `WITH` gets through: catching it takes a question to the database on every run, for a
-  mistake the contract already names.
+  (`locksOnly`, the check read-only tenant work already makes, a little stricter), a `RESET ROLE` and a plain
+  `set_config` among them. A read-only transaction cannot hold it, since Postgres refuses `FOR
+UPDATE` in one. A write inside a `WITH`, or a `set_config` further into a statement, gets through. Asking the
+  database after the hook would catch them, at one more call on every run, for a statement nobody writes by accident; an
+  app's SQL is trusted as its own code everywhere else too. A hook that did move the tenant could make the tables' statements match nothing,
+  never another tenant's rows, since each names its tenant.
+- **`forNoKeyUpdate()`, not `forUpdate()`, for a row the erasure keeps.** That is the lock its own `UPDATE` takes. The first
+  draft said `forUpdate()`, which conflicts with the lock an insert takes on the row it references. A review found it, and it was measured on
+  real Postgres: an insert of two children, and an erasure it had never made wait, deadlocked once the hook locked `FOR UPDATE`. With
+  `FOR NO KEY UPDATE` neither waited, and the app's own change still took its turn.
 - **On every run that erases the tables,** the settle pass and a replay after a restore included, since each changes them.
 - **A step code of its own, `step-4.lock`,** so an operator can tell a hook that fails from a table that does.
 - **No limit of its own on the wait.** The hook waits as the erasure's own statements do. A hook that would rather fail
   than wait uses `.noWait()`.
-- **Generated erasers stay outside.** Each runs in a transaction of its own over one table, so they hold no lock on
-  another. An app that asked for the hook needs none of them ordered.
+- **Generated erasers stay outside.** Each runs in a transaction of its own over one table, so none waits while it holds
+  another table's rows. A change that locks several rows of one such table can still meet it; `app_user` rarely may.
 
 What it does not cover: a row that comes to name the person after the hook has looked is met in the table's own
 statement, unlocked until then.

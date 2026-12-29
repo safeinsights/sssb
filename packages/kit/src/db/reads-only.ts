@@ -36,39 +36,44 @@ function openingText(node: RootOperationNode): string {
 }
 
 /** Thrown for a statement of a personal-data `lock` hook's that is not a read. */
-export class NotALockError extends Error {
+class NotALockError extends Error {
     constructor(what: string) {
-        super(`SSSB personal data: the \`lock\` hook ran ${what}: it may only read and lock rows (\`forUpdate()\`)`)
+        super(
+            `SSSB personal data: the \`lock\` hook ran ${what}: it may only read and lock rows (\`forNoKeyUpdate()\`)`,
+        )
         this.name = 'NotALockError'
     }
 }
 
-/** Refuses what does not open as a read, with the error `refusal` makes of what it was. */
-const readsPlugin = (refusal: (what: string) => Error): KyselyPlugin => ({
+/** Refuses what does not open as a read, with the error `refusal` makes of what it was. `backed`: the database refuses the rest. */
+const readsPlugin = (refusal: (what: string) => Error, { backed }: { backed: boolean }): KyselyPlugin => ({
     transformQuery({ node }) {
         if (node.kind === 'SelectQueryNode') return node
         if (node.kind !== 'RawNode') throw refusal(`a ${node.kind.replace(/(?:Query)?Node$/, '')}`)
         const text = openingText(node)
         const keyword = /^[\s(]*([a-z]+)/i.exec(text)?.[1]?.toLowerCase()
         if (keyword !== undefined && !READS.has(keyword)) throw refusal(`\`${keyword.toUpperCase()}\``)
+        if (!backed && keyword === undefined) throw refusal('a statement that opens with no keyword, a comment say')
+        if (!backed && keyword === 'explain') throw refusal('`EXPLAIN`, which may run what it explains')
         // A `SET LOCAL` by another name: a policy that reads it would find it on one engine and not on another.
         if (/^[\s(]*select\s+(?:all\s+)?(?:pg_catalog\.)?set_config\s*\(/i.test(text)) {
-            throw refusal('`set_config`, which no later statement of it would see')
+            throw refusal(backed ? '`set_config`, which no later statement of it would see' : '`set_config`')
         }
         return node
     },
     transformResult: ({ result }) => Promise.resolve(result),
 })
 
-const readOnlyWork = readsPlugin((what) => new NotAReadError(what))
-const lockHook = readsPlugin((what) => new NotALockError(what))
+const readOnlyWork = readsPlugin((what) => new NotAReadError(what), { backed: true })
+const lockHook = readsPlugin((what) => new NotALockError(what), { backed: false })
 
 /** `trx`, refusing what is not a read. */
 export const readsOnly = (trx: Transaction<DB>): Transaction<DB> => trx.withPlugin(readOnlyWork)
 
 /**
  * `trx` for a personal-data `lock` hook (`PersonalDataLockContext`): refuses the same statements in words of its own. Its
- * transaction is not read-only, since Postgres refuses a row lock in one that is, so nothing stands behind this: a write
- * inside a `WITH`, or an already compiled statement, runs.
+ * transaction is not read-only, since Postgres refuses a row lock in one that is, so nothing stands behind this. So it
+ * also refuses an `EXPLAIN` and a statement it cannot read the opening of. A write inside a `WITH`, a `set_config` that
+ * does not open its statement, or an already compiled statement still runs.
  */
 export const locksOnly = (trx: Transaction<DB>): Transaction<DB> => trx.withPlugin(lockHook)

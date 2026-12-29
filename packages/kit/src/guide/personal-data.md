@@ -40,7 +40,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   can deadlock, and Postgres aborts one of them (`40P01`): the erasure, which is tried again, or the person's request,
   which is not. `lock` runs first in the transaction that erases every entry without `eraser: 'generated'`, on every
   run, the settle pass included. Take there the locks your change takes, in its order, a parent before its children
-  where that is how you do it:
+  where that is how it does it:
 
     ```ts
     // The change locks the person's items newest first, so this does too.
@@ -51,22 +51,30 @@ Read this before adding a table, a column that names a person, storage objects, 
             .where('created_by_user_id', '=', subject.userId)
             .orderBy('created_at', 'desc')
             .orderBy('id', 'desc')
-            .forUpdate()
+            .forNoKeyUpdate()
             .execute(),
     ```
 
+    - Lock every row the erasure will write: each that any `match` column of the entry names the person in, an `email`
+      one by `subject.emails` (lower-case: compare `lower(column)`), and what a trigger or a cascade of the entry writes. It
+      meets a row you leave out in its own order. A row that comes to name the person after the hook has looked is not covered.
+    - Lock a row no more strongly than the erasure does: `forNoKeyUpdate()` for an entry with `rows: 'keep'`, and for a
+      parent it does not write; `forUpdate()` only for `rows: 'delete'`.
+      `forUpdate()` also stops every insert that references the row, until the erasure's transaction ends, and can deadlock with one
+      that never did before.
     - It locks only. Its `trx` refuses a statement that opens as anything but a read, but not a write inside a `WITH`.
-      `app_user` needs an UPDATE on the table (one column's is enough) for `forUpdate()`, so a table it may only delete from
-      cannot be locked here. It is handed no `db`: a second `withTenant`, through a port of `context.app` say, can wait for ever on
-      a row this one locked.
-    - Let an error out. The step then fails as `step-4.lock`, nothing is changed, and it is tried again. One you catch
-      (a `.noWait()` that found the row locked) has already aborted the transaction, so the first table's statement fails
-      instead (`step-4.inventory`), which says nothing of the cause.
+      `app_user` needs an UPDATE on the table (one column's is enough) to lock a row, so a table it may only delete from
+      cannot be locked here. It is handed no `db`: a second `withTenant`, through a port of `context.app` say, can wait on a
+      row this one locked until the server cuts it off.
+    - Let an error out. The step then fails as `step-4.lock`, nothing is changed, and it is tried again. If you catch one,
+      either the transaction is already aborted, and the first table's statement fails instead (`step-4.inventory`, which
+      says nothing of the cause), or the statement was never sent, and the erasure goes on without your locks.
     - Its locks are held until every such table is erased, and it waits for a lock as long as the erasure's own statements
-      would: the server's time limit, or 45 seconds a statement on the RDS Data API. `.noWait()` fails at once instead.
-    - It does not reach an entry with a generated eraser, each in a transaction of its own, nor a row that comes to name
-      the person after it has looked. The static demo never calls it. Only a test on real Postgres (`pnpm test:contract`)
-      shows the deadlock, or that your order is right: the simulated database never overlaps two transactions.
+      would: the server's time limit, or 45 seconds a statement on the RDS Data API. `.noWait()` fails the step at once
+      instead, and counts as any failure does towards the operators' notice of a stuck erasure.
+    - It does not reach an entry with a generated eraser, each in a transaction of its own. The static demo never calls
+      it. Only a test on real Postgres (`pnpm test:contract`) shows the deadlock, or that your order is right: the
+      simulated database never overlaps two transactions.
     - Where a change may safely run twice, running it again when it fails with `40P01` is the other answer: it needs no
       order, and covers two changes of your own as well.
 

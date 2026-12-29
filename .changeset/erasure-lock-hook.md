@@ -24,7 +24,7 @@ lock: ({ subject, trx }) =>
         .where('created_by_user_id', '=', subject.userId)
         .orderBy('created_at', 'desc')
         .orderBy('id', 'desc')
-        .forUpdate()
+        .forNoKeyUpdate()
         .execute(),
 ```
 

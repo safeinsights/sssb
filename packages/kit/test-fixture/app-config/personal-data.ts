@@ -54,7 +54,7 @@ export const personalData: AppPersonalData = {
             .where('created_by_user_id', '=', subject.userId)
             .orderBy('created_at', 'desc')
             .orderBy('id', 'desc')
-            .forUpdate()
+            .forNoKeyUpdate()
             .execute(),
     erase: () => Promise.resolve('done'),
 }
