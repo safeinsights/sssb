@@ -134,6 +134,7 @@ const kitPglite05Project = {
             'packages/kit/src/adapters/fake/pglite-engine.test.ts',
             'packages/kit/src/adapters/fake/pglite-template.test.ts',
             'packages/kit/src/adapters/fake/fake-adapters.test.ts',
+            'packages/kit/src/adapters/fake/open-transaction.test.ts',
             'packages/kit/src/db/migrate.test.ts',
             'packages/kit/src/db/rls-coverage.test.ts',
             'packages/kit/src/db/audit-in-transaction.test.ts',

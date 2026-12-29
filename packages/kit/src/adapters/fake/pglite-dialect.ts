@@ -14,6 +14,7 @@ import {
     type QueryResult,
     type TransactionSettings,
 } from 'kysely'
+import { warnOpenTransaction } from '../open-transaction'
 import { pgliteTemplate } from './pglite-template'
 
 /**
@@ -311,8 +312,21 @@ class PGliteDriver implements Driver {
         }
     }
 
-    async releaseConnection(): Promise<void> {
-        this.#release()
+    /**
+     * Rolls back a transaction still open when its connection comes back (../open-transaction.ts says how one is), before
+     * the next caller, who would otherwise run inside it. Whether one is open is what Postgres said with its last answer.
+     * It never throws: Kysely releases in a `finally`, where an error would replace the work's own.
+     */
+    async releaseConnection(connection: DatabaseConnection): Promise<void> {
+        try {
+            if (!(connection as PGliteConnection).inTransaction()) return
+            await this.rollbackTransaction(connection)
+            warnOpenTransaction('the transaction was rolled back')
+        } catch (error) {
+            warnOpenTransaction(`its rollback was sent, and failed (${String(error)})`)
+        } finally {
+            this.#release()
+        }
     }
 
     async beginTransaction(connection: DatabaseConnection, settings: TransactionSettings): Promise<void> {
@@ -340,6 +354,10 @@ class PGliteConnection implements DatabaseConnection {
 
     constructor(client: PGlite) {
         this.client = client
+    }
+
+    inTransaction(): boolean {
+        return this.client.isInTransaction()
     }
 
     async executeQuery<R>(compiledQuery: CompiledQuery): Promise<QueryResult<R>> {

@@ -33,3 +33,13 @@ row was kept. `?query_timeout=0` failed every query, since `pg` reads the text `
   `pg` sends either to Postgres when it connects, and both ended the statement and left the connection usable. The plain
   one needs no escaping.
 - Neither `SssbApp`, the Migrator nor any document of SSSB's writes a `query_timeout`. Only a URL somebody wrote can hold one.
+
+## The simulated database ends a transaction left open (safeinsights/sssb#1309)
+
+It has one connection, so a transaction Kysely left open was the one the next query ran in, as `app_user` and in its
+tenant. `packages/kit/src/adapters/fake/pglite-dialect.ts` now rolls it back when the connection is released, before the
+next caller takes it, and warns as both real transports do. The warning moved to
+`packages/kit/src/adapters/open-transaction.ts`, since a fake never imports `adapters/real`.
+
+Whether one is open is what pglite reports from Postgres's last answer (`isInTransaction()`), as the `pg` transport reads
+it, so a `begin` sent as SQL text is seen too. The test runs on both pglite majors the kit takes.

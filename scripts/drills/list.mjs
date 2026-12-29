@@ -176,6 +176,14 @@ export const DRILLS = [
         fails: 'refuses nobody while connections change hands',
     },
     {
+        id: 'simulated-open-transaction-ended',
+        file: 'packages/kit/src/adapters/fake/pglite-dialect.ts',
+        take: 'if (!(connection as PGliteConnection).inTransaction()) return',
+        leave: 'return',
+        ...unit('packages/kit/src/adapters/fake/open-transaction.test.ts'),
+        fails: 'is rolled back before the next query, which runs outside it',
+    },
+    {
         id: 'data-api-open-transaction-ended',
         file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
         take: 'if (!asConnection(connection).transactionId) return',
