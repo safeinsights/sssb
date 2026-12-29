@@ -51,7 +51,7 @@ function stepShowing(what: 'showEmail' | 'showActor' | 'switchTo'): number {
 async function start(page: Page, locale: string) {
     await page.goto(indexUrl)
     await page.getByTestId('simulator-pill').click()
-    if (locale !== 'en') await page.getByTestId('simulator-locale').getByText(locale, { exact: true }).click()
+    if (locale !== 'en') await page.getByTestId(`simulator-locale-${locale}`).click()
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId('tour-fast').click()
     await page.getByTestId('tour-problems').setChecked(true)

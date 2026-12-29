@@ -37,6 +37,18 @@ const fakeNotifyDeps = () => ({
 })
 
 /**
+ * Says that a handler's notice failed, and why. A notice never fails its job, so without this line a job that told
+ * no one looks like one that had no one to tell. A unit test meets it first: the fan-out's deferred sends load the adapter
+ * registry, which `server-only` keeps out of Vitest.
+ */
+function warnNoticeFailed({ kind, cause }: { kind: string; cause: unknown }): void {
+    const message = (cause instanceof Error ? cause.message : String(cause)).replace(/\s+/g, ' ').slice(0, 200)
+    console.warn(
+        `SSSB jobs (simulated): a job's "${kind}" notice failed: ${message}. In a unit test, run the handler through runFanOut (@sssb/kit/testing), which hands back what it tells.`,
+    )
+}
+
+/**
  * A simulated job handler's `ctx.notify` (safeinsights/sssb#851), over the world's deps. The fan-out is imported when a
  * handler first notifies, as `notifyTerminal` imports it below.
  */
@@ -44,17 +56,19 @@ const fakeJobNotifier: JobNotifier = {
     async member(input) {
         try {
             const { notifyMember } = await import('../../server-lib/notify')
-            return await notifyMember(fakeNotifyDeps(), input)
-        } catch {
+            return await notifyMember({ ...fakeNotifyDeps(), noticeFailed: warnNoticeFailed }, input)
+        } catch (cause) {
             // Never load-bearing for the job, as `notifyMember` itself is not: the notice was not delivered.
+            warnNoticeFailed({ kind: input.kind, cause })
             return false
         }
     },
     async admins(input) {
         try {
             const { notifyAdmins } = await import('../../server-lib/notify')
-            return await notifyAdmins(fakeNotifyDeps(), input)
-        } catch {
+            return await notifyAdmins({ ...fakeNotifyDeps(), noticeFailed: warnNoticeFailed }, input)
+        } catch (cause) {
+            warnNoticeFailed({ kind: input.kind, cause })
             return 0
         }
     },

@@ -78,7 +78,7 @@ export const closeIdleTicketsHandler: JobHandler = async (_payload, ctx) => {
         }
     } finally {
         // Told what was closed even where a later batch failed, since the next run cannot count it. `admins` tells the
-        // admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
+        // admins and the staff. For the admins alone, add `role: 'admin'`.
         if (closed > 0) {
             await ctx.notify?.admins({
                 members,

@@ -205,6 +205,9 @@ describe('sssb remove-items', () => {
         ])
         expect(read(app, 'src/app-config/abilities.ts')).toContain('export type AppSubjectType = never')
         expect(out).toContain('The database half stayed')
+        // What it took that nothing else proves, and it is gone.
+        expect(out).toContain("one tenant cannot see another's rows went with it (tests/e2e/items.spec.ts)")
+        expect(existsSync(path.join(app, 'tests/e2e/items.spec.ts'))).toBe(false)
     })
 
     it('takes the whole slice out with --drop-migrations, leaving the empty registrations', () => {

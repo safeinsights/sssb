@@ -287,6 +287,33 @@ describe('notifyMember answers what was delivered', () => {
         expect(await rowsOfKind('personal-data.erasure-held', recipient.id)).toEqual([])
     })
 
+    test.each([
+        [undefined, ['admin-r', 'staff-r']],
+        ['admin' as const, ['admin-r']],
+        ['staff' as const, ['staff-r']],
+    ])('notifyAdmins with role %s tells %j', async (role, told) => {
+        const { notifyAdmins } = await import('./notify')
+        const deps = await makeTestDeps()
+        const { tenantId, orgId } = await primaryOrgIds()
+        const team = [
+            member('admin-r', 'admin', 'active'),
+            member('staff-r', 'staff', 'active'),
+            member('member-r', 'member', 'active'),
+        ]
+        const before = await Promise.all(team.map(async ({ id }) => (await rowsOfKind('docket.flagged', id)).length))
+        const reached = await notifyAdmins(deps, {
+            members: team,
+            tenantId,
+            orgId,
+            kind: 'docket.flagged',
+            payload: { docketId: 'role', label: 'l', orgName: 'x' },
+            role,
+        })
+        expect(reached).toBe(told.length)
+        const after = await Promise.all(team.map(async ({ id }) => (await rowsOfKind('docket.flagged', id)).length))
+        expect(team.filter((_, i) => after[i]! > before[i]!).map(({ id }) => id)).toEqual(told)
+    })
+
     test('notifyAdmins counts only the admins reached', async () => {
         const { notifyAdmins } = await import('./notify')
         const deps = await makeTestDeps()
