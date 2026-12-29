@@ -50,7 +50,12 @@ const run = (query: ReturnType<typeof sql>) => query.execute(observer)
 
 beforeAll(async () => {
     server = await startContractServer('sssb-copy-size')
-    await server.recreateDatabase(DATABASE)
+    // In UTF-8, as a deployment's is: the contract server takes its databases' encoding from the machine, and one without
+    // a locale gives SQL_ASCII, where Postgres cuts and measures text by bytes and knows no characters.
+    const admin = server.connectAsSuperuser(server.maintenanceDatabase)
+    await sql`DROP DATABASE IF EXISTS ${sql.id(DATABASE)} WITH (FORCE)`.execute(admin)
+    await sql`CREATE DATABASE ${sql.id(DATABASE)} TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C'`.execute(admin)
+    await admin.destroy()
     pg = createRealDb(server.urlFor(DATABASE), CONTRACT_SSL)
     await pg.migrateToLatest()
     observer = server.connectAsSuperuser(DATABASE)
