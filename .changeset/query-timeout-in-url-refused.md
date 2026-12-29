@@ -26,6 +26,7 @@ aws lambda get-function-configuration --function-name <server function> \
 
 If it prints one, take the parameter out, or put `statement_timeout` in its place, in milliseconds
 (`?statement_timeout=30000`): Postgres itself then ends a statement that runs longer. `pg` sends it as it connects, which a pooler in between may refuse:
-there, set it on the login instead (`ALTER ROLE … SET statement_timeout`). `query_timeout=0` is refused too; an
+there, set it on the server's login instead (`ALTER ROLE … SET statement_timeout`), unless your migrations use the same
+login, whose long statements it would end too. Where they do, leave the timeout out. `query_timeout=0` is refused too; an
 empty `query_timeout=`, which `pg` ignores, is not. A deployment on the RDS Data API has no `DATABASE_URL`, and nothing
 to do.

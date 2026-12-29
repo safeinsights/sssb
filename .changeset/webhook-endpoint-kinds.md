@@ -42,10 +42,12 @@ refused; without it the card is as it was:
 />
 ```
 
-Keep that last line. The request replaces the whole list, and the card works from the `endpoints` it is given: with an old
+Keep that last line, and let it throw nothing when the list cannot be read, or the card says that a change which was made
+failed. The request replaces the whole list, and the card works from the `endpoints` it is given: with an old
 list there, the next change takes away what this one added. `useWebhookEndpoints` also reads the list just before it
 sends, so that a kind somebody else has added stays.
 
-A static demo that renders the card on a page of its own passes `world.changeEndpointKinds`. A route of your own calls
+A static demo that renders the card on a page of its own passes
+`onChangeEventKinds={async (id, kinds) => world.changeEndpointKinds(id, kinds)}`. A route of your own calls
 `updateEndpoint` (`@sssb/kit/db/webhooks`). If you added an event kind in an earlier release, the
 endpoints registered before it still do not take it: tell the teams that have one.
