@@ -846,9 +846,11 @@ process.exit(run.status ?? 1)
                     [
                         "const { test } = require('@playwright/test')",
                         "const { appendFileSync } = require('node:fs')",
+                        // `ran`, which the spec finds from its own directory.
+                        "const ran = require('node:path').join(__dirname, '../ran.log')",
                         ...titles.map(
                             (title) =>
-                                `test('${title}', () => appendFileSync(${JSON.stringify(ran)}, test.info().project.name + ' ${title}\\n'))`,
+                                `test('${title}', () => appendFileSync(ran, test.info().project.name + ' ${title}\\n'))`,
                         ),
                     ].join('\n'),
                 )
