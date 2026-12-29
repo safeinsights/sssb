@@ -1598,7 +1598,10 @@ describe('an export that cannot finish in a tick ends', () => {
             now.mockRestore()
             expect(late).toMatchObject({ outcome: 'failed', code: 'export.timeout' })
             expect(said()).toEqual([
-                expect.stringMatching(/ failed at export\.timeout, reading `[a-z_]+` \(Error\); run 2 of 5$/),
+                // One of the first few tables, not the last.
+                expect.stringMatching(
+                    / failed at export\.timeout, reading `(organizations|notifications|notification_prefs|agreement_acceptances|audit_events|jobs)` \(Error\); run 2 of 5$/,
+                ),
             ])
 
             warn.mockClear()

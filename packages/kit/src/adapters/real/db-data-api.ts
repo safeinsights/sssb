@@ -4,7 +4,7 @@ import { migrateToLatest } from '../../db/migrate'
 import type { DB } from '../../db/schema'
 import { transactionKeepingWorkError } from '../../db/with-tenant'
 import type { DbPort } from '../../ports/db'
-import { dbPortFor } from './db-port'
+import { DATA_API_MAX_ANSWER_BYTES, dbPortFor } from './db-port'
 import { tenantReads } from './rds-data-tenant-read'
 import { lockMigrations, RdsDataDialect, type RdsDataClientLike } from './rds-data-dialect'
 
@@ -52,6 +52,7 @@ export function createRealDataApiDb(config: DataApiDbConfig): DbPort {
     const port = dbPortFor(db)
     return {
         ...port,
+        maxAnswerBytes: DATA_API_MAX_ANSWER_BYTES,
         async withTenant(tenantId, fn, work) {
             return work?.readOnly === true
                 ? fn(tenantReads(db, dialect, tenantId))

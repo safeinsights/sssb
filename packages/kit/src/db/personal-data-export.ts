@@ -2,16 +2,16 @@ import type { SelectQueryBuilder } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { exportRow, type FrameworkExportSection } from '../core/personal-data-copy'
 import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestKind } from './personal-data'
-import { tenantTeamsIn } from './personal-data-lookups'
 import { type Reading, readEveryRow } from './rows-in-pages'
 import type { DB } from './schema'
 
 /**
  * The FRAMEWORK's part of a person's copy of their data (safeinsights/sssb#101, ADR-0016 decision 6): what the
  * framework's own tables hold about them, read as `app_user` inside ONE `withTenant`, each statement filtering
- * `tenant_id` explicitly as well as through the policies. Every table is read in pages, so the copy is complete however
- * much the person has (./rows-in-pages.ts says what the pages guarantee; no two tables are read at one moment). Internal:
- * the request service (`@sssb/kit/server-lib/personal-data`) is the only caller.
+ * `tenant_id` explicitly as well as through the policies. Each table is read whole, in one statement or, where an answer
+ * has a limit, in as many as it takes (./rows-in-pages.ts), so the copy is complete however much the person has. No two
+ * tables are read at one moment: at READ COMMITTED each statement sees what has been committed by then. Internal: the
+ * request service (`@sssb/kit/server-lib/personal-data`) is the only caller.
  *
  * EXPLICIT COLUMNS ONLY, and never a secret: no webhook endpoint's `secret`, no service key, no credential's id, no
  * token. What is left out, and why:
@@ -42,8 +42,6 @@ export interface FrameworkExport {
     /** The tenant's teams, by id: what a row's `org_id` is filed under. */
     teams: Map<string, { slug: string; name: string }>
 }
-
-const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
 /** An instant as an ISO-8601 string (pglite and `pg` give a Date; the Data API driver a string). */
 const iso = (value: unknown): string | null =>
@@ -83,12 +81,12 @@ export async function readFrameworkExport(
     const { userId } = person
     const emails = [...new Set(person.emails.map((address) => address.toLowerCase()))]
     return db.withTenant(tenantId, async (trx) => {
-        /** Every row of `query`, a query of `table`'s that selects `columns`, the oldest first by `orderBy`, then by id. */
+        /** Every row of `query`, a query of `table`'s that selects `columns`, ordered by `orderBy`, then by id. */
         const every = <TB extends keyof DB, O>(
             table: string,
             columns: readonly (keyof O & string)[],
             query: () => SelectQueryBuilder<DB, TB, O>,
-            orderBy?: string,
+            orderBy: readonly string[],
         ) =>
             readEveryRow(
                 {
@@ -96,13 +94,19 @@ export async function readFrameworkExport(
                     trx,
                     query,
                     columns,
-                    key: `${table}.id`,
-                    ...(orderBy && { orderBy: `${table}.${orderBy}` }),
+                    key: { column: `${table}.id`, type: 'uuid' },
+                    orderBy: orderBy.map((column) => `${table}.${column}`),
                 },
+                db.maxAnswerBytes,
                 reading,
             ) as Promise<O[]>
 
-        const orgs = await tenantTeamsIn(trx, tenantId, reading)
+        const orgs = await every(
+            'organizations',
+            ['id', 'slug', 'name'],
+            () => trx.selectFrom('organizations').select(['id', 'slug', 'name']).where('tenant_id', '=', tenantId),
+            ['slug'],
+        )
         // Never `payload`: a notice's values name other people (who invited them, whose ticket), and the person has the
         // notice itself. Nor its id, which tells them nothing.
         const notifications = await every(
@@ -114,17 +118,19 @@ export async function readFrameworkExport(
                     .select(['org_id', 'kind', 'read_at', 'created_at'])
                     .where('tenant_id', '=', tenantId)
                     .where('recipient_user_id', '=', userId),
-            'created_at',
+            ['created_at', 'id'],
         )
-        const prefs = (
-            await every('notification_prefs', ['org_id', 'kind', 'channel', 'enabled', 'updated_at'], () =>
+        const prefs = await every(
+            'notification_prefs',
+            ['org_id', 'kind', 'channel', 'enabled', 'updated_at'],
+            () =>
                 trx
                     .selectFrom('notification_prefs')
                     .select(['org_id', 'kind', 'channel', 'enabled', 'updated_at'])
                     .where('tenant_id', '=', tenantId)
                     .where('user_id', '=', userId),
-            )
-        ).sort((a, b) => byText(a.kind, b.kind) || byText(a.channel, b.channel))
+            ['kind', 'channel'],
+        )
         const acceptances = await every(
             'agreement_acceptances',
             ['kind', 'title', 'version', 'accepted_at', 'metadata'],
@@ -141,7 +147,7 @@ export async function readFrameworkExport(
                     ])
                     .where('agreement_acceptances.tenant_id', '=', tenantId)
                     .where('agreement_acceptances.user_id', '=', userId),
-            'accepted_at',
+            ['accepted_at', 'id'],
         )
         // Never `subject_id`: the id of what they acted on, often another person (an invitee, a member removed).
         const activity = await every(
@@ -153,7 +159,7 @@ export async function readFrameworkExport(
                     .select(['org_id', 'action', 'subject_type', 'credential_kind', 'at'])
                     .where('tenant_id', '=', tenantId)
                     .where('actor_user_id', '=', userId),
-            'at',
+            ['at', 'id'],
         )
         const jobs = await every(
             'jobs',
@@ -164,7 +170,7 @@ export async function readFrameworkExport(
                     .select(['id', 'org_id', 'kind', 'status', 'attempt', 'created_at', 'updated_at'])
                     .where('tenant_id', '=', tenantId)
                     .where('requested_by', '=', userId),
-            'created_at',
+            ['created_at', 'id'],
         )
         const schedules = await every(
             'job_schedules',
@@ -175,7 +181,7 @@ export async function readFrameworkExport(
                     .select(['id', 'org_id', 'kind', 'enabled', 'next_run_at', 'created_at'])
                     .where('tenant_id', '=', tenantId)
                     .where('created_by', '=', userId),
-            'created_at',
+            ['created_at', 'id'],
         )
         // Never `secret`: the column is not selected.
         const endpoints = await every(
@@ -187,7 +193,7 @@ export async function readFrameworkExport(
                     .select(['id', 'org_id', 'url', 'event_kinds', 'enabled', 'created_at'])
                     .where('tenant_id', '=', tenantId)
                     .where('created_by', '=', userId),
-            'created_at',
+            ['created_at', 'id'],
         )
         const mail =
             emails.length === 0
@@ -210,7 +216,7 @@ export async function readFrameworkExport(
                               ])
                               .where('tenant_id', '=', tenantId)
                               .where((eb) => eb(eb.fn('lower', ['from_email']), 'in', emails)),
-                      'created_at',
+                      ['created_at', 'id'],
                   )
         const directory = await every(
             'people_directory',
@@ -221,7 +227,7 @@ export async function readFrameworkExport(
                     .select(['org_id', 'name', 'email', 'first_seen_at', 'last_seen_at'])
                     .where('tenant_id', '=', tenantId)
                     .where('user_id', '=', userId),
-            'first_seen_at',
+            ['first_seen_at', 'id'],
         )
         const tokens = await every(
             'personal_tokens',
@@ -240,7 +246,7 @@ export async function readFrameworkExport(
                     ])
                     .where('tenant_id', '=', tenantId)
                     .where('user_id', '=', userId),
-            'created_at',
+            ['created_at', 'id'],
         )
         return {
             teams: new Map(orgs.map((org) => [org.id, { slug: org.slug, name: org.name }])),

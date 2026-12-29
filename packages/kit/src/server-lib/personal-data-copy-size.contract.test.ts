@@ -11,7 +11,6 @@ import { RdsDataEmulator } from '../adapters/real/rds-data-emulator'
 import type { AnyAppPersonalData } from '../core/personal-data'
 import { readFrameworkExport } from '../db/personal-data-export'
 import { readInventoryExport } from '../db/personal-data-inventory'
-import { tenantOrgs } from '../db/personal-data-lookups'
 import type { DB } from '../db/schema'
 import type { DbPort } from '../ports/db'
 import type { StoragePort } from '../ports/storage'
@@ -101,8 +100,10 @@ const inventoryOf = (table: string, columns: string[]) =>
 const docket = (body: ReturnType<typeof sql>, many = 1, by = ME, tenant = harbor) =>
     run(sql`INSERT INTO dockets (tenant_id, org_id, label, body, created_by_user_id)
         SELECT ${tenant}::uuid, ${depot}::uuid, 'docket ' || g, ${body}, ${by} FROM generate_series(1, ${many}::int) g`)
+/** Rows by their id: an app table's come in no order of their own over `pg`, and in the key's from the pages. */
+const byId = (rows: Record<string, unknown>[]) => [...rows].sort((a, b) => (String(a['id']) < String(b['id']) ? -1 : 1))
 const dockets = async (port: DbPort) =>
-    (await readInventoryExport(port, harbor, PERSON)).find((part) => part.table === 'dockets')!.rows
+    byId((await readInventoryExport(port, harbor, PERSON)).find((part) => part.table === 'dockets')!.rows)
 /** What the copy must hold of `dockets`, read whole over `pg`, by plain SQL. */
 const theirDockets = async () =>
     (
@@ -160,18 +161,17 @@ describe('a copy past the size of one answer, over the RDS Data API', () => {
         expect(await readFrameworkExport(pg, harbor, PERSON)).toEqual(copy)
         expect(await dockets(pg)).toEqual(await theirDockets())
         for (const { answer } of sent) expect(answer).toBeLessThan(MIB)
-        // What it costs, the begins and commits aside: about 60 statements, so a copy this size fits the run's 10 seconds.
-        expect(sent.length).toBeLessThan(70)
+        // What it costs, the begins and commits aside, on a server that has just started: about 70 statements.
+        expect(sent.length).toBeLessThan(80)
     }, 60_000)
 
-    test('of a tenant with 12,000 teams names each, and an erasure can list them', async () => {
+    test('of a tenant with 12,000 teams names each, in slug order', async () => {
         await run(sql`INSERT INTO organizations (tenant_id, slug, name)
             SELECT ${lakeside}::uuid, 'team-' || g, 'Team ' || g FROM generate_series(1, 12000) g`)
         const whole = await sql<{ id: string; slug: string; name: string }>`SELECT id, slug, name FROM organizations
             WHERE tenant_id = ${lakeside}::uuid ORDER BY slug`.execute(pg.getDb())
         const { teams } = await readFrameworkExport(db, lakeside, PERSON)
         expect([...teams].map(([team, { slug, name }]) => ({ id: team, slug, name }))).toEqual(whole.rows)
-        expect(await tenantOrgs(db, lakeside)).toEqual(whole.rows.map(({ id: team, slug }) => ({ id: team, slug })))
     })
 })
 
@@ -240,8 +240,8 @@ describe('a row larger than one answer', () => {
         await docket(sql`repeat('1', 2000000)`)
         let changed = false
         before = async (text) => {
-            if (changed || !/substr/i.test(text)) return
-            if (!sent.some((call) => /substr/i.test(call.sql))) return
+            if (changed || !/substr\(/i.test(text)) return
+            if (!sent.some((call) => /substr\(/i.test(call.sql))) return
             changed = true
             await run(sql`UPDATE dockets SET label = 'second', body = repeat('2', 2000000)`)
         }
@@ -256,7 +256,7 @@ describe('a row larger than one answer', () => {
         await docket(sql`'kept'`)
         let gone = false
         before = async (text) => {
-            if (gone || !sent.some((call) => /substr/i.test(call.sql)) || !/substr/i.test(text)) return
+            if (gone || !sent.some((call) => /substr\(/i.test(call.sql)) || !/substr\(/i.test(text)) return
             gone = true
             await run(sql`DELETE FROM dockets WHERE body LIKE '11%'`)
         }
@@ -285,6 +285,117 @@ describe('a row larger than one answer', () => {
     }, 60_000)
 })
 
+describe('what a copy costs', () => {
+    test('over `pg`, whose answers have no limit, one statement a table, however large its rows', async () => {
+        await docket(sql`repeat('b', 3000000)`, 5)
+        await docket(sql`'small'`, 3_000)
+        const asked: string[] = []
+        const copy = await readFrameworkExport(pg, harbor, PERSON, (table) => void asked.push(table))
+        const rows = await readInventoryExport(pg, harbor, PERSON, undefined, (table) => void asked.push(table))
+        expect(asked.length).toBe(new Set(asked).size)
+        expect(asked).toHaveLength(Object.keys(copy.sections).length + 1 + rows.length)
+    })
+
+    test('over the Data API, a small one a statement a table, and three or four for each row of a megabyte', async () => {
+        await docket(sql`'small'`, 100)
+        const asked: string[] = []
+        await readInventoryExport(db, harbor, PERSON, undefined, (table) => void asked.push(table))
+        expect(asked).toEqual(['dockets', 'docket_stamps', 'docket_watches'])
+        await docket(sql`repeat('<p>one</p>', 110000)`, 20)
+        asked.length = 0
+        await readInventoryExport(db, harbor, PERSON, undefined, (table) => void asked.push(table))
+        // The try that finds they do not fit, the listing, a page of the small ones, and each large one's.
+        expect(asked.filter((table) => table === 'dockets').length).toBeLessThanOrEqual(3 + 20 * 4)
+    }, 60_000)
+
+    test('a row of 20 MB is read in a time that grows with it, not with its square', async () => {
+        await docket(sql`repeat('<p>one</p>', 2000000)`)
+        const started = performance.now()
+        const [row] = await dockets(db)
+        expect((row!['body'] as string).length).toBe(20_000_000)
+        // Half a second or so here; twelve when every piece was held to a digest of the whole row.
+        expect(performance.now() - started).toBeLessThan(6_000)
+    }, 60_000)
+})
+
+describe('an app table of another shape', () => {
+    /** Makes `table` with `rows`, reads the person's of it both ways, and drops it. */
+    const both = async (table: string, columns: string[], make: ReturnType<typeof sql>[], grant = sql`SELECT`) => {
+        try {
+            for (const statement of make) await run(statement)
+            await run(sql`GRANT ${grant} ON ${sql.table(table)} TO app_user`)
+            const read = async (port: DbPort) =>
+                (await readInventoryExport(port, harbor, PERSON, inventoryOf(table, columns)))[0]!.rows
+            return { viaDataApi: await read(db), viaPg: await read(pg) }
+        } finally {
+            await run(sql`DROP TABLE IF EXISTS ${sql.table(table)}`)
+        }
+    }
+    const byText = (rows: Record<string, unknown>[]) => rows.map((row) => JSON.stringify(row)).sort()
+
+    test('keyed by an instant, whose microseconds JavaScript loses, has no row twice', async () => {
+        const { viaDataApi, viaPg } = await both(
+            'tides',
+            ['id'],
+            [
+                sql`CREATE TABLE tides (id timestamptz PRIMARY KEY, tenant_id uuid NOT NULL, owner text NOT NULL)`,
+                sql`INSERT INTO tides SELECT timestamptz '2026-01-01T00:00:00Z' + g * interval '1 microsecond', ${harbor}::uuid, ${ME}
+                FROM generate_series(1, 4500) g`,
+            ],
+        )
+        expect(viaDataApi).toHaveLength(4_500)
+        expect(byText(viaDataApi)).toEqual(byText(viaPg))
+    })
+
+    test('keyed by a long text, with capitals and accents, is read whole', async () => {
+        const { viaDataApi, viaPg } = await both(
+            'buoys',
+            ['n'],
+            [
+                sql`CREATE TABLE buoys (id text PRIMARY KEY, tenant_id uuid NOT NULL, owner text NOT NULL, n int)`,
+                sql`INSERT INTO buoys SELECT chr(64 + g % 60) || 'É"' || repeat('k', 600) || g, ${harbor}::uuid, ${ME}, g
+                FROM generate_series(1, 4000) g`,
+            ],
+        )
+        expect(viaDataApi).toHaveLength(4_000)
+        expect(byText(viaDataApi)).toEqual(byText(viaPg))
+    })
+
+    test('whose id the app may not read, or that lists a column twice, is read as it was', async () => {
+        const make = [
+            sql`CREATE TABLE cargoes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, owner text NOT NULL, n int)`,
+            sql`INSERT INTO cargoes (tenant_id, owner, n) SELECT ${harbor}::uuid, ${ME}, g FROM generate_series(1, 50) g`,
+        ]
+        const { viaDataApi, viaPg } = await both('cargoes', ['n', 'n'], make, sql`SELECT (tenant_id, owner, n)`)
+        expect(viaDataApi).toHaveLength(50)
+        expect(byText(viaDataApi)).toEqual(byText(viaPg))
+    })
+
+    test('of 300 columns and more than one answer is read', async () => {
+        const columns = Array.from({ length: 300 }, (_, n) => `a_column_named_${n}`)
+        const { viaDataApi, viaPg } = await both('manifests', columns, [
+            sql`CREATE TABLE manifests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, owner text NOT NULL,
+                ${sql.join(columns.map((column) => sql`${sql.ref(column)} text DEFAULT 'some words'`))})`,
+            sql`INSERT INTO manifests (tenant_id, owner) SELECT ${harbor}::uuid, ${ME} FROM generate_series(1, 300) g`,
+        ])
+        expect(viaDataApi).toHaveLength(300)
+        expect(byText(viaDataApi)).toEqual(byText(viaPg))
+    }, 60_000)
+
+    test('with a large array beside a large text keeps the array an array', async () => {
+        const { viaDataApi, viaPg } = await both(
+            'holds',
+            ['id', 'tags', 'counts', 'note'],
+            [
+                sql`CREATE TABLE holds (id int PRIMARY KEY, tenant_id uuid NOT NULL, owner text NOT NULL, tags text[], counts int[], note text)`,
+                sql`INSERT INTO holds SELECT 1, ${harbor}::uuid, ${ME}, array_agg('tag, "' || g), array_agg(g), repeat('n', 1500000)
+                FROM generate_series(1, 30000) g`,
+            ],
+        )
+        expect(viaDataApi).toEqual(viaPg)
+    }, 60_000)
+})
+
 describe('a table keyed by a number', () => {
     test('past what a JavaScript number holds exactly is read by it, once each', async () => {
         await run(
@@ -297,7 +408,9 @@ describe('a table keyed by a number', () => {
         const moorings = inventoryOf('moorings', ['id'])
         try {
             for (const port of [db, pg]) {
-                const ids = (await readInventoryExport(port, harbor, PERSON, moorings))[0]!.rows.map((row) => row['id'])
+                const ids = byId((await readInventoryExport(port, harbor, PERSON, moorings))[0]!.rows).map(
+                    (row) => row['id'],
+                )
                 expect(ids).toEqual(Array.from({ length: 4_500 }, (_, i) => String(9007199254740991n + BigInt(i))))
             }
         } finally {

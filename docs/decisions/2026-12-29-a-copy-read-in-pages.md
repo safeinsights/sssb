@@ -1,4 +1,4 @@
-# A person's copy of their data is read in pages, and a very large row in pieces
+# A person's copy of their data is cut to what the RDS Data API can answer, and only there
 
 2026-12-29, branch `fix/data-api-whole-copy`, safeinsights/sssb#1378.
 
@@ -6,57 +6,73 @@ The copy read each table whole. The RDS Data API answers with at most 1 MiB, so 
 there, and the log did not say why. `packages/kit/src/db/rows-in-pages.ts` now reads every row of a query, however
 many and however large.
 
-## Pages follow the primary key, bounded by the exact size of the answer
+## Only the transport with the limit pays for it
 
-A page is at most 2,000 rows and 800 KiB. Postgres measures each value as JSON, escaping included, which is what the
-answer holds, so the bound is close to the limit and still under it. It is stricter than the erasure replay's page
-(`docs/decisions/2026-12-29-data-api-whole-lists.md`), which doubles the raw size because it knows its values are
-hashes. The two were not made one: that one reads one fixed table under a lock, and this one any query by columns
-named at run time.
+`DbPort.maxAnswerBytes` says how much one statement may answer with. The Data API's port sets it; `pg` and the
+simulated database leave it out, and there each table is the one query it always was.
 
-Rows come back in the key's order and are sorted into the copy's order afterwards, by an instant kept to the
-microsecond. Paging by the instant itself would have to break ties, and by a value that may change.
+The first version read in pages on every transport, so that none behaved in a way the others did not. Its reviews
+measured what that cost on `pg`: a mail of 26 MB that was copied in 0.8 seconds ran out of time, and for a person with
+three mails among three million Postgres could choose to walk the whole primary key. A limit one transport has is no
+reason to slow the others.
 
-## What the pages guarantee
+## On the Data API: one statement where it fits, else one listing and pages by key
 
-The modules said every table was read "at one moment". That was never so: at READ COMMITTED each statement sees what
-has been committed by then, so two tables' reads saw two moments. Now two pages of one table do too. What holds, each
-with a test:
+- The query is first sent in a form that answers with the rows only if they fit. So a copy of the usual size costs a
+  statement a table, as before.
+- If they do not fit, one scan lists their keys, their place in the order and their sizes. Postgres measures each
+  value as JSON, escaping included, which is what an answer holds. Naming the rows is bounded too: a listing names
+  about 13,000 and then goes on from the last.
+- The rows are then read by their keys, in pages filled to within a sixteenth of seven eighths of a mebibyte. A page
+  is found by the primary key, never by a scan.
 
-- No row is in the copy twice, and every row that was there throughout is in it. The key does not change.
-- Each row is one version of itself, a row read in pieces too: each piece is asked for only while a digest of the
-  row's columns is what it was at the first. If it changed, the row is read again from the start, up to five times,
-  and then the run fails.
-- A row written after its page was read is not in the copy, as one written after the statement was not before.
+The order is the query's own, worked out in the database, so its collation and microseconds hold.
+
+## What is read when a table takes several statements
+
+The modules said that every table was read "at one moment". That was never so: at READ COMMITTED each statement sees
+what has been committed by then. Now two pages of one table do too. What holds, each with a test:
+
+- No row is in the copy twice, and every row that was there throughout is in it.
+- Each row is one version of itself. One read in pieces is read again from the start if a digest of it at the end is
+  not what it was at the start, up to five times, and then the run fails.
 - An erasure of the person still wins. Pages after it find nothing, and the run checks for one that is running or
   settling before it reads, after it stores the copy and after it is done, as it did.
 
-Rejected: one snapshot for the whole copy (REPEATABLE READ). It would make all of it one moment, but the isolation
-level has to be set by a statement before any other in a transaction the Data API opens, which nothing here has tried
-on AWS, and a failure would cost every copy.
+Rejected: one snapshot for the whole copy (REPEATABLE READ). The level has to be set by a statement before any other
+in a transaction the Data API opens, which nothing here has tried on AWS, and a failure would cost every copy.
 
 ## A row larger than one answer is read in pieces
 
-Its columns are read one at a time, and one over the bound in pieces of 600,000 bytes, as base64. Pieces are bytes and
-not characters, so their size is known and no character is cut. Text, JSON and bytes come back as the transports give
-them. A value of any other type that large, an array say, is put in the copy as the text Postgres writes it as.
+Its small columns come together in one statement, a larger one in a statement of its own, and one larger than an
+answer in pieces of about 660,000 bytes, as base64. Pieces are bytes and not characters, so their size is known and
+none is cut through a character that must then be read. Text, JSON and bytes come back as they do otherwise. A single
+value of any other type over about 900 KB, an array say, is in the copy as the text Postgres writes it as.
 
-Rejected: leaving the column out with a line in the copy. A complete copy cost no more code than an honest gap.
+Rejected: leaving the column out with a line in the copy. A complete copy cost little more than an honest gap.
 
 ## A table whose primary key is not `id` alone is read whole, as before
 
-Paging by `ctid`, the row's place, is not safe at READ COMMITTED: an update moves a row, so it could be read twice or
-missed. Paging by a composite key would need its values carried exactly, whatever their types. The guide already asks
-for an `id` key for the erasure's replay, and now says what its absence costs here. Past 1 MiB the copy fails, and the
-log names the table.
+So is one whose `id` is of a type that JavaScript does not hold exactly (a `timestamptz` loses its microseconds), or
+that the app's role may not read. Past 1 MiB on the Data API the copy then fails, and the log names the table. The
+guide says so. Paging by `ctid`, the row's place, is not safe at READ COMMITTED: an update moves a row, so it could be
+read twice or missed.
 
 ## Time
 
-The copy of 20,000 audit rows, 200 mails of 30 KB and 5,000 app rows takes 63 statements and two transactions, 67
-calls: 3.4 seconds at an assumed 50 ms, of the 10 a run may take (6 at the least the tick gives it). The time is now
-checked before each statement, so a run stops between two and not past them all.
+Over the emulator, a copy of 20,000 audit rows, 200 mails of 30 KB and 5,000 rows of an app's table takes 71
+statements and two transactions on a server that has just started, 75 calls: 3.8 seconds at an assumed 50 ms, of the
+10 a run may take. 22 of them ask for the statements' types, which a warm server does not. A row of a megabyte takes
+three or four statements. 100,000 audit rows among a million took 59 statements and 4.3 seconds of the emulator's own
+time.
 
-A copy that needs more than that is not made. Ten seconds are about 200 calls of up to 800 KB, so few people should.
-Each run starts again, five in all, and the export then ends `blocked`: the person's profile says their copy could not
-be made, and they can ask again. No setting gives a run more time (safeinsights/sssb#1387), and nothing keeps a
-half-made copy between runs.
+The time is now checked before each statement, so a run stops between two and not past them all. A copy that needs
+more is not made: each run starts again, five in all, and the export then ends `blocked`. The person's profile says
+their copy could not be made, and they can ask again. No setting gives a run more time (safeinsights/sssb#1387), and
+nothing keeps a half-made copy between runs.
+
+## Left as it was
+
+`tenantOrgs`, which an erasure lists a tenant's teams with, still reads them whole (safeinsights/sssb#1380). It was
+changed here at first and put back: a test the generator writes into every app stubs that query by its shape, so
+another shape would fail adopters' tests on upgrade.
