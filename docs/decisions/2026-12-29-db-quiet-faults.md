@@ -28,7 +28,7 @@ reported success inside a transaction nobody commits; with the `commit`'s late, 
 row was kept. `?query_timeout=0` failed every query, since `pg` reads the text `0` as a timeout of no time. An empty value is
 no timeout to `pg`, so it is let by: a template may leave one, and refusing it would stop a server for nothing.
 
-- **Refused, though it can stop a server that starts today,** as the TLS parameters are, by `createRealDb` and before it by
+- **Refused, though it can stop a server that serves today,** as the TLS parameters are, by `createRealDb` and before it by
   `assertRealEnv`, under the cutover row that holds the URL (`cloud-accounts`). The other way was to close a connection
   released with a query in flight. It needs `pg`'s private queue, and does nothing for the `commit`.
 - **The message names `statement_timeout` as a parameter of its own,** `?statement_timeout=30000`, not through `options`.
