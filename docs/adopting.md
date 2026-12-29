@@ -61,7 +61,7 @@ instructions in SSSB's `plugins/sssb/commands/`.
   its own team, not membership of the staff team.)
 - The **staff team** (`staffOrgSlug`) is one team, your operators', apart from every customer's: a member acting as it
   may manage everything in its tenant, and never in another. Your routes decide what that reaches: one that filters by the active team, as Items'
-  does, shows staff their own team's rows.
+  does, shows staff their own team's rows. An app with no operators sets `staffOrgSlug` to `null`: nobody then acts across teams.
 
 Your app still shows the starter's world: two tenants, three teams (one of them the operator team), five people, and an Items list on the dashboard.
 Read the Items slice first (the reference, "The starter's content is still wired into your UI", lists its files), and
@@ -79,8 +79,9 @@ generated. The removed files stay readable in SSSB's repository at the commit yo
 the `uses:` line in `.github/workflows/checks.yml`), under `apps/starter/`.
 
 Then replace the seed world in `apps/<app>/src/seed/index.ts` with your own, rather than adding yours beside it: every
-sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams,
-with someone in it.
+sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name your
+operators' team, with someone in it, or be `null` if the app has no operators (the guide's `teams-and-audit` topic says what
+that leaves undone).
 The tests name the seed's people in one file, `apps/<app>/tests/people.ts`: edit its ids to name your people by the
 roles it lists (an admin of a team, a member of the same team, an admin of another tenant).
 `apps/<app>/src/seed/people.test.ts`, which `pnpm test:unit` runs, fails at a role your seed cannot fill and at a test

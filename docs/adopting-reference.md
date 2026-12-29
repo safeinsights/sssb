@@ -369,7 +369,7 @@ What does name them is yours to change in the same commit:
 - `apps/<app>/tests/people.ts`, the one file the specs take the seed's people and tenants from: edit its ids
   (`apps/<app>/src/seed/people.test.ts` fails, naming the role, until they fit).
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org, with a person in it who has
-  standing there (the conformance suite's `operator-team` check).
+  standing there (the conformance suite's `operator-team` check), or be `null`, for an app with no operators.
 
 What the seed must keep is its SHAPE, not its content: the exports the framework reads through
 `@sssb/app-config/seed` (`tenants`, `organizations`, `people`, `agreements`, `jobSchedules`, `findTenant`,
@@ -1747,7 +1747,7 @@ the home org whatever it names).
 - **`{ some: { orgs?, roles?, people? } }`**: a person is covered, in every team of theirs, once any scope matches any
   of their teams: `orgs` (team slugs; a mistyped one covers nobody, and under a multi tenancy one covers the team of
   that name in every tenant), `roles` (their role in a team, never the restricted flag alone) or `people: true`
-  (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
+  (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org, where the app has one, always covers. Under a
   fixed org source only `people` means anything.
 
 Before go-live, `pnpm exec sssb check-real-env --network`, run from the app with the server's environment, asks the

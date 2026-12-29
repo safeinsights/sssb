@@ -362,6 +362,21 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
         expect(() => assertRealEnv()).not.toThrow()
     })
 
+    it("a seam whose operator team is an empty slug fails at boot, naming the seam's file", async () => {
+        vi.resetModules()
+        const abilities =
+            await vi.importActual<typeof import('@sssb/app-config/abilities')>('@sssb/app-config/abilities')
+        vi.doMock('@sssb/app-config/abilities', () => ({ ...abilities, staffOrgSlug: '' }))
+        try {
+            const { assertRealEnv } = await import('./index')
+            stubEnv(PG)
+            expect(() => assertRealEnv()).toThrow(/staffOrgSlug \(src\/app-config\/abilities\.ts\) is an empty string/)
+        } finally {
+            vi.doUnmock('@sssb/app-config/abilities')
+            vi.resetModules()
+        }
+    })
+
     it('a malformed CLERK_AUTHORIZED_PARTIES fails the preflight, naming the auth-dev row', async () => {
         const { assertRealEnv } = await import('./index')
         stubEnv({ ...PG, CLERK_AUTHORIZED_PARTIES: 'https://app.example.org/' })

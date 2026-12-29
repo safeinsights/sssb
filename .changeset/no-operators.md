@@ -1,0 +1,35 @@
+---
+'@sssb/kit': minor
+'@sssb/create': minor
+---
+
+### An app can say that it has no operators
+
+**Kind.** seam
+
+**Action.** optional
+
+**What changed.** `staffOrgSlug` in `src/app-config/abilities.ts` may be `null`: the app has no operators. No team's slug
+then makes anyone one, and the `operator-team` check passes with no opt-out. A slug works as it did.
+
+**Before you upgrade, if yours is an empty string:** that is now refused. The check fails, and a deployment does not boot,
+saying so. It named no team, so set it to `null`.
+
+No code of yours stops compiling. SSSB reads the value and hands it back nowhere, so `staffOrgSlug` keeps the type your own
+module gives it. If you set it to `null`, code of yours that needs a string there stops compiling, and that is where to
+look. In a generated app that is one test, `src/app/api/personal-data/personal-data-routes.test.ts`, which now holds
+either way: copy SSSB's version.
+
+**To adopt.** Only if your app has no operators:
+
+```ts
+// src/app-config/abilities.ts
+export const staffOrgSlug = null
+```
+
+Take the operator team and its people out of the seed, and drop the opt-out, `optOut: { 'operator-team': … }`. An app that
+opted out and set a value no team's slug can be, as 0.43.0's notes said, keeps working. What SSSB leaves to operators then
+has no one to do it, such as approving an erasure under `selfErase: 'request'`: the guide's `personal-data` topic says what to
+choose.
+
+**Now deletable.** A placeholder slug such as `'(no operator team)'`, and the opt-out beside it.

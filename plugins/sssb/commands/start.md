@@ -32,7 +32,9 @@ the workspace's `CLAUDE.md` and the app guide it imports first.
    past the per-subject rules (a customer there would be an operator, and no rule's denial could be seen from that
    team). Its powers stop at that tenant. Where every tenant is a customer's, which
    tenant your operators sit in is a product decision: ask its owner before you pick (the guide's `teams-and-audit`
-   topic).
+   topic). If the product has no operators at all, set `staffOrgSlug` to `null` and leave their team out of the seed; never
+   opt out of the check instead, which leaves the slug for a customer's team to take. The guide's `personal-data` topic says what
+   then has no one to do it.
 4. **Name your people in the tests**: edit the ids in `tests/people.ts` to people of your seed who fit each role it
    describes. `src/seed/people.test.ts` (`pnpm test:unit` runs it) then fails at a role your seed cannot fill and at any
    test that still names a person or tenant other than through `tests/people.ts`: fix what it names.

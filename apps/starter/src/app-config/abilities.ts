@@ -31,6 +31,7 @@ export type AppMachineCredentialKind = never
  * from every customer's: in it everyone with standing may manage everything in its tenant. It is one ordinary org WITHIN
  * a tenant: staff powers stop at the tenant boundary and NEVER cross tenants (SSSB's guide, topic `teams-and-audit`).
  * WHICH org is the operator org is an app choice, so it lives here. Check `operator-team` wants a seed member in it.
+ * `null` says the app has no operators: no team's slug then makes anyone one. Never `''`, which is refused.
  */
 export const staffOrgSlug = 'platform'
 

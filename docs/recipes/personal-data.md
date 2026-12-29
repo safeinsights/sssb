@@ -36,7 +36,8 @@ authorized; none of them decides who may act.
 An app with operators mounts their side the same way, from `@sssb/kit/server-lib/personal-data-operator-handlers`:
 `approve`, `pause` and `resume`, a list, finding a person by address, starting a copy or an erasure for someone, and
 finding an agreement acceptance again by the address a person gives (the guide names each). Not under a fixed org
-source, where they refuse everyone.
+source, where they refuse everyone, nor in an app with no operators (`staffOrgSlug: null`), where all but `pause` and the
+held notice do; the guide's `personal-data` topic says what such an app chooses instead.
 
 Four rules the routes keep, each with a test in the kit's `personal-data-handlers.test.ts` (and for the operators', `personal-data-operator-handlers.test.ts`):
 

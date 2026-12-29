@@ -1,4 +1,3 @@
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { organizations, type SeedPerson } from '@sssb/app-config/seed'
 import { strToU8, zipSync, type Zippable } from 'fflate'
 import type { DemoSighting } from './directory-twin'
@@ -6,6 +5,7 @@ import type { AuditEntry } from '../components/simulator/events-app'
 import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import { defineAbilitiesFor } from '../core/abilities'
 import type { NotificationPrefRow } from '../core/notifications'
+import { isOperatorOrg } from '../core/operator-org'
 import type { PersonalDataPolicy } from '../core/personal-data'
 import { exportRow, FRAMEWORK_EXPORT_SECTIONS } from '../core/personal-data-copy'
 import {
@@ -139,8 +139,8 @@ function roleIn(person: SeedPerson, orgSlug: string) {
 /** Whether the actor acts as an operator: active in the operator org, with standing there (`manageAll`). */
 export function isOperator(actor: PersonalDataActor): boolean {
     return (
-        actor.orgSlug === staffOrgSlug &&
-        actor.person.memberships.some((m) => m.orgSlug === staffOrgSlug && hasStanding(m.role))
+        isOperatorOrg(actor.orgSlug) &&
+        actor.person.memberships.some((m) => isOperatorOrg(m.orgSlug) && hasStanding(m.role))
     )
 }
 
@@ -153,7 +153,7 @@ function abilityOf(actor: PersonalDataActor) {
         role,
         restricted: isRestricted(actor.person.restricted, role),
         activeOrgId: actor.orgSlug,
-        manageAll: actor.orgSlug === staffOrgSlug,
+        manageAll: isOperatorOrg(actor.orgSlug),
     })
 }
 
@@ -680,7 +680,7 @@ export function holdRecipients(input: {
     if (policy.notifyDuringHold === 'none') return []
     const orgs = organizations
         .filter((org) => org.tenantSlug === subject.tenantSlug)
-        .filter((org) => org.slug === staffOrgSlug || policy.notifyDuringHold === 'team-admins')
+        .filter((org) => isOperatorOrg(org.slug) || policy.notifyDuringHold === 'team-admins')
         .sort((a, b) => a.slug.localeCompare(b.slug))
     const recipients = new Map<string, HoldRecipient>()
     for (const org of orgs) {
@@ -693,7 +693,7 @@ export function holdRecipients(input: {
             ...(policy.notifyDuringHold === 'team-admins' && isMember
                 ? active.filter((m) => m.role !== undefined && canManageOrg(m.role))
                 : []),
-            ...(org.slug === staffOrgSlug ? active.filter((m) => m.role !== undefined && hasStanding(m.role)) : []),
+            ...(isOperatorOrg(org.slug) ? active.filter((m) => m.role !== undefined && hasStanding(m.role)) : []),
         ]
         for (const { person } of chosen) {
             if (!recipients.has(person.id)) {

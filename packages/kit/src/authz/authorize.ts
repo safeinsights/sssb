@@ -1,4 +1,4 @@
-import { anchorSubjectExtras, staffOrgSlug } from '@sssb/app-config/abilities'
+import { anchorSubjectExtras } from '@sssb/app-config/abilities'
 import type { AppMachineCredentialKind } from '@sssb/app-config/abilities'
 import {
     type AbilityAction,
@@ -10,6 +10,7 @@ import {
     type SubjectType,
     defineAbilitiesFor,
 } from '../core/abilities'
+import { isOperatorOrg } from '../core/operator-org'
 import { processState } from '../core/process-state'
 import { hasStanding } from '../core/roles'
 import type { OrgIdentity } from '../db/org-lookup'
@@ -76,7 +77,7 @@ function warnUnread(user: AuthUser, org: string): void {
 
 /**
  * Lift an AuthUser into the pure ability actor. `manageAll` is derived from the ACTIVE org:
- * acting AS the staff org (`user.orgSlug === staffOrgSlug`) is what wields the cross-org manage-all
+ * acting AS the staff org (`isOperatorOrg(user.orgSlug)`: never, in an app whose seam says it has no operators) is what wields the cross-org manage-all
  * power — a clean, explicit activation with no per-request membership-list lookup, mirroring how every
  * other power in the model is anchored to the active org. A staff-org member acting in a NON-staff org
  * (if they had another membership) would NOT have manageAll — activation is by wielding, not by mere
@@ -118,7 +119,7 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
         activeOrgId,
         // Not for a person without standing (role `none`): a fixed org source places every user of the identity
         // provider in the home org, which may be the staff org. The ability layer refuses it again (defineAbilitiesFor).
-        manageAll: user.orgSlug === staffOrgSlug && hasStanding(role),
+        manageAll: isOperatorOrg(user.orgSlug) && hasStanding(role),
     }
 }
 

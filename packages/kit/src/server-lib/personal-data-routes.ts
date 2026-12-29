@@ -1,9 +1,9 @@
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { worldNow } from '../adapters/fake/clock'
 import { auth, db, erasureLog, isSimulated, storageInUse } from '../adapters/index'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
+import { isOperatorOrg } from '../core/operator-org'
 import type { PersonalDataSelfView } from '../core/personal-data-view'
 import {
     getPersonalDataRequest,
@@ -117,7 +117,7 @@ export async function requireScope(user: AuthUser): Promise<{ tenantId: string; 
         const tenantId = await sessionTenantOf(db, user)
         if (!tenantId) throw new NotFoundError()
         const orgs = await tenantOrgs(db, tenantId)
-        const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+        const org = orgs.find((o) => isOperatorOrg(o.slug)) ?? orgs[0]
         if (!org) throw new NotFoundError()
         return { tenantId, orgId: org.id }
     }

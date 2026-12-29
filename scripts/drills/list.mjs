@@ -186,6 +186,14 @@ export const DRILLS = [
         fails: 'is rolled back when its connection is released',
     },
     {
+        id: 'no-operators-matches-no-team',
+        file: 'packages/kit/src/core/operator-org.ts',
+        take: 'operators !== null && orgSlug === operators',
+        leave: 'orgSlug === operators',
+        ...unit('packages/kit/src/core/operator-org.test.ts'),
+        fails: 'is no team at all when the seam says null',
+    },
+    {
         id: 'authorize-refuses',
         file: 'packages/kit/src/authz/authorize.ts',
         take: 'if (!defineAbilitiesFor(actor).can(action, subject)) {',

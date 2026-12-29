@@ -463,7 +463,8 @@ export function configuredAuth(
     base: AuthPort,
     settings: AuthSettings,
     source: ProviderIdentitySource,
-    staffOrgSlug: string,
+    /** The operator team's slug, or null in an app with no operators (`operatorOrgSlug`, ../core/operator-org.ts). */
+    staffOrgSlug: string | null,
     rows: OrgRows,
     /**
      * The app's own rule for which people need a second factor (`secondFactorRequiredFor` on its abilities seam, over the
@@ -692,7 +693,7 @@ export function configuredAuth(
             for (const org of await orgs()) placements.push({ orgSlug: org.slug, role: org.role })
         }
         for (const { orgSlug, role } of placements) {
-            if (orgSlug !== '' && orgSlug === staffOrgSlug && hasStanding(role)) return true
+            if (staffOrgSlug !== null && orgSlug !== '' && orgSlug === staffOrgSlug && hasStanding(role)) return true
             if (orgSlug !== '' && secondFactor.orgs.includes(orgSlug)) return true
             if (secondFactor.roles.includes(role)) return true
         }

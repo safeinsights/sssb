@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Transaction } from 'kysely'
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { appContext, warnSeamFailed } from '../adapters/server-seam'
 import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
@@ -8,6 +7,7 @@ import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import type { AppContext } from '../core/app-context'
 import type { Credential } from '../core/abilities'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
+import { isOperatorOrg } from '../core/operator-org'
 import {
     type AnyAppPersonalData,
     type PersonalDataHookContext,
@@ -464,7 +464,7 @@ async function requestOrg(trx: Transaction<DB>, tenantId: string, requestId: str
     const audited = await auditedRequestOrgIn(trx, tenantId, requestId, started)
     if (audited) return audited
     const orgs = await tenantOrgsIn(trx, tenantId)
-    const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+    const org = orgs.find((o) => isOperatorOrg(o.slug)) ?? orgs[0]
     if (!org) throw new Error('SSSB personal data: the tenant has no org to record the event in')
     return org.id
 }
@@ -563,13 +563,13 @@ async function notifyHold(
     const subjectId = request.subjectUserId
     if (policy === 'none' || !deps.notify || subjectId === null) return 0
     const erased = request.subjectEmails ?? []
-    const orgs = (await tenantOrgs(db, tenantId)).filter((org) => org.slug === staffOrgSlug || policy === 'team-admins')
+    const orgs = (await tenantOrgs(db, tenantId)).filter((org) => isOperatorOrg(org.slug) || policy === 'team-admins')
     // A few teams at once (the tick's window is not spent one provider call after another, nor the provider's rate limit
     // on a tenant of many teams); the first failure throws.
     const lists = await mapBounded(orgs, MEMBER_LISTS_AT_ONCE, (org) => deps.auth.listMembers(org.slug, { tenantId }))
     const recipients = new Map<string, { orgId: string; member: Membership; email: string }>()
     for (const [i, org] of orgs.entries()) {
-        const operators = org.slug === staffOrgSlug
+        const operators = isOperatorOrg(org.slug)
         const members = lists[i] ?? []
         const subject = members.find((m) => m.status === 'active' && m.id === subjectId)
         const active = members.filter((m) => m.status === 'active' && m.id !== subjectId && m.id !== actorUserId)
@@ -625,7 +625,8 @@ async function notifyHold(
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
  * and leaves the event unwritten, so the next run of the request tries again, telling only the operators who do not hold
  * the notice yet: it is delivered in-app whatever the app's channels say, and an operator counts as told once its row
- * is written (safeinsights/sssb#568). Under a fixed org source there are no operators and under
+ * is written (safeinsights/sssb#568). Under a fixed org source, and in an app whose seam says so
+ * (`staffOrgSlug: null`), there are no operators, and under
  * `notify: null` no notice is sent: the event is written with `told: 0`, and the warning says nobody was told, and
  * why.
  */
@@ -647,7 +648,7 @@ async function reportStuckErasure(
         // reported with nobody told.
         if (deps.notify === undefined)
             throw new Error('SSSB personal data: `notify` is required (null: nobody is told)')
-        const operators = (await tenantOrgs(db, tenantId)).find((org) => org.slug === staffOrgSlug)
+        const operators = (await tenantOrgs(db, tenantId)).find((org) => isOperatorOrg(org.slug))
         const members =
             operators && deps.notify ? await deps.auth.listMembers(operators.slug, { tenantId }) : ([] as Membership[])
         const chosen = members.filter(
@@ -3048,7 +3049,7 @@ export async function reopenReplayedErasures(
         )
         if (opened.length === 0) return []
         const orgs = await tenantOrgsIn(trx, tenantId)
-        const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+        const org = orgs.find((o) => isOperatorOrg(o.slug)) ?? orgs[0]
         if (!org) throw new Error('SSSB personal data: the tenant has no org to record the event in')
         await recordAuditEventsIn(
             db,
