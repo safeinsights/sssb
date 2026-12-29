@@ -1,0 +1,26 @@
+---
+'@sssb/kit': minor
+---
+
+### A `DATABASE_URL` with `query_timeout` is refused, and a deployment with one does not boot
+
+**Kind.** operator
+
+**Action.** required
+
+**What changed.** On the `pg` transport, a server whose `DATABASE_URL` sets `query_timeout` no longer starts, and
+`sssb check-real-env` says so. `pg` applies that timeout on its own side: it stops waiting, and Postgres carries on. When the
+answer to a `begin` was the late one, the connection went back to the pool and Postgres then opened a transaction nobody
+would commit, so the next write on it could report success and be lost. When it was a `commit`'s, a change was reported as failed and kept.
+
+**To adopt.** Before you upgrade, look at the `DATABASE_URL` of each deployment on `pg`. The one `SssbApp` writes has no
+`query_timeout`, so only a URL you wrote yourself can. For a server on Lambda, this answers without printing the password:
+
+```sh
+aws lambda get-function-configuration --function-name <server function> \
+    --query "contains(Environment.Variables.DATABASE_URL, 'query_timeout')"
+```
+
+If it is `true`, take the parameter out, or put `statement_timeout` in its place, in milliseconds
+(`?statement_timeout=30000`): Postgres itself then ends a statement that runs longer. `query_timeout=0` is refused too.
+A deployment on the RDS Data API has no `DATABASE_URL`, and nothing to do.

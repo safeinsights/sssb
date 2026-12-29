@@ -6,7 +6,7 @@ import { processState } from '../../core/process-state'
 import type { DB } from '../../db/schema'
 import { measureDatabaseCall } from '../../observability/request-timing-probe'
 import type { DbPort } from '../../ports/db'
-import { refuseTlsInUrl, type DatabaseSsl } from './database-transport'
+import { refuseQueryTimeoutInUrl, refuseTlsInUrl, type DatabaseSsl } from './database-transport'
 import { dbPortFor } from './db-port'
 import { warnOpenTransaction } from './open-transaction'
 import { countPoolUse, limitedPool, POOL_WAIT_MS, type PoolUse } from './pool-wait'
@@ -65,6 +65,7 @@ interface OpenPool {
 
 function openPool(databaseUrl: string, ssl: DatabaseSsl): OpenPool {
     refuseTlsInUrl(databaseUrl)
+    refuseQueryTimeoutInUrl(databaseUrl)
     warnWithoutTransactionStatus()
     const pool = new Pool({ connectionString: databaseUrl, ssl: pgSslOptions(ssl), max: POOL_MAX, types: pgTypes })
     // Every client gets its own listener as it connects, for its whole life, idle or checked out.

@@ -1041,7 +1041,8 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
   one, never a deployed one) and `DATABASE_SSL_ROOT_CERT` (the absolute path of a PEM file whose certificates are then
   the only roots trusted; unset, Node's own). Another host sets the root file to its own bundle unless its certificate
   chains to a root Node trusts. `DATABASE_URL` may not set `sslmode` or any other `ssl*` parameter: the adapter refuses
-  it at boot, since `pg` would let it override the mode. The Data API transport has neither variable: the AWS SDK
+  it at boot, since `pg` would let it override the mode. It may not set `query_timeout` either, which stops `pg` waiting
+  and not Postgres working: set `statement_timeout` (milliseconds) in its place. The Data API transport has neither variable: the AWS SDK
   speaks HTTPS. The `db-tls` row of your cutover checklist is the proof a deployment owes.
 
 ### SSSB on Postgres, your data elsewhere
