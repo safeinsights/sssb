@@ -22,7 +22,8 @@ import type { CheckImpl } from './types'
  * Under a fixed org source (`params.auth.orgSource`) there are no operators: everyone is placed in one home org with
  * the role `none` or `restricted`, and `fixedOrgProblem` refuses the pairing that would make them operators. So the
  * check passes there, whatever the slug names. An app that wants no operator team under the provider's organizations
- * opts out with its reason.
+ * opts out with its reason, and sets a slug no team can have: the match is on the slug alone, so a usable one still makes
+ * operators of the team that takes it (safeinsights/sssb#1373).
  */
 export const operatorTeam: CheckImpl = {
     tests: {
@@ -43,7 +44,10 @@ export const operatorTeam: CheckImpl = {
 
 const SLUG_FILE = 'staffOrgSlug (src/app-config/abilities.ts)'
 const SEED = 'the seed (src/app-config/seed.ts, or the world it re-exports)'
-const OPT_OUT = "An app that wants no operator team opts out with its reason: optOut: { 'operator-team': '<why>' }."
+const OPT_OUT =
+    "An app that wants no operator team opts out with its reason, optOut: { 'operator-team': '<why>' }, and sets " +
+    "staffOrgSlug to a value no team's slug can be, '(no operator team)' say: left at a usable slug, a customer's team " +
+    'that takes it becomes an operator team.'
 
 interface ParamsModule {
     params?: { auth?: { orgSource?: unknown; tenancy?: unknown; tenantSlug?: unknown } }

@@ -38,6 +38,8 @@ describe('the operator-team check', () => {
         expect(problem).toMatch(/staffOrgSlug \(src\/app-config\/abilities\.ts\) is 'nowhere'/)
         expect(problem).toMatch(/the seed's teams: depot, steward\)/)
         expect(problem).toMatch(/optOut: \{ 'operator-team':/)
+        // An opt-out alone leaves the slug live (safeinsights/sssb#1373).
+        expect(problem).toMatch(/sets staffOrgSlug to a value no team's slug can be/)
     })
 
     it('fails a team whose tenant the seed lacks, which the seeder never makes', () => {

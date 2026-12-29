@@ -24,3 +24,7 @@ A `staffOrgSlug` that named no team passed every gate, and the app then had no o
   A team whose tenant the seed lacks fails too, since the seeder never makes it. Both came out of review.
 
 Not decided here: which tenant the operators' team belongs in when nobody can be asked (safeinsights/sssb#1163).
+
+**Later the same day, from the agent trial** (safeinsights/sssb#1373): an opt-out leaves `staffOrgSlug` live, and the match
+is on the slug alone, so a customer's team that takes a usable one becomes an operator team. The check's message, the guide
+and the release note now say to set a value no team's slug can be. Letting the seam say "no operators" is that issue's.

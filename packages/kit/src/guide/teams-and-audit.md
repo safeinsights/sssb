@@ -17,7 +17,8 @@ Read this before touching team management, member roles, or anything that shows 
   tenant your operators sit in (and whether another needs a team of its own) is a product decision: ask its owner.
   The conformance suite's `operator-team` check fails a slug that names no seed team, or a seed team nobody has
   standing in or can act in; it passes under a fixed org source, where there are no operators, and an app that wants no operator
-  team opts out with its reason. Keep the seed's slugs unique across its tenants: the simulated sign-in and the seed's
+  team opts out with its reason and sets `staffOrgSlug` to a value no team's slug can be (`'(no operator team)'`, say),
+  since a usable one makes operators of whichever customer's team takes it. Keep the seed's slugs unique across its tenants: the simulated sign-in and the seed's
   `findOrg` look a team up by slug alone, and the check judges only the first team of that slug.
 - Team management is the kit's. Mount its handlers, one line each, from
   `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
