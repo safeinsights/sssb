@@ -15,7 +15,7 @@ afterEach(() => {
 
 const people = [{ id: 'p1', name: 'Pat', role: 'owner', tenantName: 'Harbor' }]
 
-async function pick(onPick: () => Promise<boolean | void>): Promise<HTMLButtonElement> {
+async function pick(onPick: () => Promise<boolean | void>, shown = people): Promise<HTMLButtonElement> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
@@ -24,7 +24,7 @@ async function pick(onPick: () => Promise<boolean | void>): Promise<HTMLButtonEl
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
                 <MantineProvider>
-                    <PeoplePicker people={people} onPick={onPick} />
+                    <PeoplePicker people={shown} onPick={onPick} />
                 </MantineProvider>
             </NextIntlClientProvider>,
         )
@@ -40,6 +40,19 @@ async function pick(onPick: () => Promise<boolean | void>): Promise<HTMLButtonEl
 const loading = (button: HTMLButtonElement) => button.hasAttribute('data-loading')
 
 describe('PeoplePicker', () => {
+    it.each([
+        [1, '+1 more team'],
+        [2, '+2 more teams'],
+    ])('says a person of %i more teams has them', async (moreTeams, said) => {
+        const button = await pick(async () => {}, [{ ...people[0]!, moreTeams }])
+        expect(button.textContent).toContain(said)
+    })
+
+    it('says nothing of other teams for a person of one', async () => {
+        const button = await pick(async () => {}, [{ ...people[0]!, moreTeams: 0 }])
+        expect(button.textContent).not.toContain('more team')
+    })
+
     it('clears the spinner when the sign-in is refused', async () => {
         expect(loading(await pick(() => Promise.resolve(false)))).toBe(false)
     })
