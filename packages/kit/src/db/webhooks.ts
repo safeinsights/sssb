@@ -32,6 +32,7 @@ import { keysetPage, type KeysetPage } from './keyset'
 import type { KeysetPosition } from '../core/keyset'
 import type { DB } from './schema'
 import { allTenantIds } from './tenant-lookup'
+import { booleanValue, instantValue, textValue, uuidValue } from './typed-value'
 
 /** timestamptz comes back from both engines as a Date; local (avoids a jobs.ts import cycle since
  *  jobs.ts imports enqueueWebhookEvent from here). */
@@ -114,8 +115,14 @@ export async function enqueueWebhookEventsIn(
         const read = trx
             .selectFrom('webhook_endpoints')
             .select(['id', 'org_id', 'event_kinds'])
-            .where('org_id', 'in', teams.slice(from, from + TEAMS_PER_READ))
-            .where('enabled', '=', true)
+            .where((eb) =>
+                eb(
+                    'org_id',
+                    'in',
+                    teams.slice(from, from + TEAMS_PER_READ).map((team) => uuidValue(eb, team)),
+                ),
+            )
+            .where((eb) => eb('enabled', '=', booleanValue(eb, true)))
         for (const { id, org_id, event_kinds } of await read.execute()) {
             const team = uuidKey(org_id)
             endpointsOf.set(team, [...(endpointsOf.get(team) ?? []), { id, kinds: event_kinds as string[] }])
@@ -130,13 +137,13 @@ export async function enqueueWebhookEventsIn(
     for (const lot of insertLots(deliveries, most, payloadBytes)) {
         await trx
             .insertInto('webhook_deliveries')
-            .values(
+            .values((eb) =>
                 lot.map((delivery) => ({
                     tenant_id: family.scopedTenant(),
-                    endpoint_id: delivery.endpointId,
-                    event_kind: delivery.kind,
+                    endpoint_id: uuidValue(eb, delivery.endpointId),
+                    event_kind: textValue(eb, delivery.kind),
                     payload: family.json(delivery.payload),
-                    next_attempt_at: now,
+                    next_attempt_at: instantValue(eb, now),
                 })),
             )
             .execute()
@@ -147,12 +154,12 @@ export async function enqueueWebhookEventsIn(
 /** A uuid however it was spelled: Postgres reads capitals, braces and missing hyphens as the same one. */
 const uuidKey = (id: string): string => id.toLowerCase().replace(/[{}-]/g, '')
 
-/** The most teams one read of the endpoints names: about 25 characters of SQL each, under the limit below. */
+/** The most teams one read of the endpoints names: about 40 characters of SQL each, under the limit below. */
 const TEAMS_PER_READ = 1_000
 
 /**
  * The most deliveries one insert holds. The RDS Data API takes at most 65,536 characters of SQL a statement (AWS's
- * `ExecuteStatement` reference), and its driver sends about 190 for each row, so 250 leave a quarter of it spare. It is
+ * `ExecuteStatement` reference), and its driver sends about 240 for each row, so 250 are some 59,500 of them. It is
  * the tighter bound: Postgres's 65,535 parameters would hold 16,000 rows of four.
  */
 const DELIVERIES_PER_INSERT = 250

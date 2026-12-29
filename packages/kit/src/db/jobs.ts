@@ -1,4 +1,4 @@
-import type { Kysely, Transaction } from 'kysely'
+import type { ExpressionBuilder, Kysely, Transaction } from 'kysely'
 import {
     exportKeyPrefix,
     JOB_STATUS_CHANGED_STATUSES,
@@ -22,6 +22,7 @@ import {
 import { family } from './family'
 import { allTenantIds } from './tenant-lookup'
 import type { DB } from './schema'
+import { instantValue, integerValue, jsonTextValue, textValue, uuidValue } from './typed-value'
 import { enqueueWebhookEvent } from './webhooks'
 
 export interface JobTimelineEntry {
@@ -70,20 +71,20 @@ export async function submitJob(
     const { id } = await db.withTenant(input.tenantId, async (trx) => {
         const job = await trx
             .insertInto('jobs')
-            .values({
-                tenant_id: input.tenantId,
-                org_id: input.orgId,
-                kind: input.kind,
-                payload: payloadToWrite(input.payload),
-                requested_by: input.requestedBy ?? null,
+            .values((eb) => ({
+                tenant_id: uuidValue(eb, input.tenantId),
+                org_id: uuidValue(eb, input.orgId),
+                kind: textValue(eb, input.kind),
+                payload: payloadToWrite(eb, input.payload),
+                requested_by: textValue(eb, input.requestedBy ?? null),
                 // The runner's starting ref, in the same insert, so no separate write can fail between the two (#251).
-                runner_ref: jobs.startingRef ?? null,
-            })
+                runner_ref: textValue(eb, jobs.startingRef ?? null),
+            }))
             .returning('id')
             .executeTakeFirstOrThrow()
         await trx
             .insertInto('job_status_changes')
-            .values({ tenant_id: input.tenantId, job_id: job.id, status: 'queued', message: null })
+            .values((eb) => timelineEntry(eb, input.tenantId, job.id, 'queued', null))
             .execute()
         await alongside?.(trx, job)
         return job
@@ -97,8 +98,25 @@ export async function submitJob(
  * Postgres array, which `jsonb` refuses, or, empty, stores as `{}` (safeinsights/sssb#1382). A string is JSON text
  * already, and an absent payload is the column's default.
  */
-function payloadToWrite(payload: unknown): unknown {
-    return Array.isArray(payload) ? family.json(payload) : payload
+function payloadToWrite(eb: ExpressionBuilder<DB, 'jobs'>, payload: unknown) {
+    if (payload === undefined) return undefined
+    return Array.isArray(payload) ? family.json<unknown>(payload) : jsonTextValue(eb, payload)
+}
+
+/** One line of a job's timeline, as the insert that adds it takes it. */
+function timelineEntry(
+    eb: ExpressionBuilder<DB, 'job_status_changes'>,
+    tenantId: string,
+    jobId: string,
+    status: JobStatus,
+    message: string | null,
+) {
+    return {
+        tenant_id: uuidValue(eb, tenantId),
+        job_id: uuidValue(eb, jobId),
+        status: textValue(eb, status),
+        message: textValue(eb, message),
+    }
 }
 
 /** A retry `recordJobStatus` armed: the next attempt's row, queued until `runAfter`. */
@@ -136,7 +154,7 @@ export async function recordJobStatus(
         const current = await trx
             .selectFrom('jobs')
             .select(['status', 'org_id', 'kind', 'attempt', 'retry_of', 'payload', 'requested_by'])
-            .where('id', '=', jobId)
+            .where((eb) => eb('id', '=', uuidValue(eb, jobId)))
             .$call(family.lockRow)
             .executeTakeFirstOrThrow()
         jobStatusMachine.assertTransition(current.status as JobStatus, next)
@@ -151,53 +169,59 @@ export async function recordJobStatus(
                 : null
         await trx
             .updateTable('jobs')
-            .set({
-                status: next,
+            .set((eb) => ({
+                status: textValue(eb, next),
                 updated_at: family.currentTime(),
                 // A hop out of `queued` ends any wait: a retry some other path reached first (a service caller, a
                 // webhook) is no longer one the retry drain should list.
-                ...(current.status === 'queued' ? { run_after: null } : {}),
-                ...(extra?.resultKey !== undefined ? { result_key: extra.resultKey } : {}),
-                ...(extra?.error !== undefined ? { error: extra.error } : {}),
-            })
-            .where('id', '=', jobId)
+                ...(current.status === 'queued' ? { run_after: instantValue(eb, null) } : {}),
+                ...(extra?.resultKey !== undefined ? { result_key: textValue(eb, extra.resultKey) } : {}),
+                ...(extra?.error !== undefined ? { error: textValue(eb, extra.error) } : {}),
+            }))
+            .where((eb) => eb('id', '=', uuidValue(eb, jobId)))
             .execute()
         const armedNote = retry
             ? `retry armed: attempt ${retry.attempt} of ${retry.attempts} at ${retry.runAfter.toISOString()}`
             : null
         await trx
             .insertInto('job_status_changes')
-            .values({
-                tenant_id: tenantId,
-                job_id: jobId,
-                status: next,
-                message: [extra?.message, armedNote].filter((part) => part).join('; ') || null,
-            })
+            .values((eb) =>
+                timelineEntry(
+                    eb,
+                    tenantId,
+                    jobId,
+                    next,
+                    [extra?.message, armedNote].filter((part) => part).join('; ') || null,
+                ),
+            )
             .execute()
         if (!retry) return { orgId: current.org_id, kind: current.kind, retry: null }
         const nextAttempt = await trx
             .insertInto('jobs')
-            .values({
-                tenant_id: tenantId,
-                org_id: current.org_id,
-                kind: current.kind,
+            .values((eb) => ({
+                tenant_id: uuidValue(eb, tenantId),
+                org_id: uuidValue(eb, current.org_id),
+                kind: textValue(eb, current.kind),
                 // Read back as a value, so written as one: a string or a null here is JSON's own.
                 payload: family.json(current.payload),
-                requested_by: current.requested_by,
-                attempt: retry.attempt,
-                retry_of: current.retry_of ?? jobId,
-                run_after: retry.runAfter,
-            })
+                requested_by: textValue(eb, current.requested_by),
+                attempt: integerValue(eb, retry.attempt),
+                retry_of: uuidValue(eb, current.retry_of ?? jobId),
+                run_after: instantValue(eb, retry.runAfter),
+            }))
             .returning('id')
             .executeTakeFirstOrThrow()
         await trx
             .insertInto('job_status_changes')
-            .values({
-                tenant_id: tenantId,
-                job_id: nextAttempt.id,
-                status: 'queued',
-                message: `attempt ${retry.attempt} of ${retry.attempts}, after: ${extra?.error ?? 'failed'}`,
-            })
+            .values((eb) =>
+                timelineEntry(
+                    eb,
+                    tenantId,
+                    nextAttempt.id,
+                    'queued',
+                    `attempt ${retry.attempt} of ${retry.attempts}, after: ${extra?.error ?? 'failed'}`,
+                ),
+            )
             .execute()
         return { orgId: current.org_id, kind: current.kind, retry: { ...retry, jobId: nextAttempt.id } }
     })

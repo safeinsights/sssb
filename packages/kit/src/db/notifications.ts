@@ -9,6 +9,7 @@ import {
 import type { DbPort } from '../ports/db'
 import { family } from './family'
 import { toIso } from './jobs'
+import { textValue, uuidValue } from './typed-value'
 
 /**
  * The notifications DB layer. Every function goes through db.withTenant — RLS is the tenant
@@ -40,13 +41,13 @@ export async function insertNotification(
     return db.withTenant(input.tenantId, (trx) =>
         trx
             .insertInto('notifications')
-            .values({
-                tenant_id: input.tenantId,
-                org_id: input.orgId,
-                recipient_user_id: input.recipientUserId,
-                kind: input.kind,
+            .values((eb) => ({
+                tenant_id: uuidValue(eb, input.tenantId),
+                org_id: uuidValue(eb, input.orgId),
+                recipient_user_id: textValue(eb, input.recipientUserId),
+                kind: textValue(eb, input.kind),
                 payload: family.json(input.payload),
-            })
+            }))
             .returning('id')
             .executeTakeFirstOrThrow(),
     )

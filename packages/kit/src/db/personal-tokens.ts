@@ -13,6 +13,7 @@ import {
     personalTokenLockTimedOut,
 } from './personal-token-lock'
 import type { DB } from './schema'
+import { instantValue, textValue, uuidValue } from './typed-value'
 
 /**
  * The personal API tokens' reads and writes (`personal_tokens`, migration 0039, safeinsights/sssb#108), each inside
@@ -397,8 +398,8 @@ export async function findAndTouchLivePersonalToken(
         const found = await trx
             .selectFrom('personal_tokens')
             .select(['id', 'tenant_id', 'org_id', 'user_id', 'created_at', 'second_factor'])
-            .where('tenant_id', '=', tenantId)
-            .where('token_hash', '=', hash)
+            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+            .where((eb) => eb('token_hash', '=', textValue(eb, hash)))
             .where('revoked_at', 'is', null)
             .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
             .executeTakeFirst()
@@ -406,15 +407,19 @@ export async function findAndTouchLivePersonalToken(
         await trx
             .updateTable('personal_tokens')
             .set({ last_used_at: family.currentTime() })
-            .where('tenant_id', '=', tenantId)
-            .where('id', '=', found.id)
+            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+            .where((eb) => eb('id', '=', uuidValue(eb, found.id)))
             .where('revoked_at', 'is', null)
             .where((eb) =>
                 eb.or([
                     eb('last_used_at', 'is', null),
                     // The clock `last_used_at` is stamped on (the world clock, in a simulated world), for a write that only
                     // saves writes: a skew moves when the next one lands.
-                    eb('last_used_at', '<', new Date(currentInstant().getTime() - LAST_USED_GRANULARITY_MS)),
+                    eb(
+                        'last_used_at',
+                        '<',
+                        instantValue(eb, new Date(currentInstant().getTime() - LAST_USED_GRANULARITY_MS)),
+                    ),
                 ]),
             )
             .execute()
@@ -469,12 +474,15 @@ export async function findDeadPersonalToken(
                 // nothing that matters at a week.
                 const cutoff = new Date(currentInstant().getTime() - DEAD_TOKEN_RECORDED_DAYS * DAY_MS).toISOString()
                 return eb
-                    .or([eb('revoked_at', '<=', cutoff), eb('expires_at', '<=', cutoff)])
+                    .or([
+                        eb('revoked_at', '<=', instantValue(eb, cutoff)),
+                        eb('expires_at', '<=', instantValue(eb, cutoff)),
+                    ])
                     .$castTo<boolean | null>()
                     .as('ended_long_ago')
             })
-            .where('tenant_id', '=', tenantId)
-            .where('token_hash', '=', hash)
+            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+            .where((eb) => eb('token_hash', '=', textValue(eb, hash)))
             .where((eb) =>
                 eb.or([
                     eb('revoked_at', 'is not', null),
