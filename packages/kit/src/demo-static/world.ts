@@ -1,4 +1,3 @@
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { presets } from '@sssb/app-config/presets'
 import { flags as appSimulatorFlags } from '@sssb/app-config/simulator'
@@ -55,6 +54,7 @@ import {
 import { declaredPorts } from '../core/app-ports'
 import { JOB_STATUS_CHANGED_STATUSES, type JobStatus } from '../core/job-status'
 import { DEFAULT_LOCALE, isLocale } from '../core/locale'
+import { operatorOrgSlug } from '../core/operator-org'
 import {
     type NotificationKind,
     type NotificationPayload,
@@ -593,7 +593,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const pendingSecondFactor =
         person !== null &&
         (secondFactors.passedAt(person.id) === null || secondFactors.state(person.id).factors.length === 0) &&
-        demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)
+        demoRequiresSecondFactor(requiredSecondFactor, person, operatorOrgSlug())
 
     // Twin of the auth port's sighting: whoever is signed in, and not still owing a second factor, is seen in the team
     // they act in, at sign-in, on each switch of team and when they save a new name.
@@ -2692,7 +2692,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // The twin of the server's step-up (`requireRecentSecondFactor`): whether a sensitive action now asks for a
         // second factor, read as it is called, and whether this person has nothing to prove one with.
         stepUpNeeded: (maxAgeMinutes: number): { enrol: boolean } | null => {
-            if (person === null || !demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)) return null
+            if (person === null || !demoRequiresSecondFactor(requiredSecondFactor, person, operatorOrgSlug()))
+                return null
             const passedAt = secondFactors.passedAt(person.id)
             const provable = secondFactors.state(person.id).factors.includes('authenticator')
             if (provable && passedAt !== null && Date.now() - passedAt < (maxAgeMinutes + 1) * 60_000) return null

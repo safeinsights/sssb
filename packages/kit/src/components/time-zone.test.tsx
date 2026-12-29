@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider, useTimeZone } from 'next-intl'
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,9 @@ import enFramework from '../i18n/messages/en.json'
 import { ProfileScreen, type ProfileValues } from './profile-screen'
 import { JobTimeline } from './job-timeline'
 import { AcceptancesSection } from './agreements/acceptances-section'
-import { DisplayTimeZoneProvider, useDisplayTimeZone } from './time-zone'
+import { AuditListScreen } from './audit-list-screen'
+import { DisplayTimeZoneProvider, useDisplayTimeZone, useFormatInstant } from './time-zone'
+import { WebhookDeliveriesCard } from './webhook-endpoints-card'
 
 /**
  * The display zone reaches SSSB's screens through `DisplayTimeZoneProvider`: the server's zone as given, and, for a
@@ -107,6 +109,130 @@ describe('the display time zone provider', () => {
         })
         unmounts.push(() => root.unmount())
         expect(container.textContent).toContain('Dec 5, 2026, 12:30 PM CST')
+    })
+})
+
+/**
+ * A page the server renders with its times in it, and a browser in another zone (safeinsights/sssb#1371): each process has
+ * a zone of its own, which `TZ` sets, and Node reads again when it is assigned.
+ */
+describe('an instant on a page the server renders', () => {
+    // 03:00 on the 28th in UTC, 20:00 on the 27th in Denver: another day, not only another hour.
+    const AT = '2026-12-28T03:00:00.000Z'
+    const before = process.env['TZ']
+    afterEach(() => {
+        if (before === undefined) delete process.env['TZ']
+        else process.env['TZ'] = before
+    })
+
+    function Instant() {
+        const show = useFormatInstant()
+        return <time>{show(AT, 'dateTime')}</time>
+    }
+    const nothing = () => {}
+    const SCREENS: Array<[string, ReactNode]> = [
+        ['a component of the app', <Instant key="i" />],
+        ['the job timeline', <JobTimeline key="j" timeline={[{ status: 'queued', at: AT }]} />],
+        [
+            'the audit list',
+            <AuditListScreen
+                key="a"
+                rows={[
+                    {
+                        id: 'row-1',
+                        at: AT,
+                        action: 'org.updated',
+                        actor: { kind: 'machine' },
+                        which: null,
+                        credentialKind: null,
+                    },
+                ]}
+                query={{}}
+                groups={[]}
+                actors={[]}
+                hasPrevious={false}
+                hasNext={false}
+                loading={false}
+                failed={false}
+                onPrevious={nothing}
+                onNext={nothing}
+                onQueryChange={nothing}
+            />,
+        ],
+        [
+            'the webhook deliveries',
+            <WebhookDeliveriesCard
+                key="w"
+                deliveries={[
+                    {
+                        id: 'delivery-1',
+                        endpointId: 'endpoint-1',
+                        endpointUrl: 'https://hooks.example.test/in',
+                        eventKind: 'fixture.docket-filed',
+                        status: 'delivered',
+                        attemptCount: 1,
+                        lastError: null,
+                        createdAt: AT,
+                        nextAttemptAt: AT,
+                        deliveredAt: AT,
+                    },
+                ]}
+                hasMore={false}
+                loading={false}
+                onMore={nothing}
+            />,
+        ],
+    ]
+
+    async function serve(screen: ReactNode, zone: string | undefined, browser = false) {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const page = (
+            <NextIntlClientProvider locale="en" messages={enFramework} timeZone="UTC">
+                <MantineProvider>
+                    <DisplayTimeZoneProvider timeZone={zone} browser={browser}>
+                        {screen}
+                    </DisplayTimeZoneProvider>
+                </MantineProvider>
+            </NextIntlClientProvider>
+        )
+        // The server's zone is neither UTC nor the reader's, so a render that leaked it would show.
+        process.env['TZ'] = 'Asia/Tokyo'
+        const container = document.createElement('div')
+        container.innerHTML = renderToString(page)
+        const served = container.textContent ?? ''
+        document.body.append(container)
+        process.env['TZ'] = 'America/Denver'
+        const mismatches: string[] = []
+        let root: ReturnType<typeof hydrateRoot> | undefined
+        await act(async () => {
+            root = hydrateRoot(container, page, { onRecoverableError: (error) => mismatches.push(String(error)) })
+        })
+        unmounts.push(() => root!.unmount())
+        return { served, live: container.textContent ?? '', mismatches }
+    }
+
+    it.each(SCREENS)(
+        'is one text in %s on both sides with no zone set, then the time where the reader is',
+        async (_, screen) => {
+            const { served, live, mismatches } = await serve(screen, undefined)
+            expect(served).toContain('Dec 28, 2026, 3:00 AM UTC')
+            expect(mismatches).toEqual([])
+            expect(live).toContain('Dec 27, 2026, 8:00 PM')
+            expect(live).not.toContain('UTC')
+        },
+    )
+
+    it.each(SCREENS)('is the zone set, before and after, in %s', async (_, screen) => {
+        const { served, live, mismatches } = await serve(screen, 'America/Chicago')
+        for (const text of [served, live]) expect(text).toContain('Dec 27, 2026, 9:00 PM CST')
+        expect(mismatches).toEqual([])
+    })
+
+    it("is UTC and then the browser's zone, by name, for a person who chose it with no zone below", async () => {
+        const { served, live, mismatches } = await serve(<Instant />, undefined, true)
+        expect(served).toContain('Dec 28, 2026, 3:00 AM UTC')
+        expect(live).toContain('Dec 27, 2026, 8:00 PM MST')
+        expect(mismatches).toEqual([])
     })
 })
 

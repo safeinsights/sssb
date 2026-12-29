@@ -95,8 +95,8 @@ Read this before adding a table, a column that names a person, storage objects, 
   request and the failing step's code), records `personal-data.erasure-stuck` (with how many were told), and logs a warning
   on every run after one of its failures while it stays stuck: alert on that line to be paged: `SssbApp` does (its `alerts`), and an app deploying otherwise builds the alarm from `@sssb/kit/core/log-terms` (`erasureStuck`), never from the line's wording. Nobody can turn
   the notice off: the preferences grid does not offer it, and a route of yours that stores a person's preferences
-  answers 400 for it (`isMandatoryNotificationKind`, `@sssb/kit/core/notifications`). Under a fixed org source there
-  are no operators, so only the event and the warning say it. An operator's approval of a person's own request, or start
+  answers 400 for it (`isMandatoryNotificationKind`, `@sssb/kit/core/notifications`). Where there
+  are no operators (`staffOrgSlug: null`, or a fixed org source), only the event, with `told: 0`, and the warning say it. An operator's approval of a person's own request, or start
   of one the person asked for, records `personal-data.erasure-approved`, naming them, with the move to `held`, whether
   or not the hold's notices then go out: SSSB owns that verb, so an app's audit verbs do not use it.
 - Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
@@ -105,6 +105,13 @@ Read this before adding a table, a column that names a person, storage objects, 
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
   through the app's own route, authorizing on a subject of the app's own. Don't mount SSSB's operators' handlers
   (below) there: they refuse everyone.
+- An app with no operators (`staffOrgSlug: null`, the teams-and-audit topic) has team admins, and nobody who may
+  approve, resume or cancel someone else's erasure, start one for them, or find a disputed acceptance. So choose
+  `selfErase: 'immediate'` or `'none'`: under `'request'` a request waits for good. `notifyDuringHold: 'operators'` tells
+  nobody. Mount none of the operators' handlers but `heldNoticeGET` and `pauseErasurePOST`, and that last one only with a
+  way to resume, since an erasure a team's admin paused stays paused. Where your own people must do any of these, give them a
+  route of your own, authorized on a subject of your own, as under a fixed org source. The events of a request made by a
+  person in no team, and of an erasure the replay after a restore opens again, go on the trail of the tenant's first team by slug, where its admins can read an erasure's.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under the
   same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never replayed.
