@@ -8,10 +8,11 @@ or when asked. It changes issues and the Project, never code. `$ARGUMENTS` may n
 
 The rules it enforces are `CLAUDE.md`'s "Backlog" bullets; read them first.
 
-1. **Read the state.** `gh issue list -R safeinsights/sssb --state open --limit 300 --json
+1. **Read the state.** `gh issue list -R safeinsights/sssb --state open --limit 2000 --json
 number,title,labels,issueType,updatedAt,body` and the Project's items with their Status
-   (`gh project item-list 6 --owner safeinsights --format json`). The last triage's date is the `Last triaged:` line in
-   the Project's README (`gh project view 6 --owner safeinsights`).
+   (`gh project item-list 6 --owner safeinsights --limit 2000 --format json`). Both cut a longer list off without
+   saying so: check that neither came back at its limit. The last triage's date is the `Last triaged:` line in the
+   Project's README (`gh project view 6 --owner safeinsights`).
 
 2. **Inbox.** An issue missing a type, a `P0`-`P3` label or an `area:*` label, or not on the Project, or on it with no
    Status: classify it (type Bug/Feature/Task, priority, one or two areas, `needs-decision`/`security` when they
@@ -21,7 +22,7 @@ number,title,labels,issueType,updatedAt,body` and the Project's items with their
    field's and option's ids from `gh project field-list 6 --owner safeinsights --format json`.)
 
 3. **Done or obsolete since the last triage.** For each commit on `main` and the integration branches since then
-   (`git log --oneline --since=<date> origin/main origin/integration`), find the open issues it may settle: by `#N`
+   (`git fetch`, then `git log --oneline --since=<date> origin/main --remotes='origin/int*'`), find the open issues it may settle: by `#N`
    in the message or PR, and by the paths, symbols and config keys the issue cites. Close only with evidence, as a
    comment naming the commit and what it changed: `--reason completed` when the work landed, `--reason "not planned"`
    when the premise no longer holds. When the issue is only partly done, edit its body to what is left and say so in a
