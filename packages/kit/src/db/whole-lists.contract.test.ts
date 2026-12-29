@@ -98,6 +98,17 @@ beforeEach(() => {
 const statements = (pattern: RegExp) => sent.filter((call) => pattern.test(call.sql))
 const count = async (query: ReturnType<typeof sql<{ n: string }>>) => Number((await query.execute(observer)).rows[0]!.n)
 
+/** Waits until one other session is waiting for a lock that the code under test holds. */
+const oneWaits = (who: string) =>
+    expect
+        .poll(
+            () =>
+                count(sql`SELECT count(*) AS n FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock'`),
+            { timeout: 10_000, interval: 25, message: `${who} waiting` },
+        )
+        .toBe(1)
+
 describe("the erasure replay's targets", () => {
     const TARGETS = /from "personal_data_replay_targets"/
     const address = 'a'.repeat(64)
@@ -117,7 +128,7 @@ describe("the erasure replay's targets", () => {
         await addReplayTargets(db, tenantId, 'plan', targets)
         sent.length = 0
         const read = await readReplayProgress(db, tenantId)
-        expect(read.targets).toEqual(targets.toSorted(byId).map((one) => ({ ...one, foundSealed: null })))
+        expect(read.targets).toEqual([...targets].sort(byId).map((one) => ({ ...one, foundSealed: null })))
         expect(statements(TARGETS).length).toBeGreaterThan(2)
         for (const { answer } of statements(TARGETS)) expect(answer).toBeLessThan(MIB)
     })
@@ -137,7 +148,7 @@ describe("the erasure replay's targets", () => {
         const targets = [1, 2, 3].map(() => target('b'.repeat(600 * 1024)))
         await addReplayTargets(db, tenantId, 'plan', targets)
         expect((await readReplayProgress(db, tenantId)).targets.map((one) => one.requestId)).toEqual(
-            targets.toSorted(byId).map((one) => one.requestId),
+            [...targets].sort(byId).map((one) => one.requestId),
         )
     })
 
@@ -155,14 +166,7 @@ describe("the erasure replay's targets", () => {
         answered = async (text) => {
             if (adding || !TARGETS.test(text)) return
             adding = addReplayTargets(other, tenantId, 'plan', [late])
-            await expect
-                .poll(
-                    () =>
-                        count(sql`SELECT count(*) AS n FROM pg_stat_activity
-                            WHERE datname = current_database() AND wait_event_type = 'Lock'`),
-                    { timeout: 10_000, interval: 25, message: 'the other replay waiting for the scan row' },
-                )
-                .toBe(1)
+            await oneWaits('the other replay')
         }
         const { targets: read } = await readReplayProgress(db, tenantId)
         expect(await adding).toBe(1)
@@ -286,6 +290,22 @@ describe('the restore guard of the personal tokens', () => {
         expect(listings).toBeLessThan(6)
     })
 
+    test('a token someone else revokes once it is listed waits for the batch, which revokes it', async () => {
+        await mint(3)
+        let theirs: Promise<unknown> | undefined
+        answered = async (text) => {
+            if (theirs || !LISTING.test(text)) return
+            theirs = sql`UPDATE personal_tokens SET revoked_at = now(), revoked_reason = 'app'
+                WHERE revoked_at IS NULL`.execute(observer)
+            await oneWaits('the other revocation')
+        }
+        expect(await stepRestoreGuard(db, tenantId, 7)).toEqual({ kind: 'restored', beat: 8, revoked: 3 })
+        await theirs
+        const reasons = await observer.selectFrom('personal_tokens').select('revoked_reason').distinct().execute()
+        expect(reasons).toEqual([{ revoked_reason: 'restore' }])
+        expect(await revocations()).toBe(3)
+    })
+
     test('20,000 revocations are noted in one step', async () => {
         await mint(20_000)
         await sql`UPDATE personal_tokens SET revoked_at = now(), revoked_reason = 'app'`.execute(observer)
@@ -309,7 +329,7 @@ describe('notices marked read by id', () => {
         sent.length = 0
         expect(await markNotificationsRead(db, tenantId, PERSON, now, [...mine.slice(1), theirs])).toBe(12_000)
         const unread = await observer.selectFrom('notifications').select('id').where('read_at', 'is', null).execute()
-        expect(unread.map((row) => row.id).toSorted()).toEqual([mine[0]!, theirs].toSorted())
+        expect(unread.map((row) => row.id).sort()).toEqual([mine[0]!, theirs].sort())
         // Far under the 4 MiB a request may hold.
         for (const { request } of statements(/update "notifications"/)) expect(request).toBeLessThan(MIB)
     }, 20_000)

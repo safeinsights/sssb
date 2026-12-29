@@ -108,24 +108,14 @@ describe('the replay after a restore that undid 5,000 erasures, over the RDS Dat
         // The first of them finds all 5,000 people, and no longer writes each with a call of its own.
         expect(ticks[0]!.calls).toBeLessThan(600)
 
-        // Each person once, by their id and both addresses, and nothing of the progress left.
-        const requests = await db
-            .getDb()
-            .selectFrom('personal_data_requests')
-            .select(['subject_user_id', 'subject_emails', 'state'])
-            .limit(1_000)
-            .execute()
-        for (const { subject_user_id, subject_emails, state } of requests) {
-            const n = subject_user_id!.slice('fixture-erased-'.length)
-            expect([state, subject_emails]).toEqual([
-                'running',
-                [`erased-${n}@one.example.test`, `erased-${n}@two.example.test`],
-            ])
-        }
-        const whole = await sql<{ people: string; whole: string }>`SELECT count(DISTINCT subject_user_id) AS people,
-            count(*) FILTER (WHERE cardinality(subject_emails) = 2 AND subject_user_id LIKE 'fixture-erased-%') AS whole
+        // Each person once, by their id and their own two addresses, and nothing of the progress left.
+        const reopened = await sql<{ people: string; whole: string }>`
+            SELECT count(DISTINCT subject_user_id) AS people,
+                   count(*) FILTER (WHERE state = 'running' AND subject_emails = ARRAY[
+                       replace(subject_user_id, 'fixture-', '') || '@one.example.test',
+                       replace(subject_user_id, 'fixture-', '') || '@two.example.test']) AS whole
             FROM personal_data_requests`.execute(db.getDb())
-        expect(whole.rows).toEqual([{ people: String(PEOPLE), whole: String(PEOPLE) }])
+        expect(reopened.rows).toEqual([{ people: String(PEOPLE), whole: String(PEOPLE) }])
         expect(await stored('personal_data_replay_scans')).toBe(0)
         // Current again: another tick reopens nobody.
         expect(await runErasureReplay(db, NOW, deps)).toMatchObject({ reopened: 0, failed: 0, deferred: 0 })

@@ -63,10 +63,17 @@ After a restore the guard revokes 2,000 tokens at a time, each batch with its au
 in the same transaction. It ends when a batch finds none. So a token whose mint commits meanwhile is revoked too, where one
 statement did not see it: that is the safe side. 20,000 tokens are about 120 statements, some six seconds at 50 ms.
 
+All of them in one transaction has a ceiling of its own: a tenant with several tens of thousands of live tokens (an
+estimate) could outlast the server's time limit, and then nothing is revoked or counted, on every tick. A commit a batch,
+with the counter moved in the last, would lift it. It was not done because a restore must never leave some tokens live
+with the revocation counted as done, and one transaction says so by itself.
+
 ## A mark-read request names at most 10,000 ids
 
 The handler answers 400 past that, on every transport. The limit is far above the bell's 20 because on `pg` a longer
-list works today, and a low one would break an app's own client there for nothing.
+list works today, and a low one would break an app's own client there for nothing. A review measured the worst case on real
+Postgres: 10,000 ids, a person with 50,000 unread notices and a table never analyzed take 0.85 seconds, where the parameters
+one by one took 0.05. With statistics the new form is the faster.
 
 ## A delivery drain with no bound
 

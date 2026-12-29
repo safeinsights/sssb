@@ -83,6 +83,16 @@ export const DRILLS = [
         fails: 'a target added between two pages of a read waits for its end',
     },
     {
+        id: 'restore-token-lock',
+        file: `${DB}/personal-tokens.ts`,
+        take: '.limit(TOKENS_PER_BATCH)\n            .$call(family.lockRow)',
+        leave: '.limit(TOKENS_PER_BATCH)',
+        suite: 'contract',
+        project: 'kit',
+        test: `${DB}/whole-lists.contract.test.ts`,
+        fails: 'a token someone else revokes once it is listed waits for the batch, which revokes it',
+    },
+    {
         id: 'personal-data-claim',
         file: `${DB}/personal-data.ts`,
         take: ".where((eb) => eb.or([eb('next_run_at', 'is', null), eb('next_run_at', '<=', claim.now)]))\n            .returningAll()",
