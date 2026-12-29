@@ -328,8 +328,8 @@ export interface NotifyOptions {
     actionUrl?: string | undefined
     /**
      * The tenant whose team is told: a slug names one team within a tenant, and another tenant may hold it too. Absent:
-     * the tenant on screen. The world's own calls for a job's team (`onJobCompleted`) and a preset's step (the team it
-     * names) name their team's tenant for you.
+     * the tenant on screen, or, when it has no team of that slug, the one tenant that does. The calls `onJobCompleted` is handed
+     * name the job's tenant for you.
      */
     tenantSlug?: string | undefined
 }

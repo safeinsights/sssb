@@ -210,7 +210,7 @@ function digestRecipientEmail(tenantSlug: string, orgSlug: string, everyone: rea
 }
 
 /** A notice's options for the given tenant's team, a tenant the call names itself winning. */
-function inTenant(tenantSlug: string | undefined, options: NotifyOptions | undefined): NotifyOptions {
+function inTenant(tenantSlug: string, options: NotifyOptions | undefined): NotifyOptions {
     return { ...options, tenantSlug: options?.tenantSlug ?? tenantSlug }
 }
 
@@ -871,6 +871,17 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     /**
+     * Whose team a slug means, for a call that names no tenant: the tenant on screen's when it has one of that slug, else
+     * the one tenant that does, so that mail to another tenant's team, or a preset's step before anyone is signed in,
+     * still tells it. With two other tenants' teams of the slug, neither.
+     */
+    function teamTenant(orgSlug: string): string {
+        const holders = organizations.filter((o) => o.slug === orgSlug)
+        const onlyElsewhere = holders.length === 1 && holders[0]!.tenantSlug !== tenant.slug
+        return onlyElsewhere ? holders[0]!.tenantSlug : tenant.slug
+    }
+
+    /**
      * Twin of notifyMember: fan a notification to ONE named member of `orgSlug` — the recipient shape
      * for a kind addressed to a person rather than to whoever manages the team. `excludePersonId`
      * drops the actor, so handing something to yourself notifies nobody.
@@ -884,7 +895,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         options?: NotifyOptions,
     ) {
         if (recipientPersonId === excludePersonId) return
-        const tenantSlug = options?.tenantSlug ?? tenant.slug
+        const tenantSlug = options?.tenantSlug ?? teamTenant(orgSlug)
         const recipient = allPeople.find(
             (p) =>
                 p.id === recipientPersonId &&
@@ -904,7 +915,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         excludePersonId?: string,
         options?: NotifyOptions,
     ) {
-        const tenantSlug = options?.tenantSlug ?? tenant.slug
+        const tenantSlug = options?.tenantSlug ?? teamTenant(orgSlug)
         for (const p of allPeople) {
             if (p.id === excludePersonId) continue
             // Another tenant's team may have the slug too.
@@ -2048,7 +2059,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 to: email,
                 subject: tEmail('inviteSubject', { org: teamName }),
                 html,
-                at: new Date().toISOString(),
+                at: new Date(Date.now() + clockOffsetRef.current).toISOString(),
             },
             ...prev,
         ])
@@ -2648,16 +2659,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             },
             findPerson: (personId) => allPeople.find((p) => p.id === personId),
             recordAudit: (entry, scope) => appendAudit(entry, scope.tenantSlug, scope.orgSlug),
-            // A step acts on the team it names, before anyone is signed in: that team's tenant, not the one on screen.
-            notifyMemberOf: (orgSlug, recipientPersonId, kind, payload, excludePersonId, options) =>
-                notifyMemberOf(
-                    orgSlug,
-                    recipientPersonId,
-                    kind,
-                    payload,
-                    excludePersonId,
-                    inTenant(findOrg(orgSlug)?.tenantSlug, options),
-                ),
+            notifyMemberOf,
             framework: frameworkPresetOperationHalves,
         }
         let result: { ref?: string | undefined } | false
@@ -2801,7 +2803,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setNotifications((prev) =>
                 prev.map((n) =>
                     n.recipientPersonId === person?.id && n.readAt === null && (ids === undefined || ids.includes(n.id))
-                        ? { ...n, readAt: new Date().toISOString() }
+                        ? // The world's clock, as `createdAt` takes: never read before it was made.
+                          { ...n, readAt: new Date(Date.now() + clockOffsetMs).toISOString() }
                         : n,
                 ),
             ),
