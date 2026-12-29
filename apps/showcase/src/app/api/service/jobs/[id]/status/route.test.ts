@@ -73,6 +73,20 @@ describe('POST /api/service/jobs/[id]/status', () => {
         expect(h.jobForOrg).not.toHaveBeenCalled()
     })
 
+    test('completes a job that made no file, which names no resultKey (#1277)', async () => {
+        h.jobForOrg.mockResolvedValue({ id: 'd0000000-0000-4000-8000-000000000001', status: 'running' })
+
+        expect((await post({ status: 'completed' })).status).toBe(200)
+
+        expect(h.record).toHaveBeenCalledWith(
+            expect.anything(),
+            T1,
+            'd0000000-0000-4000-8000-000000000001',
+            'completed',
+            expect.objectContaining({ resultKey: undefined }),
+        )
+    })
+
     test('400 when an optional field is the wrong type', async () => {
         const response = await post({ status: 'completed', resultKey: 42 })
         expect(response.status).toBe(400)

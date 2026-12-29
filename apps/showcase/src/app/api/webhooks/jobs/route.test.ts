@@ -97,6 +97,18 @@ describe('POST /api/webhooks/jobs: a completion is bound to the job its build wa
 })
 
 describe('POST /api/webhooks/jobs', () => {
+    test('completes a job that made no file, which names no resultKey (#1277)', async () => {
+        h.record.mockResolvedValue('applied')
+
+        const response = await post({ jobId: valid.jobId, tenantId: valid.tenantId, status: 'completed' })
+
+        expect(response.status).toBe(200)
+        expect(h.record).toHaveBeenCalledWith(
+            {},
+            expect.objectContaining({ status: 'completed', resultKey: undefined }),
+        )
+    })
+
     test("400 on a malformed payload that names the token's job; 401 for one naming none", async () => {
         // A body naming no job names none the token is for: refused before the handler, as any other job is.
         expect((await post({ tenantId: 'e0000000-0000-4000-8000-000000000001', status: 'completed' })).status).toBe(401)

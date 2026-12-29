@@ -635,6 +635,7 @@ export function DemoShell({
                             role: p.memberships[0]?.role ?? '',
                             tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
                             teamName: orgSlug && teams.length > 1 ? world.orgName(orgSlug) : undefined,
+                            moreTeams: p.memberships.length - 1,
                         }
                     })}
                     onPick={(personId) => Promise.resolve(world.signIn(personId, returnTo(personId)))}
