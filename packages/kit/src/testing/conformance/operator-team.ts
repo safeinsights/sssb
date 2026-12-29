@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { organizations, people, tenants } from '@sssb/app-config/seed'
+import { operatorOrgSlug } from '../../core/operator-org'
 import { hasStanding } from '../../core/roles'
 import type { SeedOrg, SeedPerson, SeedTenant } from '../../seed/contracts'
 import type { CheckImpl } from './types'
@@ -21,22 +21,26 @@ import type { CheckImpl } from './types'
  *
  * Under a fixed org source (`params.auth.orgSource`) there are no operators: everyone is placed in one home org with
  * the role `none` or `restricted`, and `fixedOrgProblem` refuses the pairing that would make them operators. So the
- * check passes there, whatever the slug names. An app that wants no operator team under the provider's organizations
- * opts out with its reason, and sets a slug no team can have: the match is on the slug alone, so a usable one still makes
- * operators of the team that takes it (safeinsights/sssb#1373).
+ * check passes there, whatever the slug names. An app with no operators says so, `staffOrgSlug: null`, and passes too:
+ * no team matches it (`isOperatorOrg`). An opt-out still leaves the check out, but not the slug: the match is on the slug
+ * alone, so a usable one makes operators of whichever team takes it (safeinsights/sssb#1373).
+ *
+ * An empty slug, or one of another type, fails both tests with the message `operatorOrgSlug` throws.
  */
 export const operatorTeam: CheckImpl = {
     tests: {
         'staffOrgSlug names a team of the seed': async ({ appDir }) => {
+            const slug = operatorOrgSlug()
             const loaded = await paramsOf(appDir)
-            if (isFixedOrgSource(loaded)) return
+            if (slug === null || isFixedOrgSource(loaded)) return
             const world = { tenants, organizations, singleTenant: singleTenantOf(loaded) }
-            const problem = operatorTeamProblem(staffOrgSlug, world)
+            const problem = operatorTeamProblem(slug, world)
             if (problem !== null) throw new Error(problem)
         },
         'the operator team has a seed person with standing in it': async ({ appDir }) => {
-            if (isFixedOrgSource(await paramsOf(appDir))) return
-            const problem = operatorProblem(staffOrgSlug, { tenants, organizations }, people)
+            const slug = operatorOrgSlug()
+            if (slug === null || isFixedOrgSource(await paramsOf(appDir))) return
+            const problem = operatorProblem(slug, { tenants, organizations }, people)
             if (problem !== null) throw new Error(problem)
         },
     },
@@ -44,10 +48,10 @@ export const operatorTeam: CheckImpl = {
 
 const SLUG_FILE = 'staffOrgSlug (src/app-config/abilities.ts)'
 const SEED = 'the seed (src/app-config/seed.ts, or the world it re-exports)'
-const OPT_OUT =
-    "An app that wants no operator team opts out with its reason, optOut: { 'operator-team': '<why>' }, and sets " +
-    "staffOrgSlug to a value no team's slug can be, '(no operator team)' say: left at a usable slug, a customer's team " +
-    'that takes it becomes an operator team.'
+const NO_OPERATORS =
+    'An app with no operators says so, export const staffOrgSlug = null, and this check then passes. Opting out of the ' +
+    "check (optOut: { 'operator-team': '<why>' }) is not that: a slug left here makes operators of whichever customer's " +
+    'team takes it.'
 
 interface ParamsModule {
     params?: { auth?: { orgSource?: unknown; tenancy?: unknown; tenantSlug?: unknown } }
@@ -89,7 +93,7 @@ export function operatorTeamProblem(slug: string, world: SeedTeams & { singleTen
         if (orphan) {
             return (
                 `The team '${slug}', which ${SLUG_FILE} names, is in the tenant '${orphan.tenantSlug}', which ${SEED} ` +
-                `does not have in its tenants, so the team is never made and the app has no operators. ${OPT_OUT}`
+                `does not have in its tenants, so the team is never made and the app has no operators. ${NO_OPERATORS}`
             )
         }
         const named = [...new Set(world.organizations.map((org) => org.slug))].join(', ') || 'none'
@@ -97,7 +101,7 @@ export function operatorTeamProblem(slug: string, world: SeedTeams & { singleTen
             `${SLUG_FILE} is '${slug}', which names no team of ${SEED}, so the app has no operators. If that is ` +
             `your operators' organization, add a team of that slug to the seed's organizations with a person in it; ` +
             `if not, name your operators' team there (the seed's teams: ${named}). Never a customer's team: everyone ` +
-            `with standing in it would manage everything in its tenant. ${OPT_OUT}`
+            `with standing in it would manage everything in its tenant. ${NO_OPERATORS}`
         )
     }
     const served = world.tenants.some((t) => t.slug === world.singleTenant) ? world.singleTenant : null
@@ -106,7 +110,7 @@ export function operatorTeamProblem(slug: string, world: SeedTeams & { singleTen
             `The team '${slug}', which ${SLUG_FILE} names, is in the tenant '${tenant}' in ${SEED}, but ` +
             `config/params.ts serves the tenant '${served}' alone (auth.tenancy 'single'), so nobody can ` +
             `act in it and the app has no operators. Put the operators' team in '${served}', listed ` +
-            `before any other tenant's team of that slug. ${OPT_OUT}`
+            `before any other tenant's team of that slug. ${NO_OPERATORS}`
         )
     }
     return null
@@ -132,6 +136,6 @@ export function operatorProblem(slug: string, world: SeedTeams, seeded: readonly
         (twins
             ? ` Other tenants' teams of that slug do not count: the simulated world binds the first one the seed lists.`
             : '') +
-        ` ${OPT_OUT}`
+        ` ${NO_OPERATORS}`
     )
 }

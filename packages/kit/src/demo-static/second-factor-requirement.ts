@@ -34,14 +34,15 @@ export function demoRequiresSecondFactor(
         tenantSlug: string
         memberships: readonly { orgSlug: string; role: SecondFactorPerson['role'] }[]
     },
-    operatorOrgSlug: string,
+    /** The operator team's slug, or null in an app with no operators. */
+    operatorOrgSlug: string | null,
 ): boolean {
     if (required === 'off') return false
     if (required === 'all') return true
     const { orgs = [], roles = [], people } = required.some
     return person.memberships.some(
         ({ orgSlug, role }) =>
-            (orgSlug === operatorOrgSlug && hasStanding(role)) ||
+            (operatorOrgSlug !== null && orgSlug === operatorOrgSlug && hasStanding(role)) ||
             orgs.includes(orgSlug) ||
             roles.includes(role) ||
             (people !== undefined &&

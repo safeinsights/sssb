@@ -1,11 +1,10 @@
 'use client'
 
 import { Badge, Button, Card, Code, Group, MultiSelect, Stack, Switch, Text, TextInput, Title } from '@mantine/core'
-import { useLocale, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { formatInstant } from '../core/time-zone'
 import { useKitFetch } from './kit-fetch'
-import { useDisplayTimeZone } from './time-zone'
+import { useFormatInstant } from './time-zone'
 import { useMainButtonProps } from './parts'
 
 export interface WebhookEndpointItem {
@@ -230,8 +229,7 @@ export function WebhookDeliveriesCard({
     onRefresh?: () => void
 }) {
     const t = useTranslations('webhooks')
-    const locale = useLocale()
-    const timeZone = useDisplayTimeZone()
+    const showInstant = useFormatInstant()
     return (
         <Card withBorder padding="lg" radius="md" data-testid="webhook-deliveries-card">
             <Stack gap="md">
@@ -280,11 +278,7 @@ export function WebhookDeliveriesCard({
                                 </Text>
                                 <Text size="xs" c="gray.7">
                                     {t('deliveryQueued', {
-                                        when: formatInstant(delivery.createdAt, {
-                                            locale,
-                                            style: 'dateTime',
-                                            timeZone,
-                                        }),
+                                        when: showInstant(delivery.createdAt, 'dateTime'),
                                     })}
                                 </Text>
                                 {delivery.lastError ? (

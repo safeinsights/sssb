@@ -14,7 +14,7 @@ Read this before touching sign-in, the security page, the second-factor setting,
 - A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
   `{ some: { orgs?, roles?, people? } }` (`people: true` asks the app's own `secondFactorRequiredFor`, exported from the
   abilities seam). Under `some` a person any of whose teams matches any scope is covered in every team of theirs, and
-  standing in the operator org always covers. A mistyped org slug matches nobody, so it covers nobody: check the slugs.
+  standing in the operator org, where the app has one, always covers. A mistyped org slug matches nobody, so it covers nobody: check the slugs.
   Under a multi tenancy a slug is not tenant-qualified, so it covers the team of that name in every tenant; and `roles`
   matches the person's role in a team, never the restricted flag (`user.restricted`) alone.
   The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody

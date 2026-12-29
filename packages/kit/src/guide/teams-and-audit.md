@@ -16,10 +16,14 @@ Read this before touching team management, member roles, or anything that shows 
   tenant is that tenant's operator team, and no customer's team may take it. Where every tenant is a customer's, which
   tenant your operators sit in (and whether another needs a team of its own) is a product decision: ask its owner.
   The conformance suite's `operator-team` check fails a slug that names no seed team, or a seed team nobody has
-  standing in or can act in; it passes under a fixed org source, where there are no operators, and an app that wants no operator
-  team opts out with its reason and sets `staffOrgSlug` to a value no team's slug can be (`'(no operator team)'`, say),
-  since a usable one makes operators of whichever customer's team takes it. Keep the seed's slugs unique across its tenants: the simulated sign-in and the seed's
+  standing in or can act in; it passes under a fixed org source, where there are no operators. Keep the seed's slugs unique across its tenants: the simulated sign-in and the seed's
   `findOrg` look a team up by slug alone, and the check judges only the first team of that slug.
+- An app with no operators says so: `export const staffOrgSlug = null`, with the operator team and its people taken out
+  of the seed. No team's slug then makes anyone an operator, and `operator-team` passes. Don't opt out of the check
+  instead: that leaves the slug live, for whichever customer's team takes it. An empty slug is refused, since it names no
+  team: the check fails, and a deployment does not boot. In code of your own compare `staffOrgSlug` only with a slug that is there: a column or a field that may be `null`
+  equals it. With `null` nobody acts across teams, and what SSSB
+  leaves to operators has no one to do it: the personal-data topic says what that is and what to choose.
 - Team management is the kit's. Mount its handlers, one line each, from
   `@sssb/kit/server-lib/team-handlers` under `src/app/api/org/`, as the generated app does:
     - `invites/route.ts`: `inviteToTeamPOST` as POST;

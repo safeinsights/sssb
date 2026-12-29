@@ -22,7 +22,7 @@ const h = vi.hoisted(() => ({
     downloadExport: vi.fn(),
 }))
 // The staff org is this app's own (`staffOrgSlug`), read here rather than written, so replacing the seed and the staff
-// org leaves this file as it is.
+// org leaves this file as it is, and so does an app with no operators (`null`): the tenant then has no staff org.
 vi.mock('@sssb/kit/adapters/index', async () => ({
     auth: { requireUser: h.requireUser },
     // The tenant's orgs, read through `withTenant` and a query builder (a person with no membership uses the staff org).
@@ -33,7 +33,7 @@ vi.mock('@sssb/kit/adapters/index', async () => ({
             const staff = (await import('@/app-config/abilities')).staffOrgSlug
             query['execute'] = () => [
                 { id: 'org-frontline', slug: 'frontline' },
-                { id: 'org-staff', slug: staff },
+                ...(staff === null ? [] : [{ id: 'org-staff', slug: staff }]),
             ]
             return run(query)
         },
@@ -48,7 +48,7 @@ vi.mock('@sssb/kit/db/org-lookup', async () => {
     return {
         orgBindingsForSlugs: async () => [],
         orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
-            ({ frontline: 'org-frontline', [staffOrgSlug]: 'org-staff' })[slug] ?? null,
+            slug === 'frontline' ? 'org-frontline' : slug === staffOrgSlug ? 'org-staff' : null,
     }
 })
 vi.mock('@sssb/kit/db/personal-data', async (importOriginal) => ({
@@ -100,7 +100,12 @@ beforeEach(() => {
         orgSlug: 'frontline',
         orgId: 'org-frontline',
     })
-    noteSessionOrg({ tenantSlug: tenants[0]!.slug, tenantId: 'tenant-1', orgSlug: staffOrgSlug, orgId: 'org-staff' })
+    noteSessionOrg({
+        tenantSlug: tenants[0]!.slug,
+        tenantId: 'tenant-1',
+        orgSlug: OPERATOR.orgSlug,
+        orgId: 'org-staff',
+    })
     for (const fn of Object.values(h)) fn.mockReset()
     h.requireUser.mockResolvedValue(user)
     h.listPersonalDataRequestsOfPerson.mockResolvedValue([])
@@ -144,7 +149,8 @@ describe('the personal-data routes, as this app mounts them', () => {
 // This app's own operator and team admin, against its real abilities and staff org (`staffOrgSlug`,
 // src/app-config/abilities.ts). Who may download a copy is the kit's rule, held here as this app mounts it; an
 // operator's cancel rests on this app's staff org.
-const OPERATOR: AuthUser = { ...user, id: 'user-ops', role: 'admin', orgSlug: staffOrgSlug }
+// With no operators, OPERATOR is the admin of a team like any other, and what only an operator may do is skipped.
+const OPERATOR: AuthUser = { ...user, id: 'user-ops', role: 'admin', orgSlug: staffOrgSlug ?? 'no-operators' }
 const TEAM_ADMIN: AuthUser = { ...user, id: 'user-lead', role: 'admin' }
 const OTHER_ID = '22222222-2222-4222-8222-222222222222'
 const download = (id: string) =>
@@ -166,19 +172,26 @@ describe('what this app’s operators and team admins may do with someone else�
         expect(h.downloadExport).not.toHaveBeenCalled()
     })
 
-    test('an operator cancels any erasure, from any state; a team admin cancels none', async () => {
+    test('a team admin cancels no one else’s erasure', async () => {
         h.getPersonalDataRequest.mockResolvedValue({ ...row('erase'), state: 'paused', requestedBy: 'user-ops' })
         h.requireUser.mockResolvedValue(TEAM_ADMIN)
         expect((await cancel()).status).toBe(404)
         expect(h.cancelRequest).not.toHaveBeenCalled()
+    })
+
+    test.skipIf(staffOrgSlug === null)('an operator cancels any erasure, from any state', async () => {
+        h.getPersonalDataRequest.mockResolvedValue({ ...row('erase'), state: 'paused', requestedBy: 'user-ops' })
         h.requireUser.mockResolvedValue(OPERATOR)
         expect((await cancel()).status).toBe(200)
         expect(h.cancelRequest.mock.calls.at(-1)?.[1]).not.toHaveProperty('from')
     })
 })
 
-test('a person with no membership asks to be erased, recorded in this app’s staff org', async () => {
+test('a person with no membership asks to be erased, recorded in the staff org, or the first team without one', async () => {
     h.requireUser.mockResolvedValue({ ...user, role: 'none', restricted: true, orgSlug: '' })
     expect((await postErase(post('/api/personal-data/erase', { confirm: user.email }))).status).toBe(200)
-    expect(h.requestErasure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ orgId: 'org-staff' }))
+    expect(h.requestErasure).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ orgId: staffOrgSlug === null ? 'org-frontline' : 'org-staff' }),
+    )
 })

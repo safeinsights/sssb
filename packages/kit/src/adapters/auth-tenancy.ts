@@ -251,9 +251,9 @@ export function authRequiredEnv(env: Env = process.env): Record<string, string> 
  * Why a fixed org source cannot run with this app's staff org, or null. The staff org's members wield manage-all
  * (../core/abilities.ts), and every role a fixed org source offers but `none` has standing, so placing everyone the
  * identity provider signs in in the staff org with one would hand them all manage-all. Checked where the auth port is
- * built, with the seam's `staffOrgSlug`, since only the app knows it (`SssbApp` cannot, at synth).
+ * built, with the seam's `staffOrgSlug` (null: no operators, so no home org is refused), since only the app knows it (`SssbApp` cannot, at synth).
  */
-export function fixedOrgProblem(orgSource: AuthOrgSource, staffOrgSlug: string): string | null {
+export function fixedOrgProblem(orgSource: AuthOrgSource, staffOrgSlug: string | null): string | null {
     if (orgSource.kind !== 'fixed' || orgSource.role === 'none' || orgSource.homeOrgSlug !== staffOrgSlug) return null
     return (
         `AUTH_HOME_ORG_SLUG is the staff org ("${staffOrgSlug}") and AUTH_DEFAULT_ROLE is "${orgSource.role}": ` +

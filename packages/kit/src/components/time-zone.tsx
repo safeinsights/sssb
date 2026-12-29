@@ -2,14 +2,20 @@
 
 import { Button, Card, Group, Select, Stack, Text, Title } from '@mantine/core'
 import { NextIntlClientProvider, useLocale, useMessages, useTimeZone, useTranslations } from 'next-intl'
-import { createContext, type ReactNode, useContext, useMemo, useState, useSyncExternalStore } from 'react'
-import { BROWSER_TIME_ZONE, canonicalTimeZone, listTimeZones } from '../core/time-zone'
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useState, useSyncExternalStore } from 'react'
+import {
+    BROWSER_TIME_ZONE,
+    canonicalTimeZone,
+    formatInstant,
+    type InstantStyle,
+    listTimeZones,
+} from '../core/time-zone'
 import { useMainButtonProps } from './parts'
 
 /**
  * The display time zone on the client (safeinsights/sssb#454; the layers are `@sssb/kit/core/time-zone`'s). SSSB's
- * screens read it with {@link useDisplayTimeZone} and format through `formatInstant`; `undefined` means no layer is
- * set, and the screen renders as it did before there was a display zone.
+ * screens show a time with {@link useFormatInstant}. {@link useDisplayTimeZone} is the zone itself; `undefined` means no
+ * layer is set.
  */
 const DisplayTimeZoneContext = createContext<string | undefined>(undefined)
 
@@ -19,6 +25,27 @@ export function useDisplayTimeZone(): string | undefined {
 }
 
 const noSubscription = () => () => {}
+const isLive = () => true
+const isNotLive = () => false
+
+/**
+ * Shows an instant to the reader: `const show = useFormatInstant()`, then `show(row.at, 'dateTime')`, in the active locale
+ * and the display zone, with the zone's short name (`formatInstant`, `@sssb/kit/core/time-zone`).
+ *
+ * With no display zone set, a page the server renders cannot format in "the runtime's zone": the server's is not the
+ * reader's, so the two texts would differ and React would report a hydration mismatch (safeinsights/sssb#1371). There the
+ * server's markup and the first client render both say UTC, with its name, and the reader's own zone, with no name, takes
+ * its place once the page is live. A component first rendered in the browser shows the reader's zone at once.
+ */
+export function useFormatInstant(): (value: string | number | Date, style: InstantStyle) => string {
+    const locale = useLocale()
+    const timeZone = useDisplayTimeZone()
+    // With a zone set nothing waits for the page to be live, so the component is not rendered again for it.
+    const live = useSyncExternalStore(noSubscription, isLive, timeZone === undefined ? isNotLive : isLive)
+    const zone = timeZone ?? (live ? undefined : 'UTC')
+    return useCallback((value, style) => formatInstant(value, { locale, style, timeZone: zone }), [locale, zone])
+}
+
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 const noZone = () => undefined
 

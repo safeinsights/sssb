@@ -369,7 +369,7 @@ What does name them is yours to change in the same commit:
 - `apps/<app>/tests/people.ts`, the one file the specs take the seed's people and tenants from: edit its ids
   (`apps/<app>/src/seed/people.test.ts` fails, naming the role, until they fit).
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org, with a person in it who has
-  standing there (the conformance suite's `operator-team` check).
+  standing there (the conformance suite's `operator-team` check), or be `null`, for an app with no operators.
 
 What the seed must keep is its SHAPE, not its content: the exports the framework reads through
 `@sssb/app-config/seed` (`tenants`, `organizations`, `people`, `agreements`, `jobSchedules`, `findTenant`,
@@ -1747,7 +1747,7 @@ the home org whatever it names).
 - **`{ some: { orgs?, roles?, people? } }`**: a person is covered, in every team of theirs, once any scope matches any
   of their teams: `orgs` (team slugs; a mistyped one covers nobody, and under a multi tenancy one covers the team of
   that name in every tenant), `roles` (their role in a team, never the restricted flag alone) or `people: true`
-  (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
+  (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org, where the app has one, always covers. Under a
   fixed org source only `people` means anything.
 
 Before go-live, `pnpm exec sssb check-real-env --network`, run from the app with the server's environment, asks the
@@ -1836,8 +1836,9 @@ stays UTC: this is display only. The zone is the first of these that is set:
    `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), audited as `org.time-zone-set`;
 3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
 
-With none set, every time renders exactly as it did before the zone existed: no short name, the personal-data screens'
-days in UTC, and everything else in the runtime's own zone. SSSB's notices (a held erasure's, a ready copy's) carry the
+With none set, the personal-data screens' days are in UTC and every other time is in the reader's browser's zone, with no
+short name. On a page the server renders with a time already in it, that time is in UTC, with its name, until the page is
+live (`useFormatInstant` in `@sssb/kit/components/time-zone`, for your own components too). SSSB's notices (a held erasure's, a ready copy's) carry the
 instant and name its day in the reader's zone: the bell in the zone its page resolved, an email or SMS in the
 recipient's team's zone, else the deployment's, since a person's own zone is read only in their session (the simulated
 world reads it too). Schedule summaries keep UTC, and an app kind's copy (`appNotificationCopy`) is handed its payload

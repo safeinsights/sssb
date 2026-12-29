@@ -1,5 +1,5 @@
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import type { AuthPort } from '../../ports/auth'
+import { operatorOrgSlug } from '../../core/operator-org'
 import { authSettings } from '../auth-tenancy'
 import { authMemory, configuredAuth } from '../configured-auth'
 import { orgRowsOf } from '../org-rows'
@@ -30,7 +30,7 @@ export function simulatedAuth(): AuthPort {
             fakeAuth,
             authSettings(),
             fakeIdentitySource,
-            staffOrgSlug,
+            operatorOrgSlug(),
             orgRowsOf(fakeDb),
             secondFactorRuleOver(fakeDb),
             peopleDirectoryOf(fakeDb),

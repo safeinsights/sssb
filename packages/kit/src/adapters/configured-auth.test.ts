@@ -108,6 +108,7 @@ function setup(
     secondFactorRule?: (person: SecondFactorPerson) => Promise<boolean>,
     people?: Pick<PeopleDirectoryStrategy, 'seen'>,
     signIns?: Pick<SignInAudit, 'seen'>,
+    operators: string | null = STAFF_ORG,
 ) {
     const base = {
         getCurrentUser: vi.fn(async () =>
@@ -163,7 +164,7 @@ function setup(
         base,
         { secondFactor: { kind: 'off' }, ...settings, tenantMetadataKey: 'tenantSlug', accountErasure: 'keep' },
         source,
-        STAFF_ORG,
+        operators,
         rows,
         secondFactorRule,
         people,
@@ -1032,6 +1033,31 @@ describe.each([
                 { slug: 'depot', role: 'member' },
                 { slug: STAFF_ORG, role: 'none' },
             ])
+            expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot' })
+        })
+
+        it('under some, covers no one for standing in an operator org the app says it does not have', async () => {
+            const table = [
+                ...BOUND_ROWS,
+                { id: 'row-staff', tenantId: 'tenant-harbor', slug: STAFF_ORG, providerOrgId: `org_${STAFF_ORG}` },
+            ]
+            const settings = some({ orgs: ['annex'] })
+            const { auth, base } = setup(
+                settings,
+                HARBOR_PERSON,
+                {},
+                undefined,
+                table,
+                undefined,
+                undefined,
+                undefined,
+                null,
+            )
+            memberships(base, [
+                { slug: 'depot', role: 'member' },
+                { slug: STAFF_ORG, role: 'admin' },
+            ])
+            vi.mocked(base.getCurrentUser).mockResolvedValue(actingIn('depot', 'member'))
             expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot' })
         })
 
