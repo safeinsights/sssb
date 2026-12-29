@@ -17,7 +17,7 @@ import {
     resolveEnabledChannels,
 } from '../core/notifications'
 import { processState } from '../core/process-state'
-import { canManageOrg, type Role } from '../core/roles'
+import { canManageOrg, type ManagerRole, type Role } from '../core/roles'
 import { BROWSER_TIME_ZONE, resolveDisplayTimeZone } from '../core/time-zone'
 import { jobKindAndOrg } from '../db/jobs'
 import { insertNotification, readPrefRows } from '../db/notifications'
@@ -68,6 +68,11 @@ export interface NotifyDeps {
      * translate or defer in, and has to hear of the failures a server swallows.
      */
     harness?: NotifyHarness | undefined
+    /**
+     * SSSB's own: told of each notice that failed, one whose in-app row alone could not be written included, and why. The
+     * simulated job runner warns with it, since `notifyMember` and `notifyAdmins` answer the failure and throw nothing.
+     */
+    noticeFailed?: ((failure: Omit<NotifyFailure, 'channel'>) => void) | undefined
 }
 
 /** One fan-out failure, as a test hears of it: which channel, of what notice, to whom, and why. */
@@ -132,6 +137,16 @@ function tellHarness(
     cause: unknown,
 ): void {
     harness?.failed({ channel, kind, recipientUserId, cause })
+}
+
+/** Tells whoever listens that this recipient's notice failed: a test's harness, and the simulated job runner. */
+function tellNoticeFailed(
+    deps: NotifyDeps,
+    { kind, recipientUserId }: Pick<NotifyInput, 'kind' | 'recipientUserId'>,
+    cause: unknown,
+): void {
+    tellHarness(deps, { kind, recipientUserId }, null, cause)
+    deps.noticeFailed?.({ kind, recipientUserId, cause })
 }
 
 /**
@@ -350,7 +365,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
 
 /**
  * What `notifyAdmins` is handed: the org's member list (the auth port's `listMembers`), of whom its admins and staff are
- * told, and the notice.
+ * told, or only those with `role`, and the notice.
  */
 export interface NotifyAdminsInput {
     members: Membership[]
@@ -358,6 +373,8 @@ export interface NotifyAdminsInput {
     orgId: string
     kind: NotificationKind
     payload: NotificationPayload
+    /** Only these of the team's managers: its admins alone, or its staff alone. Absent, both. */
+    role?: ManagerRole | undefined
     excludeUserId?: string
     /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every recipient. */
     actionUrl?: string | undefined
@@ -378,7 +395,7 @@ export interface NotifyMemberInput {
 
 /**
  * Fan a notification out to every admin AND staff member of an org, everyone who manages it: for its admins alone, pass
- * `members` filtered by `role === 'admin'`. (The recipient decision for org.invited / job.completed and the app's own
+ * `role: 'admin'`. (The recipient decision for org.invited / job.completed and the app's own
  * manager-addressed kinds — see the decision log.) `members` is the auth port's listMembers result for the org; those
  * told are its ACTIVE members whose role manages it (canManageOrg). `excludeUserId` drops the actor so an inviter isn't
  * told about their own invite. Each recipient is notified independently — one bad one never stalls the rest (the fan-out
@@ -386,7 +403,11 @@ export interface NotifyMemberInput {
  */
 export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): Promise<number> {
     const admins = input.members.filter(
-        (m) => m.status === 'active' && canManageOrg(m.role as Role) && m.id !== input.excludeUserId,
+        (m) =>
+            m.status === 'active' &&
+            canManageOrg(m.role as Role) &&
+            (input.role === undefined || m.role === input.role) &&
+            m.id !== input.excludeUserId,
     )
     // Best-effort per recipient: producers call this AFTER their mutation committed, so a notify
     // failure (a prefs read, even the durable insert) must neither 500 a succeeded action nor
@@ -404,7 +425,7 @@ export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): 
                 payload: input.payload,
                 ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
             }).catch((cause: unknown) => {
-                tellHarness(deps, { kind: input.kind, recipientUserId: admin.id }, null, cause)
+                tellNoticeFailed(deps, { kind: input.kind, recipientUserId: admin.id }, cause)
                 throw cause
             }),
         ),
@@ -447,7 +468,7 @@ export async function notifyMember(deps: NotifyDeps, input: NotifyMemberInput): 
         return reached(fanned)
     } catch (cause) {
         // Same posture as notifyAdmins: the notification layer is never load-bearing for the request.
-        tellHarness(deps, input, null, cause)
+        tellNoticeFailed(deps, input, cause)
         return false
     }
 }

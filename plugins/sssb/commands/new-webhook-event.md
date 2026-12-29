@@ -13,7 +13,10 @@ marketplace to (in SSSB's own repository, read its local showcase app instead).
 Outbound webhooks are the framework's: signed delivery, retries and backoff, the endpoint and delivery rows, the
 route handlers a team's managers register endpoints and read deliveries through, the cards on the team page, and the
 Simulator's Hooks tab. Event kinds are vocabulary you register, and an event reaches only an endpoint a team has
-registered, so the steps below end at an event that is delivered, not one that is queued for nobody:
+registered **with that kind**, so the steps below end at an event that is delivered, not one that is queued for nobody.
+An endpoint registered before you add a kind does not take it: nothing of the new kind is sent there until someone who
+manages the team adds it, under Change events on the endpoint's card. Its signing secret stays, so the receiver changes
+nothing. If the app is deployed and its teams have endpoints, say so to whoever asked for the event:
 
 1. **Register** in `src/app-config/webhooks.ts`: add the kind to `appWebhookEventKinds` (`<entity>.<event>`) and
    its payload shape to `AppWebhookEventPayloadMap`. Payloads are the signed envelope's `data`: keep them small,
@@ -25,8 +28,8 @@ registered, so the steps below end at an event that is delivered, not one that i
    (`webhookEndpointsGET`, `createWebhookEndpointPOST`), `src/app/api/webhook-endpoints/[id]/route.ts`
    (`updateWebhookEndpointPATCH`, `deleteWebhookEndpointDELETE`) and `src/app/api/webhook-deliveries/route.ts`
    (`webhookDeliveriesGET`). They authorize on SSSB's `WebhookEndpoint` subject (the team's managers), check the
-   target with `checkWebhookTarget`, ask for a recent second factor before registering one where the deployment
-   requires one, and audit every change.
+   target with `checkWebhookTarget`, ask for a recent second factor before registering one, or adding a kind to
+   one, where the deployment requires one, and audit every change.
    An app whose seam exports `webhookEndpoints = false` turns those back on by removing the export, mounting the
    routes and rendering the cards; `src/app-config/capabilities.test.ts` pins the setting, so change it there too. The
    conformance suite's `webhook-endpoints` check fails an app that registers kinds and offers no endpoints, or offers

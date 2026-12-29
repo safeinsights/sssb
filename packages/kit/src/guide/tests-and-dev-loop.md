@@ -30,7 +30,9 @@ Read this before writing tests, running the app in development, or ticking sched
 
     `@sssb/kit/testing` has what such a test proves with: `runFanOut`, whom a change tells and what it says (the
     `notifications` topic); `erasePerson` and `expectPersonErased`, that an erasure clears a table (`personal-data`); and
-    `expectAuditHooksScoped` (`teams-and-audit`). `@sssb/kit/adapters/index`, the server's registry, does not load in a
+    `expectAuditHooksScoped` (`teams-and-audit`). A job driven through the simulated runner in a unit test tells nobody,
+    since delivering a notice loads the server's registry: `ctx.notify` answers `false` or `0`, and the runner says why with
+    a warning. Call the handler inside `runFanOut` to test whom it tells. `@sssb/kit/adapters/index`, the server's registry, does not load in a
     test (it imports `server-only`), so a test of code that imports it replaces it with `vi.mock`.
 
 - On the RDS Data API every statement, begin and commit is an HTTPS call. To hold a route to a number of them, call
@@ -55,6 +57,8 @@ Read this before writing tests, running the app in development, or ticking sched
 - A test that needs a scratch directory calls `makeTestTmpDir()` or `makeTestTmpDirAsync()` from
   `@sssb/tools/testing/tmp-dir`, never `mkdtemp` directly. A script that runs Vitest as a gate goes through
   `sssb check-tmpdir-leak`.
+- A spec changes the simulated world's language in the Simulator's panel by the locale's own test id,
+  `simulator-locale-<locale>` (`simulator-locale-es`).
 - E2E specs live in `tests/e2e/` and reach the framework only through `@sssb/kit/testing/e2e` (`sssb check-e2e`).
   Playwright's `workers` stays 1: every worker shares one `.data` behind one dev server. To make a long suite faster on
   CI, give SSSB's workflow `e2e-shards`, which runs it over several runners, each with a world of its own.

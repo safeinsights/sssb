@@ -942,8 +942,8 @@ verbs are labelled in its catalog; label yours in your catalog's `auditActions` 
 plain text: one with a brace (an ICU argument) or a tag, and a verb with no label, read as the verb itself, so nothing
 a row holds is formatted as a message. SSSB's verbs carry their own "which" in the detail: `schedule.fired` the
 `jobKind` and the spawned `jobId`, `schedule.disabled` the `jobKind`, `webhook.delivered` and `webhook.dead` the
-`eventKind` and `endpointId` (and `attempts`, but for a death at an endpoint turned off), `membership.invited` the
-`role`; your own `job.submitted` and `agreement.accepted` rows say which when you record `{ jobKind }` and
+`eventKind` and `endpointId` (and `attempts`, but for a death at an endpoint turned off), `webhook-endpoint.kinds-changed`
+the kinds `added` and `removed`, `membership.invited` the `role`; your own `job.submitted` and `agreement.accepted` rows say which when you record `{ jobKind }` and
 `{ version }`, as SSSB's demonstration app does. Rows written before a verb carried its detail read without it.
 
 The names come from `loadAuditActors({ db, auth }, user)` (`@sssb/kit/server-lib/audit-actors`): the members of the

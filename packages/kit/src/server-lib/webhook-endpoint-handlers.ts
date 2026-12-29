@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
 import { auth, db } from '../adapters/index'
 import { authorize } from '../authz/authorize'
+import type { FrameworkAuditAction } from '../core/audit'
 import { clampKeysetLimit } from '../core/keyset'
-import { isWebhookEventKind, type WebhookEventKind } from '../core/webhook-events'
+import { isWebhookEventKind, type WebhookEventKind, type WebhookKindsChange } from '../core/webhook-events'
 import { webhookHttpUrl } from '../core/webhook-url'
-import { recordAuditEventIn } from '../db/audit'
+import { AUDIT_DETAIL_MAX_BYTES, type AuditDetail, recordAuditEventIn, recordAuditEventsIn } from '../db/audit'
+import { insertLots } from '../db/insert-lots'
 import { parseDbKeysetCursor } from '../db/keyset'
 import { sessionOrgOf } from '../db/session-scope'
 import {
@@ -14,7 +16,7 @@ import {
     endpointForOrg,
     listDeliveriesForOrg,
     listEndpointsForOrg,
-    setEndpointEnabled,
+    updateEndpoint,
 } from '../db/webhooks'
 import type { AuthUser } from '../ports/auth'
 import { NotFoundError } from '../ports/errors'
@@ -37,7 +39,7 @@ import { checkWebhookTarget } from './webhook-dispatch'
  * | ----------------------------- | --------------------------------------- | ----------------------------------------------- |
  * | `webhookEndpointsGET`         | `src/app/api/webhook-endpoints`         | the team's endpoints, newest first, no secret   |
  * | `createWebhookEndpointPOST`   | `src/app/api/webhook-endpoints`         | register `{ url, eventKinds }`; secret once     |
- * | `updateWebhookEndpointPATCH`  | `src/app/api/webhook-endpoints/[id]`    | turn one on or off `{ enabled }`                |
+ * | `updateWebhookEndpointPATCH`  | `src/app/api/webhook-endpoints/[id]`    | turn one on or off, or change its events: `{ enabled?, eventKinds? }` |
  * | `deleteWebhookEndpointDELETE` | `src/app/api/webhook-endpoints/[id]`    | remove one, and its deliveries with it          |
  * | `webhookDeliveriesGET`        | `src/app/api/webhook-deliveries`        | a page of the endpoints' deliveries, newest first |
  *
@@ -54,11 +56,13 @@ import { checkWebhookTarget } from './webhook-dispatch'
  *
  * Registering an endpoint mints a signing secret and an egress URL that outlive the session, so it asks for a recent
  * second factor (ten minutes) where the deployment requires one of the caller, after it authorizes; and it refuses a
- * target with no public address (`checkWebhookTarget`) with a 400, as every delivery does again. Every change writes its
- * audit row in its own transaction (`webhook-endpoint.created`, `.enabled`, `.disabled`, `.deleted`).
+ * target with no public address (`checkWebhookTarget`) with a 400, as every delivery does again. Adding event kinds to an
+ * endpoint asks for the same factor, since more data then leaves; removing some, or turning one on or off, does not. Every
+ * change writes its audit row in its own transaction (`webhook-endpoint.created`, `.kinds-changed`, `.enabled`,
+ * `.disabled`, `.deleted`).
  */
 
-/** How recent a second factor, in minutes, registering an endpoint asks of the caller, as an invitation does. */
+/** How recent a second factor, in minutes, registering an endpoint or adding kinds to one asks, as an invitation does. */
 const ENDPOINT_STEP_UP_MINUTES = 10
 
 /** Every handler acts through the caller's session (`auth.requireUser()`), so its audit rows say so. */
@@ -84,6 +88,24 @@ function eventKindsOf(body: Record<string, unknown>): WebhookEventKind[] | null 
     const kinds = body['eventKinds']
     if (!Array.isArray(kinds) || kinds.length === 0 || !kinds.every(isWebhookEventKind)) return null
     return [...new Set(kinds as WebhookEventKind[])]
+}
+
+/**
+ * The audit details of one change of an endpoint's kinds, each `{ added, removed }`: one, or several where an app with
+ * many kinds names more of them at once than a detail holds.
+ */
+function kindsDetails({ added, removed }: WebhookKindsChange): AuditDetail[] {
+    const named = [...added.map((kind) => ({ added: true, kind })), ...removed.map((kind) => ({ added: false, kind }))]
+    // A kind costs its JSON and a comma; 64 bytes are left for the two keys.
+    const lots = insertLots(
+        named,
+        { rows: named.length, bytes: AUDIT_DETAIL_MAX_BYTES - 64 },
+        ({ kind }) => new TextEncoder().encode(JSON.stringify(kind)).byteLength + 1,
+    )
+    return lots.map((lot) => ({
+        added: lot.filter((item) => item.added).map((item) => item.kind),
+        removed: lot.filter((item) => !item.added).map((item) => item.kind),
+    }))
 }
 
 /**
@@ -146,9 +168,16 @@ export async function createWebhookEndpointPOST(request: Request): Promise<Respo
 }
 
 /**
- * Turns one of the active team's endpoints on or off, `{ enabled }` (mount as `PATCH` at
- * `src/app/api/webhook-endpoints/[id]/route.ts`): `{ id, enabled }`. A turned-off endpoint's queued deliveries die at
- * their next attempt, and it is sent nothing new.
+ * Changes one of the active team's endpoints (mount as `PATCH` at `src/app/api/webhook-endpoints/[id]/route.ts`), with
+ * either field or both, and answers the id with what it was given. Its URL and signing secret stay.
+ *
+ * - `enabled` turns it on or off. A turned-off endpoint's queued deliveries die at their next attempt, and it is sent
+ *   nothing new.
+ * - `eventKinds` replaces the kinds it takes, for the events queued from then on (safeinsights/sssb#1370): how an endpoint
+ *   registered before the app had a kind comes to hear of it. 400 `invalid-event-kinds` for what registering refuses. The
+ *   last of two changes at once stands, and each one's audit row names the kinds it `added` and `removed`. A deployment
+ *   that requires a second factor of the caller is asked for a recent one when a kind is added, and nothing is changed
+ *   without it.
  */
 export async function updateWebhookEndpointPATCH(request: Request, context: IdParams): Promise<Response> {
     return withPortErrors(request, async () => {
@@ -158,20 +187,44 @@ export async function updateWebhookEndpointPATCH(request: Request, context: IdPa
         const team = await activeTeam(user)
         authorize(user, team.orgId, 'update', { type: 'WebhookEndpoint', orgId: team.orgId })
         const id = requireUuidParam((await context.params).id)
-        const { enabled } = await readJsonObject(request)
-        if (typeof enabled !== 'boolean') return Response.json({ error: 'invalid-request' }, { status: 400 })
+        const body = await readJsonObject(request)
+        const enabled = typeof body['enabled'] === 'boolean' ? body['enabled'] : undefined
+        if (enabled === undefined && (body['enabled'] !== undefined || body['eventKinds'] === undefined))
+            return Response.json({ error: 'invalid-request' }, { status: 400 })
+        const eventKinds = body['eventKinds'] === undefined ? undefined : eventKindsOf(body)
+        if (eventKinds === null) return Response.json({ error: 'invalid-event-kinds' }, { status: 400 })
         await requireTeamEndpoint(team, id)
-        await setEndpointEnabled(db, team.tenantId, id, enabled, (trx) =>
-            recordAuditEventIn(db, trx, {
+        // Whether to ask is settled before the transaction, which may hold no other call; whether a kind is added is read
+        // in it, from the locked row.
+        const covered = eventKinds !== undefined && (await auth.secondFactorCoversPerson?.()) === true
+        const change = { enabled, eventKinds }
+        const there = await updateEndpoint(db, team.tenantId, id, change, async (trx, { kinds }) => {
+            // More data would leave than was approved. Thrown here, it undoes the change.
+            if (covered && kinds && kinds.added.length > 0)
+                requireRecentSecondFactor(user, { maxAgeMinutes: ENDPOINT_STEP_UP_MINUTES })
+            const row = (action: FrameworkAuditAction, detail?: AuditDetail) => ({
                 orgId: team.orgId,
                 actorUserId: user.id,
                 credential: SESSION,
-                action: enabled ? 'webhook-endpoint.enabled' : 'webhook-endpoint.disabled',
-                subjectType: 'WebhookEndpoint',
+                action,
+                subjectType: 'WebhookEndpoint' as const,
                 subjectId: id,
-            }),
-        )
-        return Response.json({ id, enabled })
+                ...(detail && { detail }),
+            })
+            await recordAuditEventsIn(db, trx, [
+                ...(kinds ? kindsDetails(kinds).map((detail) => row('webhook-endpoint.kinds-changed', detail)) : []),
+                ...(enabled === undefined
+                    ? []
+                    : [row(enabled ? 'webhook-endpoint.enabled' : 'webhook-endpoint.disabled')]),
+            ])
+        })
+        // Removed since it was looked up.
+        if (!there) throw new NotFoundError()
+        return Response.json({
+            id,
+            ...(enabled !== undefined && { enabled }),
+            ...(eventKinds && { eventKinds }),
+        })
     })
 }
 

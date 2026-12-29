@@ -92,7 +92,7 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
             }
         } finally {
             // Told what was closed even where a later batch failed, since the next run cannot count it. `admins` tells the
-            // admins and the staff. For the admins alone: members.filter((m) => m.role === 'admin').
+            // admins and the staff. For the admins alone, add `role: 'admin'`.
             if (closed > 0) {
                 await ctx.notify?.admins({
                     members,
@@ -115,7 +115,9 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
       in UTC passes every gate, and for some hours of every day it is not the team's, wherever their clock is not UTC's.
     - **The actor** of a change a scheduled run makes is `SCHEDULER_AUDIT_ACTOR`: the audit list shows "The scheduler",
       filters by it and finds it in a search, and an erasure never touches it. A `system:` name of your own reads as
-      "System" there and is in neither the filter nor the search. A kind a person starts records that person, from the
+      "System" there and is in neither the filter nor the search. If the table also keeps who last changed a record, the
+      sweep writes `SCHEDULER_AUDIT_ACTOR` there as well, and the page shows it as the schedule's: the sweep moves
+      `updated_at`, so a page that pairs it with the last person's name says that person did what the schedule did. A kind a person starts records that person, from the
       payload, where the route that submits it wrote them from the session, over anything the request sent:
       `payload: { ...payload, requestedBy: user.id }`. A payload leaves the app: `listServiceJobs` hands it to a service
       caller, and the CodeBuild runner puts it in the build's environment as plain text. So it carries ids, never a
@@ -149,8 +151,8 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
 - A job handler tells people through `ctx.notify`, SSSB's `notifyMember` and `notifyAdmins` bound to the runner's
   deps: `await ctx.notify?.member({ members, tenantId: ctx.tenantId, orgId, recipientUserId, kind, payload })` (or
   `.admins`, without `recipientUserId`), `members` from `ctx.auth.listMembers(org.slug)`. `.admins`, like `notifyAdmins`,
-  tells everyone who manages the team: its admins AND its staff. To tell the admins alone, hand it
-  `members.filter((m) => m.role === 'admin')`. Never import
+  tells everyone who manages the team: its admins AND its staff. To tell the admins alone, pass it `role: 'admin'`. Never
+  import
   `@sssb/kit/server-lib/notify` or `notify-deps` in a handler: the jobs seam that registers it is bundled into the
   static demo too, and those modules are the server's. SSSB's runners (simulated and `in-process`) always set
   `ctx.notify`, and it never throws: a notice it could not deliver answers `false` (or `0`). Under the `codebuild` runner
@@ -221,7 +223,10 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
     ```
 
     `at` is the world's time, which the Simulator's clock moves; `requestedBy` is who started the job, or null for a
-    schedule's, so a job a person started records them. An advance over several of a schedule's slots makes one job,
+    schedule's, so a job a person started records them. Stamp the demo's own rows with that time too, wherever one is made
+    or changed: `new Date(Date.now() + world.clock.offsetMs).toISOString()`. One stamped with the browser's time reads as
+    idle as soon as the clock has been moved past the window. (`world.clock.worldNowIso` is for showing the clock: it stands
+    still between two advances.) An advance over several of a schedule's slots makes one job,
     and one call. Each call reads the rows as the one before left them, and a reset or a preset's load drops those
     still to come. To test it, keep the rows and the `useDemoWorld` call in a hook of your own, render that, call
     `world.clock.advance(ms)` in an `act`, and read the rows after it.

@@ -179,6 +179,21 @@ describe("useDemoWorld's onJobCompleted", () => {
         ])
     })
 
+    it.each([
+        ['admin' as const, 'fixture-lead'],
+        ['staff' as const, 'fixture-hand'],
+    ])("tells the team's %s alone when asked to", async (role, recipient) => {
+        const app = await renderApp({
+            jobNotify: { 'export-dockets': 'never' },
+            onJobCompleted: ({ jobId, kind, orgSlug }, { notifyAdminsOf }) =>
+                notifyAdminsOf(orgSlug!, 'job.completed', { jobId, jobKind: kind, status: 'completed' }, undefined, {
+                    role,
+                }),
+        })
+        act(() => app.world.startJob('export-dockets'))
+        expect(app.world.notifications.map((notice) => notice.recipientPersonId)).toEqual([recipient])
+    })
+
     it("queues a job's webhook event for its own team in its own tenant, not for the team on screen", async () => {
         const app = await renderApp({
             teamSchedules: NIGHTLY,

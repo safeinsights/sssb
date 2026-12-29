@@ -28,7 +28,7 @@ export interface SubmittedJob {
 export interface JobNotifier {
     /** `notifyMember`: one named member of an org; whether they were reached. */
     member(input: NotifyMemberInput): Promise<boolean>
-    /** `notifyAdmins`: every active admin and staff member among `members`; how many were reached. */
+    /** `notifyAdmins`: every active admin and staff member among `members`, or those with `role`; how many were reached. */
     admins(input: NotifyAdminsInput): Promise<number>
 }
 

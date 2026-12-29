@@ -465,7 +465,7 @@ describe('`alongside`: what a caller writes with a function of SSSB', () => {
 
     test('webhook endpoints: created, switched and deleted with it, and it runs only for a row that changed', async () => {
         const { db, orgId, tenantId } = await world()
-        const { createEndpoint, deleteEndpoint, setEndpointEnabled } = await import('./webhooks')
+        const { createEndpoint, deleteEndpoint, setEndpointEnabled, updateEndpoint } = await import('./webhooks')
         const input = {
             tenantId,
             orgId,
@@ -491,6 +491,9 @@ describe('`alongside`: what a caller writes with a function of SSSB', () => {
         // Gone: nothing changes, so nothing is recorded.
         await setEndpointEnabled(db, tenantId, id, true, note)
         await deleteEndpoint(db, tenantId, id, note)
+        // Whoever asks for a change of it is told that it is not there, whichever part they change.
+        expect(await updateEndpoint(db, tenantId, id, { enabled: true }, note)).toBe(false)
+        expect(await updateEndpoint(db, tenantId, id, { eventKinds: ['job.status_changed'] }, note)).toBe(false)
         expect(seen).toHaveLength(3)
     })
 

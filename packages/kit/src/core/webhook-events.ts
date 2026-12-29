@@ -43,6 +43,25 @@ export function isWebhookEventKind(value: unknown): value is WebhookEventKind {
     return typeof value === 'string' && (WEBHOOK_EVENT_KINDS as readonly string[]).includes(value)
 }
 
+/** What a change of an endpoint's event kinds did, as its audit row records it: the kinds it now takes, and those it no longer does. */
+export interface WebhookKindsChange {
+    added: string[]
+    removed: string[]
+}
+
+/** What replacing `from` with `to` changes, or null when both name the same kinds, in whatever order. */
+export function webhookKindsChange(from: readonly string[], to: readonly string[]): WebhookKindsChange | null {
+    const added = to.filter((kind) => !from.includes(kind))
+    const removed = from.filter((kind) => !to.includes(kind))
+    return added.length + removed.length > 0 ? { added, removed } : null
+}
+
+/** `change`, made against one reading of an endpoint's kinds, applied to what it takes now. */
+export function applyWebhookKindsChange(now: readonly string[], change: WebhookKindsChange | null): string[] {
+    if (!change) return [...now]
+    return [...new Set([...now.filter((kind) => !change.removed.includes(kind)), ...change.added])]
+}
+
 /** The payload shape carried by each framework event kind (also the `data` of the signed envelope). */
 interface FrameworkWebhookEventPayloadMap {
     'job.status_changed': { jobId: string; jobKind: string; status: string; orgId: string }

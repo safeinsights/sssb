@@ -539,6 +539,11 @@
         "eventKindsLabel": "Eventos",
         "createButton": "Agregar endpoint",
         "createFailed": "No se agregó el endpoint. Vuelve a intentarlo.",
+        "kindsChange": "Cambiar eventos",
+        "kindsLabel": "Eventos que recibe este endpoint",
+        "kindsSave": "Guardar eventos",
+        "kindsFailed": "No se cambiaron los eventos. Inténtalo de nuevo.",
+        "kindsNotTaken": "No se envían aquí: {kinds}",
         "enabled": "activado",
         "disabled": "desactivado",
         "simulatorEndpointsTitle": "Endpoints",
@@ -937,6 +942,7 @@
             },
             "webhook-endpoint": {
                 "created": "agregó un destino de webhook",
+                "kinds-changed": "cambió los eventos de un destino de webhook",
                 "enabled": "activó un destino de webhook",
                 "disabled": "desactivó un destino de webhook",
                 "deleted": "eliminó un destino de webhook"
