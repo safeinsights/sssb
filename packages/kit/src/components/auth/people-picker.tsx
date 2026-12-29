@@ -151,9 +151,9 @@ export function PeoplePicker({
                                       tenant: person.tenantName,
                                   })
                                 : t('personMeta', { role: person.role, tenant: person.tenantName })}
-                            {person.moreTeams ? (
+                            {(person.moreTeams ?? 0) > 0 ? (
                                 <Text component="span" display="block" inherit>
-                                    {t('personMoreTeams', { count: person.moreTeams })}
+                                    {t('personMoreTeams', { count: person.moreTeams ?? 0 })}
                                 </Text>
                             ) : null}
                         </Text>

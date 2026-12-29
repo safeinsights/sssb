@@ -12,7 +12,8 @@ import { useDemoWorld } from './world'
 /**
  * The static demo's notices (safeinsights/sssb#1318): who is told, when two tenants hold a team of one slug, and when
  * a notice is dated once the world's clock has moved. Ada (`fixture-lead`) and Bo (`fixture-hand`) manage `depot` in
- * `harbor`; Di is the operator. Tess and Uma below are `lakeside`'s own `depot` admin and operator.
+ * `harbor`; Di is the operator. Tess and Uma below are `lakeside`'s own `depot` admin and operator. Both tenants have a
+ * `loft` team, `lakeside`'s listed first, so that `findOrg` answers it while `harbor` is on screen; Lee is in it.
  */
 
 const TWINS = vi.hoisted(() =>
@@ -240,7 +241,7 @@ describe("a notice is dated by the world's clock", () => {
         expect(world.current.smsMessages[0]?.at).toBe(NOW.toISOString())
     })
 
-    it('counts mail unread once, after the clock is reset too', async () => {
+    it('reads mail as seen after the clock is reset, and new mail as unread', async () => {
         fakeNow()
         const world = await renderWorld()
         act(() => world.current.signIn('fixture-lead'))

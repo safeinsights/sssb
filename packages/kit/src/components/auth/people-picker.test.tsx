@@ -54,8 +54,8 @@ describe('PeoplePicker', () => {
         expect(button.textContent).toContain(said)
     })
 
-    it('says nothing of other teams for a person of one', async () => {
-        const button = await pick(async () => {}, [{ ...people[0]!, moreTeams: 0 }])
+    it.each([0, -1])('says nothing of other teams where %i are left', async (moreTeams) => {
+        const button = await pick(async () => {}, [{ ...people[0]!, moreTeams }])
         expect(button.textContent).not.toContain('more team')
     })
 

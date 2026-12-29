@@ -539,8 +539,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [mailScope, setMailScope] = useState<'person' | 'all'>('person')
     // Twin of mailSeenAt (the real app persists this to .data/simulator/state.json, keyed by PersonKey).
     const [mailSeenAt, setMailSeenAt] = useState<Record<string, string>>({})
-    // What each viewpoint had in the world when it last looked, by mail id. The server compares times, which the
-    // demo cannot: its clock moves, so a mail dated ahead stays "new" after a reset, and a later one reads as seen.
+    // What each viewpoint had in the world when it last looked, by mail id. The server compares times, which the demo
+    // cannot: its clock can be reset, leaving a mail dated ahead "new" for one comparison and, were the mark set to that
+    // mail's date, every later one read.
     const [seenMail, setSeenMail] = useState<Record<string, ReadonlySet<string>>>({})
     const [notices, setNotices] = useState<SimulatorNotice[]>([])
     const noticeSeq = useRef(0)
@@ -879,8 +880,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     /**
      * Whose team a slug means, for a call that names no tenant: the tenant on screen's when it has one of that slug, else
-     * the one tenant that does, so that mail to another tenant's team, or a preset's step before anyone is signed in,
-     * still tells it. With two other tenants' teams of the slug, neither.
+     * the one tenant that does, so that an app's call for another tenant's team (its inbound twin's, say) still tells
+     * it. With two other tenants' teams of the slug, neither.
      */
     function teamTenant(orgSlug: string): string {
         const holders = organizations.filter((o) => o.slug === orgSlug)
@@ -2823,7 +2824,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setNotifications((prev) =>
                 prev.map((n) =>
                     n.recipientPersonId === person?.id && n.readAt === null && (ids === undefined || ids.includes(n.id))
-                        ? // The world's clock, as `createdAt` takes: never read before it was made.
+                        ? // The world's clock, as `createdAt` takes.
                           { ...n, readAt: new Date(Date.now() + clockOffsetMs).toISOString() }
                         : n,
                 ),
