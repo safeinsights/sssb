@@ -27,6 +27,7 @@
         "personHint": "Elige una persona sembrada para iniciar sesión:",
         "personMeta": "{role} · {tenant}",
         "personMetaTeam": "{role} · {team} · {tenant}",
+        "personMoreTeams": "{count, plural, one {+# equipo más} other {+# equipos más}}",
         "pickerTooManyAttempts": "Demasiados códigos incorrectos. Espera unos minutos y vuelve a elegir a la persona.",
         "emailLabel": "Correo electrónico",
         "passwordLabel": "Contraseña",

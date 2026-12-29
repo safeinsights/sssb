@@ -685,6 +685,8 @@ export function holdRecipients(input: {
     const recipients = new Map<string, HoldRecipient>()
     for (const org of orgs) {
         const members = people
+            // Another tenant's team may have the slug too.
+            .filter((person) => person.tenantSlug === org.tenantSlug)
             .map((person) => ({ person, role: person.memberships.find((m) => m.orgSlug === org.slug)?.role }))
             .filter((m) => m.role !== undefined)
         const isMember = members.some((m) => m.person.id === subject.id)

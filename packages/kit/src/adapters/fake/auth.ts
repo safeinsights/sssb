@@ -181,15 +181,26 @@ function overlaidMemberships(
         .map((m) => (roles[m.orgSlug] ? { ...m, role: roles[m.orgSlug]! } : m))
 }
 
+/** A seed person as the simulated world holds them: a team a rename changed carries its new name (`updateOrgName`). */
+export type SimulatedPerson = Omit<SeedPerson, 'memberships'> & {
+    memberships: (SeedPerson['memberships'][number] & { orgName?: string })[]
+}
+
 /** Seed + dynamic people as one list — the sign-in picker, Simulator People, and every person
  *  lookup below all need "everyone who can sign in", not just the static seed. A deleted account is in no list, and an
  *  account an erasure removed from an org has no membership of it. */
-export function listAllPeople(): SeedPerson[] {
+export function listAllPeople(): SimulatedPerson[] {
     const { deleted, leftOrgs } = readErasure()
     const team = readTeam()
+    const names = readOrgNames()
     return [...people, ...listDynamicPeople()]
         .filter((person) => !deleted.includes(person.id))
-        .map((person) => ({ ...person, memberships: overlaidMemberships(person, leftOrgs[person.id], team) }))
+        .map((person) => ({
+            ...person,
+            memberships: overlaidMemberships(person, leftOrgs[person.id], team).map((m) =>
+                Object.hasOwn(names, m.orgSlug) ? { ...m, orgName: names[m.orgSlug]! } : m,
+            ),
+        }))
 }
 
 function findPerson(id: string | undefined): SeedPerson | undefined {

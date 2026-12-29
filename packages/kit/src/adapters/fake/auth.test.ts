@@ -733,6 +733,14 @@ describe('team management (safeinsights/sssb#123)', () => {
         const { dataDir } = await import('./data-dir')
         const names = JSON.parse(readFileSync(`${dataDir('auth')}/org-names.json`, 'utf8'))
         expect(names).toEqual({ depot: 'Depot Renamed' })
+
+        // What the sign-in picker lists: the renamed team carries its new name, the other none (#1360).
+        const { listAllPeople } = await import('./auth')
+        const lead = listAllPeople().find((person) => person.id === 'fixture-lead')!
+        expect(lead.memberships).toEqual([
+            { orgSlug: 'depot', role: 'admin', orgName: 'Depot Renamed' },
+            { orgSlug: 'annex', role: 'admin' },
+        ])
     })
 
     test('an invitation to an address an account of the tenant holds gives that account the membership', async () => {

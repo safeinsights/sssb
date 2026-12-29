@@ -299,7 +299,7 @@ export async function listPendingBuilds(): Promise<PendingBuild[]> {
 export async function produceJobArtifact(
     tenantId: string,
     jobId: string,
-): Promise<{ resultKey: string } | { error: string }> {
+): Promise<{ resultKey?: string } | { error: string }> {
     await fakeDb.ready()
     const row = await fakeDb
         .getDb()
@@ -331,8 +331,8 @@ export async function produceJobArtifact(
             firstJobId: row.retry_of ?? row.id,
             ...(app === undefined ? {} : { app }),
         })
-        if (!resultKey) return { error: 'handler produced no artifact' }
-        return { resultKey }
+        // A handler that changes records and makes no file succeeded, as the in-process runner completes it.
+        return resultKey ? { resultKey } : {}
     } catch (error) {
         return { error: error instanceof Error ? error.message : String(error) }
     }
