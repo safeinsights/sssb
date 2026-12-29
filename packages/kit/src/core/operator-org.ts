@@ -24,8 +24,8 @@ function declarationProblem(declared: unknown): string | null {
  * The slug of the operator team, or `null` when the app has no operators.
  *
  * @throws Error when the seam declares anything else, an empty string among them: a session in no team names its team
- *   `''`, so an empty slug is refused rather than read as "none". The auth port reads this as it is built, so a deployment
- *   of such an app does not boot, and its simulated world answers pages and API routes with a 500.
+ *   `''`, so an empty slug is refused rather than read as "none". The auth port reads this as it is built, which
+ *   `next build` does in real mode, so such an app does not build for a deployment, and its simulated world answers pages and API routes with a 500.
  */
 export function operatorOrgSlug(): string | null {
     const declared: unknown = staffOrgSlug

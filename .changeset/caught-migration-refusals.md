@@ -18,6 +18,9 @@ changed: no deployment behaves differently, and no migration runs differently th
 statement, as the guide's `data` topic shows, or drop the function's setting, which is on without it. If the migration has
 already run on a deployment, never edit it: its statement changed no row there. Write the repair as a new migration, as
 0.43.0's release notes say, then name the old one, with its reason, in `rlsMigrationExceptions`
-(`src/app-config/db/rls-proofs.ts`).
+(`src/app-config/db/rls-proofs.ts`). A function's setting itself
+needs no repair, only the exception: the check judges the migration that made the function, whatever a later one does. But
+if a migration that has run on a deployment also called the function to change rows of a table with `FORCE`, it changed
+none there: write that repair first.
 
 A refusal that plpgsql's own `EXCEPTION` block catches is still not seen: read your `DO` blocks and functions for one.

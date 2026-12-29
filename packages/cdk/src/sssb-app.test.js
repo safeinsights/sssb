@@ -587,7 +587,7 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
         ]) {
             expect(isIanaTimeZone(value), JSON.stringify(value)).toBe(kitZone.isIanaTimeZone(value))
         }
-        // The apps leave it unset: nothing reaches the server, and every time renders as before.
+        // The apps leave it unset: nothing reaches the server, and no display zone is set.
         expect(params.ui).toEqual({ theme: {}, timeZone: undefined })
         const plain = synthesize({ appDir, slug: APP_SLUG, transport: 'pg', bundle: false, ui: params.ui })
         expect(lambdaFunction(plain.all, 'Server').env).not.toHaveProperty(['DISPLAY_TIME_ZONE'])

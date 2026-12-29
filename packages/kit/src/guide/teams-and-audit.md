@@ -21,7 +21,7 @@ Read this before touching team management, member roles, or anything that shows 
 - An app with no operators says so: `export const staffOrgSlug = null`, with the operator team and its people taken out
   of the seed. No team's slug then makes anyone an operator, and `operator-team` passes. Don't opt out of the check
   instead: that leaves the slug live, for whichever customer's team takes it. An empty slug is refused, since it names no
-  team: the check fails, and a deployment does not boot. In code of your own compare `staffOrgSlug` only with a slug that is there: a column or a field that may be `null`
+  team: the check fails, and a real-mode build does too. In code of your own compare `staffOrgSlug` only with a slug that is there: a column or a field that may be `null`
   equals it. With `null` nobody acts across teams, and what SSSB
   leaves to operators has no one to do it: the personal-data topic says what that is and what to choose.
 - Team management is the kit's. Mount its handlers, one line each, from

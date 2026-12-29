@@ -30,6 +30,9 @@ scheduled tick goes on from the erasures the replay had stored, which SSSB's tes
 tenant, which wait for the replay, are made again once it is done. The token revocation runs on the next tick too, so
 people whose tokens should have been revoked at the restore will then have to mint again.
 
-Erasing thousands of people again takes hours, not minutes. The replay only opens their erasures, and a tick then starts at
-most 100 runs, of which each person takes two. So 5,000 people take from about four hours, at the default five minutes a
-tick, to twice that (an estimate; a run that is slow makes it longer).
+**Erasing thousands of people again takes days on the Data API, not hours.** The replay only opens their erasures. Each
+person then takes two runs, one after the other's, which made 38 and 50 calls in SSSB's emulator (your own tables, your hooks and the identity provider's calls add to that), and
+a tick starts erasures only in its first 18 seconds, later by as much as `params.server.timeoutSeconds` is above 30. At an assumed 50 ms a call that is about eight runs a tick, so 5,000 people take
+at least four days at the default five minutes a tick (an estimate: nothing was timed on AWS). A shorter `scheduledTick.every`
+shortens it in proportion: a minute makes it under a day. On `pg` a tick may reach its most, 100 runs, and
+5,000 people then take eight hours or more.

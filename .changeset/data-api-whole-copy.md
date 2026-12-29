@@ -22,6 +22,8 @@ rows read over `pg`.
   the generated app's is, where `app_user` may read the whole table, and where the entry exports at most 150 columns. Any
   other is still read in one statement: past 1 MiB on the Data API no copy is made. What your `export` hook reads is yours
   to page.
+- **A Data API port of your own** (few apps have one) says how much one answer may hold in the new optional
+  `DbPort.maxAnswerBytes`; without it a copy is read as before.
 - **The server's log** says which table a failed run was reading, or before which it ran out of time, and what the last
   failure was when an export is given up on.
 - **A single value** over about 900 KB that is not text, JSON or bytes, an array say, is in the copy as the text Postgres

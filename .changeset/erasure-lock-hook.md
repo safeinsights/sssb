@@ -32,4 +32,4 @@ It may only read and lock, and lets its errors out: the erasure's step then fail
 guide's `personal-data` topic has the rest.
 
 **Now deletable.** A table listed under `covers`, and erased by hand in the `erase` hook, only so that its rows were
-locked in the app's order.
+locked in the app's order: list the table under `tables` instead, since every table must be in one of the lists.

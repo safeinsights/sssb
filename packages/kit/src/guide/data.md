@@ -135,7 +135,8 @@ Read this before writing a query, a migration, a table, a database role or funct
     pass fails such a statement, in an `up` or a `down`, on empty tables too, naming the migration and the table, and
     whether or not the migration catches the error. It fails a migration that leaves a function whose settings turn
     `row_security` on too. It cannot see one the migration does not reach on an empty database: the body of a loop over
-    the tenants, or a branch on what a table holds. Nor does it see one whose error plpgsql's `EXCEPTION` catches. A
+    the tenants, or a branch on what a table holds. Nor does it see one whose error plpgsql's `EXCEPTION` catches, or one
+    sent on a connection of the migration's own. A
     migration that has run on a deployment is never edited: if it is right, since it sets each tenant itself, or a later
     migration repairs the rows it missed, name it with that reason in
     `rlsMigrationExceptions` beside `rlsPolicyExceptions` (`RlsMigrationExceptions`, `@sssb/kit/db/rls-proofs`).

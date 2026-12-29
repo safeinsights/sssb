@@ -105,3 +105,6 @@ Found while measuring: `submitJob` handed its payload to the driver as it was, a
 JSON text. The kit's other JSON columns were read for the same fault, and have none: webhook payloads and event kinds,
 notices, audit details and the replay's entries all go through `family.json`, a schedule's `spec` and an acceptance's
 `metadata` are objects by their types.
+
+**Later the same day,** the spike answered: leave these casts and add no more
+(`docs/decisions/2026-12-29-one-call-writes.md`).

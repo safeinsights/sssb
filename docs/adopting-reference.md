@@ -504,7 +504,8 @@ listing that never finishes is a problem doctor names rather than a hang: it say
 tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
 Kysely...), a copy of one below the range the installed kit declares for it (the message says what moves it, a `pnpm add`
-or a catalog entry; pnpm itself only warns), pglite above its range too, while any other peer above its range is only reported, an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
+or a catalog entry; pnpm itself only warns), pglite above its range too, while any other peer above its range is only reported (but where the root declares it and
+the app does not, pnpm can give the kit a copy of its own that is in range, and that second copy fails), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
 have, and an
 `@sssb/*` package out of step with the framework's version, and it reports framework cutover rows your
@@ -1848,7 +1849,7 @@ stays UTC: this is display only. The zone is the first of these that is set:
    `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), audited as `org.time-zone-set`;
 3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
 
-With none set, the personal-data screens' days are in UTC and every other time is in the reader's browser's zone, with no
+With none set, the days of a person's data, their API tokens and their accepted agreements are in UTC, and every other time is in the reader's browser's zone, with no
 short name. On a page the server renders with a time already in it, that time is in UTC, with its name, until the page is
 live (`useFormatInstant` in `@sssb/kit/components/time-zone`, for your own components too). SSSB's notices (a held erasure's, a ready copy's) carry the
 instant and name its day in the reader's zone: the bell in the zone its page resolved, an email or SMS in the

@@ -90,3 +90,5 @@ the microseconds.
 A person's copy of their data (safeinsights/sssb#1378), the job sweeps (safeinsights/sssb#1379), three reads of the
 personal-data service (safeinsights/sssb#1380) and webhook endpoints (safeinsights/sssb#1381) still read whole lists.
 The two ceilings named above, the tokens' one transaction and the targets a tick does not need, are safeinsights/sssb#1383.
+
+**Later the same day:** a person's copy is read in pages (`docs/decisions/2026-12-29-a-copy-read-in-pages.md`).

@@ -16,8 +16,9 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
 1. **Who may do it** is a rule on the entity's subject in `src/app-config/abilities.ts`, granted through the `sameOrg`
    you are handed, never by a role alone. A rule for the team's admins and staff is
    `canManageOrg(actor.role) && !actor.restricted && sameOrg(subject)` (`canManageOrg`, `@sssb/kit/core/roles`), under
-   the action the route authorizes; for its admins alone, `actor.role === 'admin' && !actor.restricted && sameOrg(subject)`: `create`, `update` or `delete` where it is one, `manage` for an act with no verb of its
-   own (assigning). The actions are a fixed set, so you add none. A newly allowed action or a new kind of person is a rule
+   the action the route authorizes: `create`, `update` or `delete` where it is one, `manage` for an act with no verb of
+   its own (assigning). For the team's admins alone it is
+   `actor.role === 'admin' && !actor.restricted && sameOrg(subject)`. The actions are a fixed set, so you add none. A newly allowed action or a new kind of person is a rule
    and a case in its test (create
    `src/app-config/abilities.test.ts` if the app has none); everything is denied unless a rule allows it.
 2. **The route**, `src/app/api/<name>/route.ts` (and `src/app/api/<name>/[id]/route.ts` for one record). Every exported
