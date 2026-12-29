@@ -1479,6 +1479,7 @@ const STEP_CODES = [
     'precheck',
     'step-2.exports',
     'step-3.auth',
+    'step-4.lock',
     'step-4.inventory',
     'step-4.hook',
     'step-5.framework',
@@ -1651,8 +1652,8 @@ function accountOutcomeAfter(before: ErasureAccountOutcome | null, answer: Accou
  *    the request moves to `settling` and to `done`. So the settle pass asks every one again, unless it fails after
  *    step 3 and is retried: the retry skips those the settle pass finished. Until it is cleared, it keeps an address a
  *    later run of the first pass dropped from `subjectEmails`;
- * 4. the inventory's tables (`eraseInventoryTables`), then the app's `erase` hook (`pending` → resumed after a
- *    backoff, the request unchanged);
+ * 4. the inventory's tables (`eraseInventoryTables`), the app's `lock` hook first in their transaction (step code
+ *    `step-4.lock`), then the app's `erase` hook (`pending` → resumed after a backoff, the request unchanged);
  * 5. the framework's tables (`erasePersonRows`);
  * 6. the provider's account (`auth.deleteAccount`), on the first pass only, and last.
  *
@@ -1895,7 +1896,7 @@ export async function runPersonalDataRequest(
         // The app's own services, from its server-only seam, loaded only for an app with a hook to hand them to. A seam
         // that fails to load fails the step: a hook would otherwise run without what it erases through.
         step = 'app-context'
-        const app = inventory.precheck || inventory.erase ? await appContextOf(deps) : undefined
+        const app = inventory.precheck || inventory.lock || inventory.erase ? await appContextOf(deps) : undefined
         const context: PersonalDataHookContext = {
             subject,
             db,
@@ -1964,7 +1965,28 @@ export async function runPersonalDataRequest(
 
         beforeDeadline()
         step = 'step-4.inventory'
-        await eraseInventoryTables(db, tenantId, input, inventory)
+        await eraseInventoryTables(
+            db,
+            tenantId,
+            input,
+            inventory,
+            inventory.lock && {
+                take: async (trx) => {
+                    step = 'step-4.lock'
+                    await inventory.lock?.({
+                        subject,
+                        trx,
+                        ...(app === undefined ? {} : { app }),
+                        now,
+                        pass: context.pass,
+                    })
+                },
+                // Not when the hook returns: one that broke its transaction, or moved it, fails under its own code too.
+                taken: () => {
+                    step = 'step-4.inventory'
+                },
+            },
+        )
         step = 'step-4.hook'
         if (inventory.erase && (await inventory.erase(context)) === 'pending') {
             const waiting = await update(request.state, { ...failure, lastError: 'step-4.pending' })

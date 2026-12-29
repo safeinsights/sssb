@@ -1,6 +1,8 @@
 import {
     DummyDriver,
+    ExpressionWrapper,
     Kysely,
+    ParensNode,
     PostgresAdapter,
     PostgresIntrospector,
     PostgresQueryCompiler,
@@ -57,6 +59,12 @@ describe('read-only tenant work', () => {
         sql`select current_setting('app.mark', true)`,
         sql`${sql.raw('select')} 1`,
         // Not told apart here, and left to the database.
+        sql`${db
+            .selectFrom('jobs')
+            .select('id')
+            .$call(
+                (query) => new ExpressionWrapper(ParensNode.create(query.toOperationNode())),
+            )} union all select id from jobs`,
         sql`/* a note */ select 1`,
         sql`${sql.ref('jobs')}`,
     ])('sends a raw read (%#)', async (statement) => {

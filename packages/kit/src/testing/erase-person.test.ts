@@ -1,6 +1,6 @@
 import { sql } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AnyAppPersonalData, PersonalDataHookContext } from '../core/personal-data'
+import type { AnyAppPersonalData, PersonalDataHookContext, PersonalDataLockContext } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
 import { type ErasedAccount, erasePerson, expectPersonErased } from './index'
 import { makeTestTmpDir } from './tmp-dir'
@@ -117,8 +117,28 @@ describe('erasePerson, then expectPersonErased', () => {
         )
     })
 
+    it("runs the app's lock hook with the test's services, and says what it threw", async () => {
+        await openDockets()
+        const app = { docketClerk: { stamp: (id: string) => `the test's ${id}` } }
+        const lock = vi.fn<(context: PersonalDataLockContext) => Promise<unknown>>(async () => undefined)
+        hooks.value = { lock }
+        await erasePerson(db, tenantId, person, { app })
+        expect(lock.mock.calls.map(([context]) => [context.pass, context.app])).toEqual([
+            ['first', app],
+            ['settle', app],
+        ])
+
+        // A hook written over a column the table has not is found here, on the simulated database.
+        hooks.value = { lock: ({ trx }) => sql`SELECT no_such FROM dockets FOR UPDATE`.execute(trx) }
+        await expect(erasePerson(db, tenantId, person)).rejects.toThrow(
+            /failed \(step-4\.lock\) ×12\); the lock hook threw: column "no_such" does not exist$/,
+        )
+    })
+
     it('throws with what the database refused when an entry cannot be carried out', async () => {
         await openDockets()
+        // The fixture's own lock hook needs the grant too, and would be refused first.
+        hooks.value = { lock: async () => undefined }
         await sql`REVOKE UPDATE ON dockets FROM app_user`.execute(db.getDb())
         try {
             await expect(erasePerson(db, tenantId, person)).rejects.toThrow(

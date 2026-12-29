@@ -1,5 +1,5 @@
 import type { AppContext } from '../core/app-context'
-import type { AnyAppPersonalData, PersonalDataHookContext } from '../core/personal-data'
+import type { AnyAppPersonalData } from '../core/personal-data'
 import type { Account, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { StoragePort } from '../ports/storage'
@@ -13,7 +13,7 @@ import type { ErasedAccount } from './person-erased'
  *
  * It is a whole erasure through SSSB's request service (`@sssb/kit/server-lib/personal-data`), as an operator asks for
  * one: the request, then every run until it is `done`, over the app's own inventory
- * (`src/app-config/personal-data.ts`) with its `precheck` and `erase` hooks. The clock is moved past the hold, the settle
+ * (`src/app-config/personal-data.ts`) with its `precheck`, `lock` and `erase` hooks. The clock is moved past the hold, the settle
  * pass and each backoff, never waited on.
  *
  * What it stands in for: the identity provider (a stand-in that knows the people it is given, and deletes nobody real)
@@ -149,7 +149,7 @@ export interface ErasureRun {
     /** What the service threw, if it did. */
     error: string | null
     /**
-     * What the app's `precheck` or `erase` hook last threw, if it did: the run keeps only the step's code, and the message
+     * What the app's `precheck`, `lock` or `erase` hook last threw, if it did: the run keeps only the step's code, and the message
      * is what says why (a nested transaction's refusal, say).
      */
     hookError: string | null
@@ -175,11 +175,11 @@ const recordingDb = (db: DbPort, erasure: ErasureRun): DbPort => ({
     },
 })
 
-/** `inventory`, with its `precheck` and `erase` hooks recording what they throw in `erasure.hookError`, then rethrowing. */
+/** `inventory`, with its `precheck`, `lock` and `erase` hooks recording what they throw in `erasure.hookError`, then rethrowing. */
 function recordingHooks(inventory: AnyAppPersonalData, erasure: ErasureRun): AnyAppPersonalData {
     const recorded =
-        <T>(name: string, hook: (context: PersonalDataHookContext) => Promise<T>) =>
-        async (context: PersonalDataHookContext): Promise<T> => {
+        <Context, T>(name: string, hook: (context: Context) => Promise<T>) =>
+        async (context: Context): Promise<T> => {
             try {
                 // Called on the inventory, as the run calls it: a hook written as a method keeps its `this`.
                 return await hook.call(inventory, context)
@@ -191,6 +191,7 @@ function recordingHooks(inventory: AnyAppPersonalData, erasure: ErasureRun): Any
     return {
         ...inventory,
         ...(inventory.precheck && { precheck: recorded('precheck', inventory.precheck) }),
+        ...(inventory.lock && { lock: recorded('lock', inventory.lock) }),
         ...(inventory.erase && { erase: recorded('erase', inventory.erase) }),
     }
 }
@@ -269,7 +270,7 @@ export const unfinished = (erasure: ErasureRun): string =>
 /** What the app's own erasure hooks are handed. */
 export interface ErasePersonOptions {
     /**
-     * What the app's `precheck` and `erase` hooks are handed as `context.app`: the test's own fakes. Absent, they are handed
+     * What the app's `precheck`, `lock` and `erase` hooks are handed as `context.app`: the test's own fakes. Absent, they are handed
      * none: the app's server-only seam, which exports the real one, does not load under Vitest.
      */
     app?: AppContext

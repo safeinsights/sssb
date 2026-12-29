@@ -98,6 +98,11 @@ export interface DbFamily {
      */
     tenantInScope(trx: Transaction<DB>): Promise<string | null>
     /**
+     * Whether the statement runs as the role `runWithTenant` switched to (`app_user` in Postgres), as a value to select
+     * beside something else, so that asking costs no statement of its own.
+     */
+    inTenantRole(): RawBuilder<boolean>
+    /**
      * One page of a keyset read: `query`'s rows after `after` (or the first page), newest first by `orderColumn` then
      * `id`, at most `take` of them, each with `keyset_at`, the ordering instant as an ISO-8601 UTC string to the
      * microsecond (the cursor's `at`). `./keyset.ts` owns the paging itself: the clamp, the probe row, the cursor.
@@ -299,6 +304,7 @@ const postgresFamily: DbFamily = {
     realTime: () => sql<string>`now()`,
     writeTime: () => sql<string>`clock_timestamp()`,
     scopedTenant: () => sql<string>`NULLIF(current_setting('app.current_tenant', true), '')::uuid`,
+    inTenantRole: () => sql<boolean>`current_user = 'app_user'`,
     tenantInScope: async (trx) => {
         const { rows } = await sql<{ tenant: string | null }>`
             SELECT NULLIF(current_setting('app.current_tenant', true), '')::uuid::text AS tenant

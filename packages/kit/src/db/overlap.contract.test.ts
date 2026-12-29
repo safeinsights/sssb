@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
-import { type Kysely, sql, type Transaction } from 'kysely'
+import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
+import { personalData } from '@sssb/app-config/personal-data'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { EMULATED_ARNS } from '../adapters/real/contract-data-api'
 import { CONTRACT_SSL, startContractServer, type ContractServer } from '../adapters/real/contract-postgres'
 import { createRealDb } from '../adapters/real/db'
 import { createRealDataApiDb } from '../adapters/real/db-data-api'
 import { RdsDataEmulator } from '../adapters/real/rds-data-emulator'
+import type { AnyAppPersonalData } from '../core/personal-data'
 import { InvalidTransitionError } from '../core/state-machine'
 import type { DbPort } from '../ports/db'
 import { claimDeviceLogin, decideDeviceLogin, insertDeviceLogin, pollDeviceLoginRow } from './device-logins'
@@ -13,6 +15,7 @@ import { recordJobStatus, submitJob } from './jobs'
 import { claimPersonalDataRequest, openPersonalDataRequest } from './personal-data'
 import { runDueSchedules } from './schedules'
 import type { DB } from './schema'
+import { directoryAuth, memoryStorage, runErasure } from '../testing/erase-person'
 import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, runDueDeliveries } from './webhooks'
 
 /*
@@ -22,6 +25,9 @@ import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, runDueDe
  * overlap is certain rather than likely: `overlapping` holds the row on a connection of its own, starts both workers,
  * waits until Postgres says both are waiting on a lock, and only then lets go. So each case fails every time, not now
  * and then, when its row lock (`family.lockRow`) or its one-statement claim goes.
+ *
+ * The erasure's cases are its `lock` hook's: an app's change and a person's erasure that want two rows in opposite orders,
+ * and a hook that moves the erasure's own transaction.
  *
  * Through the `pg` driver and through the RDS Data API driver (its emulator), each over a database of its own.
  */
@@ -69,6 +75,20 @@ async function prepare(database: string): Promise<World & { owner: DbPort }> {
     return { db: owner, owner, observer, tenantId, orgId }
 }
 
+/** Until Postgres says `count` connections to this database are waiting on a lock. */
+const waitingOnLocks = (observer: Kysely<DB>, count: string) =>
+    expect
+        .poll(
+            async () =>
+                (
+                    await sql<{ n: string }>`
+                        SELECT count(*) AS n FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(observer)
+                ).rows[0]!.n,
+            { timeout: 15_000, interval: 25, message: `${count} waiting on a held row` },
+        )
+        .toBe(count)
+
 /** Runs `worker` twice at once, both having met the row `hold` locks before either may go on. */
 async function overlapping<T>(
     observer: Kysely<DB>,
@@ -80,17 +100,7 @@ async function overlapping<T>(
         await observer.transaction().execute(async (trx) => {
             await hold(trx)
             both = Promise.allSettled([worker(), worker()])
-            await expect
-                .poll(
-                    async () =>
-                        (
-                            await sql<{ n: string }>`
-                                SELECT count(*) AS n FROM pg_stat_activity
-                                WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(observer)
-                        ).rows[0]!.n,
-                    { timeout: 15_000, interval: 25, message: 'both workers waiting on the held row' },
-                )
-                .toBe('2')
+            await waitingOnLocks(observer, '2')
         })
     } catch (error) {
         // The row is let go by now: both workers end before the next case, and one that threw says why they never met.
@@ -314,6 +324,119 @@ async function personalDataRunIsClaimedOnce({ db, observer, tenantId }: World): 
     expect(row.attempts).toBe(1)
 }
 
+/**
+ * An app's change locks the later of two dockets a person opened, then wants the earlier; their whole erasure starts in
+ * between, and waits on one of the two before the change goes on. Answers the Postgres code each ended with, if it failed,
+ * and the erasure.
+ */
+async function changeMeetsErasure({ db, observer, tenantId, orgId }: World, lock: AnyAppPersonalData['lock']) {
+    personSerial += 1
+    const personId = `fixture-mover-${personSerial}`
+    const [earlier, later] = await observer
+        .insertInto('dockets')
+        .values(
+            [2, 1].map((minutes) => ({
+                tenant_id: tenantId,
+                org_id: orgId,
+                label: 'Rope',
+                body: '',
+                created_by_user_id: personId,
+                created_at: new Date(NOW.getTime() - minutes * 60_000).toISOString(),
+            })),
+        )
+        .returning('id')
+        .execute()
+    // The code of what the erasure's own transaction last failed with: its run records only the step's.
+    let refused: string | undefined
+    const watched: DbPort = {
+        ...db,
+        withTenant: (tenant, fn, work) =>
+            db.withTenant(tenant, fn, work).catch((error: { code?: string }) => {
+                refused = error.code ?? String(error)
+                throw error
+            }),
+    }
+    const { policy, tables, noPersonalData, covers } = personalData
+    let erasing: ReturnType<typeof runErasure> | undefined
+    const change = await db
+        .withTenant(tenantId, async (trx) => {
+            await trx.selectFrom('dockets').select('id').where('id', '=', later!.id).forUpdate().execute()
+            erasing = runErasure(watched, {
+                tenantId,
+                orgId,
+                personId,
+                auth: directoryAuth([
+                    { account: { id: personId, name: null, emails: [] }, tenantSlug: 'harbor', memberships: [] },
+                ]),
+                storage: memoryStorage(new Map()),
+                inventory: { policy, tables, noPersonalData, covers, ...(lock && { lock }) },
+                appContext: async () => undefined,
+            })
+            await waitingOnLocks(observer, '1')
+            await trx.updateTable('dockets').set({ label: 'Twine' }).where('id', '=', earlier!.id).execute()
+        })
+        .then(
+            () => undefined,
+            (error: { code?: string }) => error.code ?? String(error),
+        )
+    const erasure = await erasing!
+    const rows = await observer
+        .selectFrom('dockets')
+        .select(['label', 'created_by_user_id'])
+        .where('id', 'in', [earlier!.id, later!.id])
+        .orderBy('created_at')
+        .execute()
+    return { change, refused, erasure, personId, rows }
+}
+let personSerial = 0
+
+async function changeAndErasureBothFinish(world: World): Promise<void> {
+    const { change, refused, erasure, rows } = await changeMeetsErasure(world, personalData.lock)
+    expect({ change, refused }).toEqual({ change: undefined, refused: undefined })
+    expect(erasure).toMatchObject({ runs: ['settling', 'done'], state: 'done' })
+    expect(rows.map((row) => row.label)).toEqual(['Twine', 'Rope'])
+    for (const row of rows) expect(row.created_by_user_id).toMatch(/^erased:/)
+}
+
+/** Which of the two Postgres aborts is a matter of who has waited out `deadlock_timeout`, so either will do, never both. */
+async function oneIsAbortedWithoutTheHook(world: World): Promise<void> {
+    const { change, refused, erasure } = await changeMeetsErasure(world, undefined)
+    expect([change, refused].filter((code) => code !== undefined)).toEqual(['40P01'])
+    // The erasure is tried again whichever it was; an app's change is not.
+    expect(erasure.state).toBe('done')
+}
+
+/**
+ * A `lock` hook whose statement moves its transaction to another tenant, or to another role, in a form the guard on its
+ * statements does not catch. Asked for the request before the hook, an erasure in another tenant would match no row and
+ * still end `done`, and one in another role would erase the rows as that role.
+ */
+async function movedTransactionIsRefused(world: World, moved: RawBuilder<unknown>, why: string): Promise<void> {
+    const { db, observer, tenantId, orgId } = world
+    personSerial += 1
+    const personId = `fixture-mover-${personSerial}`
+    await observer
+        .insertInto('dockets')
+        .values({ tenant_id: tenantId, org_id: orgId, label: 'Rope', body: '', created_by_user_id: personId })
+        .execute()
+    const { policy, tables, noPersonalData, covers } = personalData
+    const erasure = await runErasure(db, {
+        tenantId,
+        orgId,
+        personId,
+        auth: directoryAuth([
+            { account: { id: personId, name: null, emails: [] }, tenantSlug: 'harbor', memberships: [] },
+        ]),
+        storage: memoryStorage(new Map()),
+        inventory: { policy, tables, noPersonalData, covers, lock: ({ trx }) => moved.execute(trx) },
+        appContext: async () => undefined,
+    })
+    expect(erasure).toMatchObject({ state: 'running', hookError: null, databaseError: expect.stringContaining(why) })
+    expect(new Set(erasure.runs)).toEqual(new Set(['failed (step-4.lock)']))
+    const named = await observer.selectFrom('dockets').select('id').where('created_by_user_id', '=', personId).execute()
+    expect(named).toHaveLength(1)
+}
+
 describe.each(['pg', 'data-api'] as const)('two workers on one row, through the %s driver', (driver) => {
     let world: World
 
@@ -340,4 +463,20 @@ describe.each(['pg', 'data-api'] as const)('two workers on one row, through the 
     test('two polls of one device login are judged in turn, and one collects it', () =>
         devicePollsAreJudgedInTurn(world))
     test('two runs of one personal-data request: one claims it', () => personalDataRunIsClaimedOnce(world))
+    test("an app's change and an erasure that want two rows in opposite orders both finish, with the lock hook", () =>
+        changeAndErasureBothFinish(world))
+    test('a lock hook that moves its transaction to another tenant fails the erasure, which never ends done', () =>
+        movedTransactionIsRefused(
+            world,
+            sql`SELECT 1 AS one, set_config('app.current_tenant', gen_random_uuid()::text, true) AS moved`,
+            'moved to another tenant by the `lock` hook',
+        ))
+    test('a lock hook that moves its transaction to another role fails the erasure, which never ends done', () =>
+        movedTransactionIsRefused(
+            world,
+            sql`SELECT 1 AS one, set_config('role', 'none', true) AS moved`,
+            'the `lock` hook moved its transaction to another role',
+        ))
+    test('without the lock hook, Postgres aborts one of the two for a deadlock', () =>
+        oneIsAbortedWithoutTheHook(world))
 })
