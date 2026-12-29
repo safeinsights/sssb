@@ -44,7 +44,8 @@ export function OrgGlue({
     // is read again after each.
     const { onRename, renameError, ...team } = useTeamActions({ run, onChanged: () => router.refresh() })
     // The team's outbound webhook endpoints and their deliveries, for its managers (SSSB's handlers under
-    // /api/webhook-endpoints and /api/webhook-deliveries, safeinsights/sssb#1115); registering one may ask for a step-up.
+    // /api/webhook-endpoints and /api/webhook-deliveries, safeinsights/sssb#1115); registering one, or
+    // adding an event to one, may ask for a step-up.
     const webhooks = useWebhookEndpoints({ run, enabled: canManage })
 
     // The org's display time zone (undefined until read): admins set it, as the route's authorize() requires.

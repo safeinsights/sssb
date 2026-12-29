@@ -16,7 +16,13 @@ import { claimPersonalDataRequest, openPersonalDataRequest } from './personal-da
 import { runDueSchedules } from './schedules'
 import type { DB } from './schema'
 import { directoryAuth, memoryStorage, runErasure } from '../testing/erase-person'
-import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, runDueDeliveries } from './webhooks'
+import {
+    createEndpoint,
+    enqueueWebhookEventIn,
+    enqueueWebhookEventsIn,
+    runDueDeliveries,
+    updateEndpoint,
+} from './webhooks'
 
 /*
  * TWO WORKERS ON ONE ROW, ON REAL POSTGRES. Ticks overlap, a webhook is redelivered while its first run is open, a
@@ -155,6 +161,31 @@ async function deliveryIsPostedOnce({ db, observer, tenantId, orgId }: World): P
         .select(['status', 'attempt_count'])
         .executeTakeFirstOrThrow()
     expect(row).toEqual({ status: 'delivered', attempt_count: 1 })
+}
+
+/** Two people take the same kind away at once: the second is judged against what the first left, and changed nothing. */
+async function kindsAreChangedInTurn({ db, observer, tenantId, orgId }: World): Promise<void> {
+    const { id } = await createEndpoint(db, {
+        tenantId,
+        orgId,
+        url: 'https://kinds.example.test/in',
+        eventKinds: ['docket.filed', 'job.status_changed'],
+        secret: 'whsec_kinds',
+        createdBy: 'fixture-lead',
+    })
+    const recorded: unknown[] = []
+    values(
+        await overlapping(
+            observer,
+            (trx) => trx.selectFrom('webhook_endpoints').select('id').where('id', '=', id).forUpdate().execute(),
+            () =>
+                updateEndpoint(db, tenantId, id, { eventKinds: ['docket.filed'] }, async (_trx, { kinds }) => {
+                    recorded.push(kinds)
+                }),
+        ),
+    )
+    expect(recorded).toEqual([{ added: [], removed: ['job.status_changed'] }])
+    await observer.deleteFrom('webhook_endpoints').where('id', '=', id).execute()
 }
 
 /** Two bounded ticks at once over several endpoints' backlogs, which each takes in turns of its own: every row once. */
@@ -456,6 +487,7 @@ describe.each(['pg', 'data-api'] as const)('two workers on one row, through the 
         world = { ...world, db }
     }, 120_000)
 
+    test("two changes of one endpoint's kinds are judged in turn", () => kindsAreChangedInTurn(world))
     test('two ticks post a due webhook delivery once', () => deliveryIsPostedOnce(world))
     test('two ticks post a backlog of several endpoints once each', () => backlogIsPostedOnce(world))
     test('two ticks spawn a due schedule once', () => scheduleSpawnsOnce(world))

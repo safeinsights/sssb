@@ -17,24 +17,32 @@ import { useDemoWorld } from './world'
  * a code in the dialog before the endpoint is made. The endpoints card is stood in for by one button, since what is under
  * test is what the shell does with the card's `onCreate`.
  */
-const card = vi.hoisted(() => ({ created: 0 }))
+const card = vi.hoisted(() => ({ created: 0, kinds: [] as string[] }))
 vi.mock('../components/webhook-endpoints-card', () => ({
     WebhookDeliveriesCard: () => null,
     WebhookEndpointsCard: ({
         endpoints,
         onCreate,
+        onChangeEventKinds,
     }: {
-        endpoints: unknown[]
+        endpoints: { id: string; eventKinds: string[] }[]
         onCreate: (input: { url: string; eventKinds: string[] }) => Promise<void>
+        onChangeEventKinds: (id: string, eventKinds: string[]) => Promise<void>
     }) => {
         card.created = endpoints.length
+        card.kinds = endpoints[0]?.eventKinds ?? []
+        const change = (eventKinds: string[]) => void onChangeEventKinds(endpoints[0]!.id, eventKinds).catch(() => {})
         return (
-            <button
-                data-testid="stub-create"
-                onClick={() =>
-                    void onCreate({ url: 'https://hooks.example.test/a', eventKinds: ['job.status_changed'] })
-                }
-            />
+            <>
+                <button
+                    data-testid="stub-create"
+                    onClick={() =>
+                        void onCreate({ url: 'https://hooks.example.test/a', eventKinds: ['job.status_changed'] })
+                    }
+                />
+                <button data-testid="stub-add-kind" onClick={() => change(['job.status_changed', 'docket.filed'])} />
+                <button data-testid="stub-drop-kind" onClick={() => change(['docket.filed'])} />
+            </>
         )
     },
 }))
@@ -128,6 +136,23 @@ describe('the step-up before a webhook endpoint, in the static demo', () => {
         await run(() => off.byId('stub-create')!.click())
         expect(off.byId('confirm-identity')).toBeNull()
         expect(card.created).toBe(1)
+    })
+
+    it('asks before a kind is added to an endpoint, and not before one is taken away', async () => {
+        const { world, byId } = await mount({ secondFactor: 'all' })
+        await signedInThenAged(world, 1)
+        await run(() => byId('stub-create')!.click())
+        await run(() => byId('stub-add-kind')!.click())
+        expect(byId('confirm-identity')).toBeNull()
+        expect(card.kinds).toEqual(['job.status_changed', 'docket.filed'])
+
+        vi.setSystemTime(Date.now() + 20 * 60_000)
+        await run(() => byId('stub-drop-kind')!.click())
+        expect(byId('confirm-identity')).toBeNull()
+        expect(card.kinds).toEqual(['docket.filed'])
+        await run(() => byId('stub-add-kind')!.click())
+        expect(byId('confirm-identity')).not.toBeNull()
+        expect(card.kinds).toEqual(['docket.filed'])
     })
 
     it('says an invitation was not sent when the step-up is closed without a code', async () => {

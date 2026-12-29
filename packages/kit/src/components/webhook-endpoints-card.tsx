@@ -3,6 +3,12 @@
 import { Badge, Button, Card, Code, Group, MultiSelect, Stack, Switch, Text, TextInput, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+    applyWebhookKindsChange,
+    isWebhookEventKind,
+    type WebhookKindsChange,
+    webhookKindsChange,
+} from '../core/webhook-events'
 import { useKitFetch } from './kit-fetch'
 import { useFormatInstant } from './time-zone'
 import { useMainButtonProps } from './parts'
@@ -17,8 +23,9 @@ export interface WebhookEndpointItem {
 
 /**
  * Router-agnostic outbound-webhook endpoints card, the two-list card pattern: an org
- * admin lists, adds, enables/disables and removes egress endpoints for the active team. Presentational
- * only — the glue owns fetching + the authorize()-gated mutations. The shared secret is generated
+ * admin lists, adds, enables/disables and removes egress endpoints for the active team, and changes the
+ * events one takes (`onChangeEventKinds`), which its secret outlives. Presentational only — the glue owns
+ * fetching + the authorize()-gated mutations. The shared secret is generated
  * server-side and shown ONCE, right after create (house-simple: it's not retrievable again); the card
  * surfaces it in a dismissible callout so the admin can copy it into their receiver.
  */
@@ -27,6 +34,7 @@ export function WebhookEndpointsCard({
     eventKindOptions,
     newSecret,
     onCreate,
+    onChangeEventKinds,
     onToggle,
     onDelete,
     onDismissSecret,
@@ -37,6 +45,11 @@ export function WebhookEndpointsCard({
     /** Set once immediately after a create — the plaintext secret to show exactly once. */
     newSecret: string | null
     onCreate: (input: { url: string; eventKinds: string[] }) => Promise<void>
+    /**
+     * Replaces the events an endpoint takes; rejects when they were not changed. Left out, the card offers no change, and
+     * does not say which of `eventKindOptions` an endpoint misses.
+     */
+    onChangeEventKinds?: ((id: string, eventKinds: string[]) => Promise<void>) | undefined
     onToggle: (id: string, enabled: boolean) => Promise<void>
     onDelete: (id: string) => Promise<void>
     onDismissSecret: () => void
@@ -91,11 +104,15 @@ export function WebhookEndpointsCard({
                             <Group
                                 key={endpoint.id}
                                 justify="space-between"
+                                align="flex-start"
                                 wrap="nowrap"
+                                // Every endpoint's controls read alike: the group says whose they are.
+                                role="group"
+                                aria-labelledby={`webhook-endpoint-url-${endpoint.id}`}
                                 data-testid={`webhook-endpoint-${endpoint.id}`}
                             >
                                 <Stack gap={2} style={{ minWidth: 0 }}>
-                                    <Text size="sm" fw={600} truncate>
+                                    <Text id={`webhook-endpoint-url-${endpoint.id}`} size="sm" fw={600} truncate>
                                         {endpoint.url}
                                     </Text>
                                     <Group gap={4} wrap="wrap">
@@ -105,6 +122,13 @@ export function WebhookEndpointsCard({
                                             </Badge>
                                         ))}
                                     </Group>
+                                    {onChangeEventKinds ? (
+                                        <EndpointKinds
+                                            endpoint={endpoint}
+                                            options={eventKindOptions}
+                                            onChange={(eventKinds) => onChangeEventKinds(endpoint.id, eventKinds)}
+                                        />
+                                    ) : null}
                                 </Stack>
                                 <Group gap="sm" wrap="nowrap">
                                     <Switch
@@ -182,6 +206,112 @@ export function WebhookEndpointsCard({
                 </Stack>
             </Stack>
         </Card>
+    )
+}
+
+/**
+ * The events an endpoint on the card does not take, and the picker that changes them. An endpoint registered before the
+ * app had an event does not take it until someone adds it here.
+ */
+function EndpointKinds({
+    endpoint,
+    options,
+    onChange,
+}: {
+    endpoint: WebhookEndpointItem
+    options: string[]
+    onChange: (eventKinds: string[]) => Promise<void>
+}) {
+    const t = useTranslations('webhooks')
+    const mainButton = useMainButtonProps()
+    // What the person changed, never the list they picked from: the list may be read again while the picker is open, and
+    // saving a copy of the old one would take away a kind somebody else has added.
+    const [open, setOpen] = useState(false)
+    const [change, setChange] = useState<WebhookKindsChange | null>(null)
+    const [saving, setSaving] = useState(false)
+    const [failed, setFailed] = useState(false)
+    const opener = useRef<HTMLButtonElement>(null)
+    const whole = useRef<HTMLDivElement>(null)
+    // One the glue does not offer stays the endpoint's until someone takes it out; one the app no longer registers, which
+    // the server would refuse, goes with the next change.
+    const taken = endpoint.eventKinds.filter(isWebhookEventKind)
+    const missing = options.filter((kind) => !endpoint.eventKinds.includes(kind))
+    const picked = applyWebhookKindsChange(taken, change)
+
+    return (
+        <Stack ref={whole} gap="xs" align="flex-start">
+            {missing.length > 0 ? (
+                <Text size="xs" c="gray.7" data-testid={`webhook-endpoint-missing-${endpoint.id}`}>
+                    {t('kindsNotTaken', { kinds: missing.join(', ') })}
+                </Text>
+            ) : null}
+            <Button
+                ref={opener}
+                size="xs"
+                variant="default"
+                aria-expanded={open}
+                // Not `disabled`, which could not take the focus back when the save ends.
+                aria-disabled={saving}
+                {...(saving && { 'data-disabled': true })}
+                data-testid={`webhook-endpoint-kinds-${endpoint.id}`}
+                onClick={() => {
+                    if (saving) return
+                    setOpen(!open)
+                    setChange(null)
+                    setFailed(false)
+                }}
+            >
+                {t('kindsChange')}
+            </Button>
+            {open ? (
+                <>
+                    <MultiSelect
+                        label={t('kindsLabel')}
+                        data={[...new Set([...options, ...taken])]}
+                        value={picked}
+                        disabled={saving}
+                        data-testid={`webhook-endpoint-kinds-picker-${endpoint.id}`}
+                        onChange={(next) => setChange(webhookKindsChange(taken, next))}
+                    />
+                    <Button
+                        {...mainButton}
+                        size="xs"
+                        loading={saving}
+                        disabled={picked.length === 0}
+                        data-testid={`webhook-endpoint-kinds-save-${endpoint.id}`}
+                        onClick={() => {
+                            setSaving(true)
+                            setFailed(false)
+                            onChange(picked)
+                                .then(() => {
+                                    setOpen(false)
+                                    setChange(null)
+                                    // The pressed button goes with the picker, and a step-up's dialog with its focus.
+                                    // Never taken from wherever the person has gone since.
+                                    const at = document.activeElement
+                                    const leaving = at?.closest('[role="dialog"]') ?? whole.current?.contains(at)
+                                    if (at === document.body || leaving) opener.current?.focus()
+                                })
+                                // A refused change keeps what was picked, and says it did not happen.
+                                .catch(() => setFailed(true))
+                                .finally(() => setSaving(false))
+                        }}
+                    >
+                        {t('kindsSave')}
+                    </Button>
+                    {failed ? (
+                        <Text
+                            size="sm"
+                            c="red.8"
+                            role="alert"
+                            data-testid={`webhook-endpoint-kinds-failed-${endpoint.id}`}
+                        >
+                            {t('kindsFailed')}
+                        </Text>
+                    ) : null}
+                </>
+            ) : null}
+        </Stack>
     )
 }
 
@@ -317,9 +447,10 @@ export function WebhookDeliveriesCard({
  *     <WebhookEndpointsCard {...webhooks.endpointsCard} eventKindOptions={[...WEBHOOK_EVENT_KINDS]} />
  *     <WebhookDeliveriesCard {...webhooks.deliveriesCard} />
  *
- * `run` is the app's step-up (`useStepUp`'s or `useSecondFactorStepUp`'s `run`): registering an endpoint may be asked
- * for a recent second factor, and `run` asks for it and makes the call once more. With `enabled` false it reads
- * nothing. A refused registration rejects, so the card keeps what was typed; the lists are read again after each change.
+ * `run` is the app's step-up (`useStepUp`'s or `useSecondFactorStepUp`'s `run`): registering an endpoint, or adding
+ * events to one, may be asked for a recent second factor, and `run` asks for it and makes the call once more. With
+ * `enabled` false it reads nothing. A refused registration or change of events rejects, so the card keeps what was typed
+ * or picked; the lists are read again after each change.
  */
 export function useWebhookEndpoints({
     run,
@@ -413,6 +544,32 @@ export function useWebhookEndpoints({
                 if (!response.ok) throw new Error(`POST ${endpointsPath} answered ${response.status}`)
                 const { secret } = (await response.json()) as { id: string; secret: string }
                 setNewSecret(secret)
+                await afterChange()
+            },
+            onChangeEventKinds: async (id: string, picked: string[]) => {
+                // The request replaces the whole list, and the page may have been open for hours: what this person changed is
+                // made to the kinds the endpoint takes now, so a kind somebody else added stays. Read inside `run`, since
+                // the step-up's dialog can stand open as long, and the call is then made again.
+                const change = webhookKindsChange(endpoints.find((e) => e.id === id)?.eventKinds ?? [], picked)
+                let eventKinds: string[] = []
+                const response = await run(async () => {
+                    const seq = ++endpointsSeq.current
+                    const read = await fetchKit(endpointsPath)
+                    if (!read.ok) return read
+                    const now = ((await read.json()) as { endpoints: WebhookEndpointItem[] }).endpoints
+                    // On screen too, so a change the server refuses is tried again against what is there.
+                    if (seq === endpointsSeq.current) setEndpoints(now)
+                    const taken = now.find((e) => e.id === id)?.eventKinds.filter(isWebhookEventKind) ?? []
+                    eventKinds = applyWebhookKindsChange(taken, change)
+                    return fetchKit(endpoint(id), {
+                        method: 'PATCH',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ eventKinds }),
+                    })
+                })
+                if (!response.ok) throw new Error(`changing the events of ${endpoint(id)} answered ${response.status}`)
+                // Shown whether or not the lists can be read again.
+                setEndpoints((shown) => shown.map((e) => (e.id === id ? { ...e, eventKinds } : e)))
                 await afterChange()
             },
             // A toggle or a removal that fails (refused, or unable to connect) leaves the lists as they were.

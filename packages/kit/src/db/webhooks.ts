@@ -3,8 +3,10 @@ import {
     type WebhookEnvelope,
     type WebhookEventKind,
     type WebhookEventPayload,
+    type WebhookKindsChange,
     backoffDelayMs,
     isDeliveryDead,
+    webhookKindsChange,
 } from '../core/webhook-events'
 import {
     WEBHOOK_DELIVERY_HEADER,
@@ -702,10 +704,58 @@ export async function endpointForOrg(
     })
 }
 
+/** What `updateEndpoint` did, for its `alongside`: `kinds` is null when the endpoint takes the kinds it took before. */
+export interface EndpointUpdate {
+    id: string
+    kinds: WebhookKindsChange | null
+}
+
 /**
- * Enable/disable an endpoint (scoped to the active org by the caller's prior endpointForOrg check). `alongside` runs in
- * the same transaction, and only when a row changed: an endpoint deleted meanwhile leaves no audit row of an update.
+ * Turns an endpoint on or off, changes the event kinds it takes, or both at once (scoped to the active org by the
+ * caller's prior endpointForOrg check). Its URL and its signing secret stay. `eventKinds` replaces the whole list, and
+ * reaches events queued from then on: a delivery already queued is sent whatever the endpoint takes now.
+ *
+ * `alongside` runs in the same transaction, and only when a row changed: an endpoint deleted meanwhile, or handed the
+ * kinds it already takes, leaves no audit row. It is told which kinds were added and removed, read from the row under its
+ * lock, so two changes at once are each judged against what the other left, and what it throws (a step-up the added kinds
+ * need) undoes the change. Answers whether the endpoint is there.
  */
+export async function updateEndpoint(
+    db: DbPort,
+    tenantId: string,
+    endpointId: string,
+    change: { enabled?: boolean | undefined; eventKinds?: readonly WebhookEventKind[] | undefined },
+    alongside?: Alongside<EndpointUpdate>,
+): Promise<boolean> {
+    const { enabled, eventKinds } = change
+    return db.withTenant(tenantId, async (trx) => {
+        let kinds: WebhookKindsChange | null = null
+        if (eventKinds) {
+            const row = await trx
+                .selectFrom('webhook_endpoints')
+                .select('event_kinds')
+                .where('id', '=', endpointId)
+                .$call(family.lockRow)
+                .executeTakeFirst()
+            if (!row) return false
+            kinds = webhookKindsChange(row.event_kinds as string[], eventKinds)
+        }
+        if (enabled === undefined && !kinds) return true
+        const changed = await trx
+            .updateTable('webhook_endpoints')
+            .set({
+                ...(enabled !== undefined && { enabled }),
+                ...(kinds && eventKinds && { event_kinds: family.json([...eventKinds]) }),
+            })
+            .where('id', '=', endpointId)
+            .executeTakeFirst()
+        if (Number(changed.numUpdatedRows) === 0) return false
+        await alongside?.(trx, { id: endpointId, kinds })
+        return true
+    })
+}
+
+/** {@link updateEndpoint} for the switch alone. */
 export async function setEndpointEnabled(
     db: DbPort,
     tenantId: string,
@@ -713,14 +763,7 @@ export async function setEndpointEnabled(
     enabled: boolean,
     alongside?: Alongside<{ id: string }>,
 ): Promise<void> {
-    await db.withTenant(tenantId, async (trx) => {
-        const changed = await trx
-            .updateTable('webhook_endpoints')
-            .set({ enabled })
-            .where('id', '=', endpointId)
-            .executeTakeFirst()
-        if (Number(changed.numUpdatedRows) > 0) await alongside?.(trx, { id: endpointId })
-    })
+    await updateEndpoint(db, tenantId, endpointId, { enabled }, alongside)
 }
 
 /**

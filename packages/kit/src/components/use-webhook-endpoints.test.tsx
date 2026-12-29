@@ -49,8 +49,15 @@ let served: {
     change: () => Response | Promise<Response>
 }
 
+/** How many calls went through `run`, the step-up. */
+let ran = 0
+/** What happens while the step-up's dialog is open, after which `run` makes its call once more; null for no dialog. */
+let stepUp: (() => void) | null = null
+
 const unmounts: Array<() => void> = []
 beforeEach(() => {
+    ran = 0
+    stepUp = null
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     served = {
         endpoints: () => json({ endpoints: [endpoint('e1')] }),
@@ -72,7 +79,16 @@ afterEach(() => {
 /** The hook as the last render answered it: what a page would spread onto the cards. */
 const page: { current: ReturnType<typeof useWebhookEndpoints> | null } = { current: null }
 function Cards({ enabled, onRender }: { enabled: boolean; onRender: (hook: typeof page.current) => void }) {
-    const webhooks = useWebhookEndpoints({ run: (call) => call(), enabled })
+    const webhooks = useWebhookEndpoints({
+        run: async (call) => {
+            ran += 1
+            const answer = await call()
+            if (!stepUp) return answer
+            stepUp()
+            return call()
+        },
+        enabled,
+    })
     onRender(webhooks)
     return (
         <>
@@ -128,6 +144,64 @@ describe('the endpoints card over useWebhookEndpoints', () => {
         await click('webhook-endpoint-toggle-e1')
         expect(changes()).toEqual([['PATCH', '/api/webhook-endpoints/e1', '{"enabled":false}']])
         expect((byId('webhook-endpoint-toggle-e1') as HTMLInputElement).checked).toBe(false)
+    })
+
+    describe("changing an endpoint's events", () => {
+        const takes = (...eventKinds: string[]) => json({ endpoints: [{ ...endpoint('e1'), eventKinds }] })
+        const change = (...kinds: string[]) => page.current!.endpointsCard.onChangeEventKinds('e1', kinds)
+        const sent = () => changes().map(([, , body]) => JSON.parse(body as string).eventKinds as string[])
+
+        it("goes through the step-up's run, and rejects a refused change", async () => {
+            await mount()
+            await act(() => change('docket.filed'))
+            expect(changes()).toEqual([['PATCH', '/api/webhook-endpoints/e1', '{"eventKinds":["docket.filed"]}']])
+            expect(ran).toBe(1)
+            served.change = refused
+            await expect(change('job.status_changed')).rejects.toThrow('answered 403')
+        })
+
+        it('keeps a kind somebody else added since the page was read, and does not put back one they took away', async () => {
+            served.endpoints = () => takes('job.status_changed')
+            await mount()
+            served.endpoints = () => takes('docket.filed')
+            // On screen it takes one kind; the person adds nothing but asks for both.
+            await act(() => change('job.status_changed', 'docket.filed'))
+            expect(sent()).toEqual([['docket.filed']])
+        })
+
+        it('shows the change though the list cannot be read again, so the next one does not undo it', async () => {
+            await mount()
+            let reads = 0
+            served.endpoints = () => (++reads === 1 ? takes('job.status_changed') : refused())
+            await act(() => change('job.status_changed', 'docket.filed'))
+            expect(sent()).toEqual([['job.status_changed', 'docket.filed']])
+            expect(page.current!.endpointsCard.endpoints[0]!.eventKinds).toEqual(['job.status_changed', 'docket.filed'])
+        })
+
+        it('makes the change to what the endpoint takes once the step-up is over, not before it', async () => {
+            served.endpoints = () => takes('job.status_changed')
+            await mount()
+            served.endpoints = () => takes()
+            stepUp = () => (served.endpoints = () => takes('job.status_changed'))
+            await act(() => change('job.status_changed', 'docket.filed'))
+            expect(sent()).toEqual([['docket.filed'], ['job.status_changed', 'docket.filed']])
+        })
+
+        it('shows what the endpoint takes now when the change is refused', async () => {
+            served.endpoints = () => takes('job.status_changed', 'docket.filed')
+            await mount()
+            served.endpoints = () => takes('docket.filed')
+            served.change = refused
+            await act(() => expect(change('job.status_changed')).rejects.toThrow('answered 403'))
+            expect(page.current!.endpointsCard.endpoints[0]!.eventKinds).toEqual(['docket.filed'])
+        })
+
+        it('changes nothing when the list cannot be read first', async () => {
+            await mount()
+            served.endpoints = refused
+            await expect(change('docket.filed')).rejects.toThrow('answered 403')
+            expect(changes()).toEqual([])
+        })
     })
 
     it('removes an endpoint', async () => {

@@ -105,12 +105,14 @@ async function ids(tenantSlug: string, orgSlug: string): Promise<{ tenantId: str
     return { tenantId, orgId }
 }
 
-async function auditRows(subjectId: string): Promise<{ action: string; credential_kind: string | null }[]> {
+async function auditRows(
+    subjectId: string,
+): Promise<{ action: string; credential_kind: string | null; detail: unknown }[]> {
     const { fakeDb } = await import('../adapters/fake/db')
     return fakeDb
         .getDb()
         .selectFrom('audit_events')
-        .select(['action', 'credential_kind'])
+        .select(['action', 'credential_kind', 'detail'])
         .where('subject_id', '=', subjectId)
         .orderBy('at', 'asc')
         .execute()
@@ -193,6 +195,7 @@ describe('createWebhookEndpointPOST and webhookEndpointsGET', () => {
         expect((await list()).status).toBe(403)
         expect((await register()).status).toBe(403)
         expect((await deliveries()).status).toBe(403)
+        expect((await patch(id, { eventKinds: ['job.status_changed'] })).status).toBe(403)
         const existingPatch = await patch(id, { enabled: false })
         const missingPatch = await patch(MISSING_ID, { enabled: false })
         const existingDelete = await destroy(id)
@@ -309,6 +312,7 @@ describe('updateWebhookEndpointPATCH and deleteWebhookEndpointDELETE', () => {
         await signInAs('fixture-lead')
         expect(await listed()).toHaveLength(0)
         expect((await patch(foreign.id, { enabled: false })).status).toBe(404)
+        expect((await patch(foreign.id, { eventKinds: ['job.status_changed'] })).status).toBe(404)
         expect((await destroy(foreign.id)).status).toBe(404)
         expect((await patch(MISSING_ID, { enabled: false })).status).toBe(404)
         expect((await destroy(MISSING_ID)).status).toBe(404)
@@ -318,6 +322,145 @@ describe('updateWebhookEndpointPATCH and deleteWebhookEndpointDELETE', () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { endpointForOrg } = await import('../db/webhooks')
         expect(await endpointForOrg(fakeDb, foreign.tenantId, foreign.orgId, foreign.id)).not.toBeNull()
+    })
+
+    const kindsRows = async (id: string) =>
+        (await auditRows(id)).filter((r) => r.action === 'webhook-endpoint.kinds-changed').map((r) => r.detail)
+
+    test('an endpoint registered before a kind takes it once the kind is added, signed with the secret it had', async () => {
+        await signInAs('fixture-lead')
+        const registered = await register({ url: URL_OK, eventKinds: ['job.status_changed'] })
+        const { id, secret } = (await registered.json()) as { id: string; secret: string }
+        await enqueue('depot', 'before')
+        expect(((await (await deliveries()).json()) as { deliveries: unknown[] }).deliveries).toEqual([])
+
+        const response = await patch(id, { eventKinds: ['job.status_changed', 'docket.filed'] })
+        expect(response.status).toBe(200)
+        const body = await response.json()
+        expect(body).toEqual({ id, eventKinds: ['job.status_changed', 'docket.filed'] })
+        expect((await listed())[0]).toMatchObject({
+            id,
+            url: URL_OK,
+            enabled: true,
+            eventKinds: ['job.status_changed', 'docket.filed'],
+        })
+        expect(await kindsRows(id)).toEqual([{ added: ['docket.filed'], removed: [] }])
+
+        await enqueue('depot', 'after')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { runDueDeliveries } = await import('../db/webhooks')
+        const { fakeDispatchWebhook, readCaughtWebhook } = await import('../adapters/fake/webhooks')
+        const { verifyWebhookSignature, WEBHOOK_REPLAY_TOLERANCE_MS, WEBHOOK_SIGNATURE_HEADER } =
+            await import('../core/webhook-signing')
+        const now = new Date()
+        expect((await runDueDeliveries(fakeDb, now, fakeDispatchWebhook)).delivered).toBe(1)
+        const [sent] = ((await (await deliveries()).json()) as { deliveries: { id: string; eventKind: string }[] })
+            .deliveries
+        expect(sent).toMatchObject({ eventKind: 'docket.filed' })
+        const caught = readCaughtWebhook(sent!.id)!
+        const verified = verifyWebhookSignature(caught.body, caught.headers[WEBHOOK_SIGNATURE_HEADER], secret, {
+            toleranceMs: WEBHOOK_REPLAY_TOLERANCE_MS,
+            now,
+        })
+        expect(verified).toEqual({ ok: true })
+    })
+
+    test('kinds are taken away, and with the switch in one request, each audited; the kinds it has change nothing', async () => {
+        await signInAs('fixture-hand')
+        const both = ['docket.filed', 'job.status_changed']
+        const { id } = (await (await register({ url: URL_OK, eventKinds: both })).json()) as { id: string }
+        // The same kinds in another order, and twice over.
+        expect((await patch(id, { eventKinds: ['job.status_changed', 'docket.filed', 'docket.filed'] })).status).toBe(
+            200,
+        )
+        expect(await kindsRows(id)).toEqual([])
+        expect((await listed())[0]!.eventKinds).toEqual(both)
+
+        const response = await patch(id, { enabled: false, eventKinds: ['docket.filed'] })
+        expect(await response.json()).toEqual({ id, enabled: false, eventKinds: ['docket.filed'] })
+        expect((await listed())[0]).toMatchObject({ enabled: false, eventKinds: ['docket.filed'] })
+        expect(await kindsRows(id)).toEqual([{ added: [], removed: ['job.status_changed'] }])
+        expect((await auditRows(id)).map((r) => r.action)).toContain('webhook-endpoint.disabled')
+    })
+
+    test('a change that names more kinds than one audit row holds is recorded in several', async () => {
+        const { updateEndpoint } = await import('../db/webhooks')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { id, tenantId } = await seedEndpoint('depot')
+        // Kinds the app has since dropped: only a stored list can hold this many here.
+        const old = Array.from({ length: 60 }, (_, i) => `retired-kind-number.${i}`)
+        await updateEndpoint(fakeDb, tenantId, id, { eventKinds: ['docket.filed', ...old] as ['docket.filed'] })
+        await signInAs('fixture-lead')
+        expect((await patch(id, { eventKinds: ['docket.filed'] })).status).toBe(200)
+        const rows = (await kindsRows(id)) as { added: string[]; removed: string[] }[]
+        expect(rows.length).toBeGreaterThan(1)
+        expect(rows.flatMap((row) => row.removed).sort()).toEqual(old.sort())
+    })
+
+    test.each([
+        ['an empty list', { eventKinds: [] }, 'invalid-event-kinds'],
+        ['a kind that is not registered', { eventKinds: ['docket.filed', 'nope.never'] }, 'invalid-event-kinds'],
+        ['a list that is null', { enabled: false, eventKinds: null }, 'invalid-event-kinds'],
+        ['nothing to change', {}, 'invalid-request'],
+        [
+            'a switch that is no boolean beside good kinds',
+            { enabled: 1, eventKinds: ['docket.filed'] },
+            'invalid-request',
+        ],
+    ])('%s is a 400, and nothing changes', async (_name, body, error) => {
+        await signInAs('fixture-lead')
+        const { id } = (await (await register({ url: URL_OK, eventKinds: ['job.status_changed'] })).json()) as {
+            id: string
+        }
+        const response = await patch(id, body)
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error })
+        expect((await listed())[0]).toMatchObject({ enabled: true, eventKinds: ['job.status_changed'] })
+        expect((await auditRows(id)).map((r) => r.action)).toEqual(['webhook-endpoint.created'])
+    })
+
+    test('an endpoint removed after it was looked up is a 404, not a change that was made', async () => {
+        const { id, tenantId } = await seedEndpoint('depot')
+        await signInAs('fixture-lead')
+        const { auth } = await import('../adapters/index')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { deleteEndpoint } = await import('../db/webhooks')
+        // The one call between the lookup and the change.
+        vi.spyOn(auth, 'secondFactorCoversPerson').mockImplementation(async () => {
+            await deleteEndpoint(fakeDb, tenantId, id)
+            return false
+        })
+        expect((await patch(id, { eventKinds: ['job.status_changed'] })).status).toBe(404)
+        expect(await auditRows(id)).toEqual([])
+    })
+
+    test('where a second factor is required, adding a kind asks for a recent one and changes nothing; the rest do not', async () => {
+        const { id } = await seedEndpoint('depot', ['docket.filed'])
+        await signInAs('fixture-lead')
+        const { auth } = await import('../adapters/index')
+        vi.spyOn(auth, 'secondFactorCoversPerson').mockResolvedValue(true)
+        // One taken away in the same change does not excuse the one added, and the switch beside them does not move.
+        const asked = await patch(id, { enabled: false, eventKinds: ['job.status_changed'] })
+        expect(asked.status).toBe(403)
+        expect(await asked.json()).toMatchObject({ error: 'second-factor-step-up', maxAgeMinutes: 10 })
+        expect((await listed())[0]).toMatchObject({ enabled: true, eventKinds: ['docket.filed'] })
+        expect(await auditRows(id)).toEqual([])
+
+        // With a check this recent, the same change is made.
+        const user = await auth.requireUser()
+        const recent = vi.spyOn(auth, 'requireUser').mockResolvedValue({
+            ...user,
+            secondFactor: { factors: ['authenticator'], backupCodes: false },
+            sessionSecondFactor: { ageMinutes: 1 },
+        })
+        expect((await patch(id, { enabled: false, eventKinds: ['job.status_changed'] })).status).toBe(200)
+        expect((await listed())[0]).toMatchObject({ enabled: false, eventKinds: ['job.status_changed'] })
+        expect(await kindsRows(id)).toEqual([{ added: ['job.status_changed'], removed: ['docket.filed'] }])
+        recent.mockRestore()
+
+        const two = await seedEndpoint('depot', ['docket.filed', 'job.status_changed'])
+        expect((await patch(two.id, { eventKinds: ['docket.filed'] })).status).toBe(200)
+        expect((await patch(two.id, { enabled: false })).status).toBe(200)
     })
 
     test('deleting removes the endpoint from the list and is audited', async () => {
