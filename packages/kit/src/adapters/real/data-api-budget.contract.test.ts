@@ -479,11 +479,15 @@ describe('what a long list costs (safeinsights/sssb#1350)', () => {
         expect(Number(recorded.n)).toBe(2 * 1_101 + 140 + 141)
     })
 
-    test.each([140, 200])('%i audit rows fit a statement at their longest', async (count) => {
-        // The time bound, as under a world clock, and the detail a bound NULL: each is more text than what it stands for.
+    test.each([
+        // Cast, a NULL detail is longer than one that is given; uncast, it is shorter.
+        [140, null],
+        [200, { n: 1 }],
+    ])('%i audit rows fit a statement at their longest', async (count, detail) => {
+        // The time bound, as under a world clock, which is more text than the database's own.
         const clocked = { ...db, now: () => new Date() }
         const bare = { orgId: team.orgId, actorUserId: 'user_ana', action: 'docket.filed', subjectType: 'Docket' }
-        const rows = Array.from({ length: count }, () => bare as never)
+        const rows = Array.from({ length: count }, () => ({ ...bare, detail }) as never)
         const { cost: made } = await dataApi.measure(() =>
             db.withTenant(team.tenantId, (trx) => recordAuditEventsIn(clocked, trx, rows)),
         )

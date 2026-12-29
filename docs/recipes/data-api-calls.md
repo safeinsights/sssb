@@ -7,7 +7,7 @@ makes one after the other. An adopter's sandbox measured about 32 ms a call on a
 
 The counts here are from the contract suite's Data API emulator, on 2026-12-27, with safeinsights/sssb#1230,
 safeinsights/sssb#1232 and safeinsights/sssb#1233 in, and the audited read's again on 2026-12-29. Nothing was timed on AWS. **Warm** is a server that has run the statements before. A **new
-server** also asks Postgres once for the parameter types of each statement that has parameters, and once whether SSSB's
+server** also asks Postgres once for the parameter types of each statement with a parameter it does not cast, and once whether SSSB's
 function for that is there. It asks a statement's types again when what it learned is five minutes old. A read-only read
 asks nothing on either.
 
@@ -66,8 +66,8 @@ const [newest, [count]] = await db.withTenant(
 ```
 
 Those two are two calls, sent together, so the request waits for one. `keysetPage`, the bell's feed and SSSB's reads
-of agreements, notification preferences, a team's time zone, the people directory, the activity list's actors, webhook
-endpoints, personal tokens, personal-data requests and jobs already read this way. Use it for a
+of agreements, notification preferences, a team's time zone, the people directory and the activity list's actors, and its
+lists of webhook endpoints, personal tokens, personal-data requests and jobs, already read this way. Use it for a
 read a person waits for, in an app that may run on the Data API. On `pg` and in `pnpm dev` it is a read-only transaction,
 and saves nothing there.
 
@@ -157,7 +157,7 @@ await sql`select id from items where org_id = ${org.id}::uuid and title = ${titl
 - Not in read-only work, where nothing is described, cast or not.
 - Never a length: `::varchar(3)` cuts a long value off, where the same value stored uncast is refused.
 
-A statement Kysely builds with parameters is described once per server, and again when that is five minutes old. Leave
+A statement Kysely builds with a parameter it does not cast is described once per server, and again when that is five minutes old. Leave
 it as it is.
 
 ## A screen in one statement

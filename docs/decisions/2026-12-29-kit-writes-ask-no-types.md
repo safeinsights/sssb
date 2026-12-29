@@ -9,18 +9,18 @@ parameter types of each statement that does not cast them all. Counted on the co
 ## Which writes cast their values, and which do not yet
 
 Cast now: the statements that ride in an app's own changes, or that run on every request carrying a personal token. On
-a warm server nothing changes.
+a warm server nothing changes. This takes up part of what `2026-12-27-one-call-describe.md` left.
 
-| Write, on a new server                                | Before | After |
-| ----------------------------------------------------- | -----: | ----: |
-| An audit row in a transaction of its own              |      6 |     4 |
-| A job submitted, with its audit row                   |     10 |     6 |
-| A job's move, with its webhook event queued           |     16 |    11 |
-| One webhook event queued, or 200                      |      9 |     6 |
-| A notice in the bell                                  |      6 |     4 |
-| A personal token checked                              |      8 |     5 |
-| A personal token refused: looked up, and recorded     |  6 + 6 | 4 + 4 |
-| An app's create with its audit row, its insert uncast |      9 |     8 |
+| Write, on a new server                                            | Before | After |
+| ----------------------------------------------------------------- | -----: | ----: |
+| An audit row in a transaction of its own                          |      6 |     4 |
+| A job submitted, with its audit row                               |     10 |     6 |
+| A job's move, its webhook event with no endpoint to take it       |     16 |    11 |
+| One webhook event queued, or 200                                  |      9 |     6 |
+| A notice in the bell                                              |      6 |     4 |
+| A personal token checked                                          |      8 |     5 |
+| Then, for one not found live: looked up, and its refusal recorded |  6 + 6 | 4 + 4 |
+| An app's create with its audit row, its insert uncast             |      9 |     8 |
 
 (The last row is the budget test's, which counts the team's read too.)
 
@@ -39,12 +39,13 @@ their audit row alone. The last column is worked out from the statements they se
 | `revokePersonalTokensIn`, one token                      |       15 |      14 |           9 |
 | Approve a command-line login; trade its code for a token |   12, 12 |  11, 11 |        7, 7 |
 | Device login: start, approve, poll                       | 6, 10, 8 | 6, 9, 8 |     4, 6, 5 |
-| Cancel a personal-data request                           |        8 |       7 |           5 |
+| `transitionPersonalDataRequest`, with its audit row      |        8 |       7 |           5 |
 
 - `family.lockKey` is among them: only mints, login approvals, `revokePersonalTokensIn` and the single-tenancy set-up take it.
 - A personal-data request's move is the least plain of them: one UPDATE whose text varies with the fields it sets, with
   `CASE … ELSE NULL` branches that decide what an erasure forgets.
-- `markNotificationsRead` and `revokeEveryLivePersonalTokenIn` are left too, as is all that only the scheduled tick waits for.
+- `markNotificationsRead`, the other token revocations and the opening of a personal-data request are left too, and were
+  not all counted, as is all that only the scheduled tick waits for.
 
 ## How a wrong cast is kept out
 

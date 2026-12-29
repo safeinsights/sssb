@@ -390,7 +390,7 @@ export async function recordAuditEventsIn(
 
 /**
  * The most rows one insert holds, for the RDS Data API's 65,536 characters of SQL a statement (./insert-lots.ts): the
- * driver sends about 290 for each row with every column given. A detail is at most {@link AUDIT_DETAIL_MAX_BYTES}, so
+ * driver sends about 290 for each row with every column given, and 315 where the port has a clock. A detail is at most {@link AUDIT_DETAIL_MAX_BYTES}, so
  * the size of the request never decides.
  */
 const AUDIT_ROWS_PER_INSERT = 200
