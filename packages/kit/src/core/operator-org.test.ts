@@ -51,10 +51,10 @@ it('is read from the seam by this module alone', () => {
     const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
     const readers = readdirSync(src, { recursive: true, encoding: 'utf8' })
         .filter((file) => /\.tsx?$/.test(file) && !/\.(test|stories)\.tsx?$/.test(file))
-        .filter((file) =>
-            /import\s*\{[^}]*\bstaffOrgSlug\b[^}]*\}\s*from\s*'@sssb\/app-config\/abilities'/.test(
-                readFileSync(path.join(src, file), 'utf8'),
-            ),
-        )
+        .filter((file) => {
+            // However it imports the seam (by name, as a namespace, with `import()`), it names the export to read it.
+            const code = readFileSync(path.join(src, file), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')
+            return code.includes('@sssb/app-config/abilities') && /\bstaffOrgSlug\b/.test(code)
+        })
     expect(readers).toEqual([path.join('core', 'operator-org.ts')])
 })

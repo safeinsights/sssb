@@ -32,6 +32,13 @@ describe('demoRequiresSecondFactor', () => {
         expect(covers({ some: { orgs: ['wharf'] } }, operator('none'))).toBe(false)
     })
 
+    it('covers no one by the operator org in an app that has none, a membership that names no team included', () => {
+        for (const orgSlug of ['steward', '', null]) {
+            const admin = { ...person, memberships: [{ orgSlug: orgSlug as string, role: 'admin' as const }] }
+            expect(demoRequiresSecondFactor({ some: { orgs: ['wharf'] } }, admin, null), String(orgSlug)).toBe(false)
+        }
+    })
+
     it("asks the app's own rule about each team, and requires one for anything but false", () => {
         const asked: string[] = []
         const rule = (answer: boolean | undefined) => ({

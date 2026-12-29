@@ -111,7 +111,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   nobody. Mount none of the operators' handlers but `heldNoticeGET` and `pauseErasurePOST`, and that last one only with a
   way to resume, since an erasure a team's admin paused stays paused. Where your own people must do any of these, give them a
   route of your own, authorized on a subject of your own, as under a fixed org source. The events of a request made by a
-  person in no team go on the trail of the tenant's first team by slug, where its admins can read an erasure's.
+  person in no team, and of an erasure the replay after a restore opens again, go on the trail of the tenant's first team by slug, where its admins can read an erasure's.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under the
   same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never replayed.

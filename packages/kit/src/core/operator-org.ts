@@ -25,7 +25,7 @@ function declarationProblem(declared: unknown): string | null {
  *
  * @throws Error when the seam declares anything else, an empty string among them: a session in no team names its team
  *   `''`, so an empty slug is refused rather than read as "none". The auth port reads this as it is built, so a deployment
- *   of such an app does not boot, and its simulated world answers no request.
+ *   of such an app does not boot, and its simulated world answers pages and API routes with a 500.
  */
 export function operatorOrgSlug(): string | null {
     const declared: unknown = staffOrgSlug

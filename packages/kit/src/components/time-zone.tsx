@@ -40,7 +40,8 @@ const isNotLive = () => false
 export function useFormatInstant(): (value: string | number | Date, style: InstantStyle) => string {
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
-    const live = useSyncExternalStore(noSubscription, isLive, isNotLive)
+    // With a zone set nothing waits for the page to be live, so the component is not rendered again for it.
+    const live = useSyncExternalStore(noSubscription, isLive, timeZone === undefined ? isNotLive : isLive)
     const zone = timeZone ?? (live ? undefined : 'UTC')
     return useCallback((value, style) => formatInstant(value, { locale, style, timeZone: zone }), [locale, zone])
 }

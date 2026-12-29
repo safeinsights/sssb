@@ -12,9 +12,6 @@
 **What changed.** `staffOrgSlug` in `src/app-config/abilities.ts` may be `null`: the app has no operators. No team's slug
 then makes anyone one, and the `operator-team` check passes with no opt-out. A slug works as it did.
 
-**Before you upgrade, if yours is an empty string:** that is now refused. The check fails, and a deployment does not boot,
-saying so. It named no team, so set it to `null`.
-
 No code of yours stops compiling. SSSB reads the value and hands it back nowhere, so `staffOrgSlug` keeps the type your own
 module gives it. If you set it to `null`, code of yours that needs a string there stops compiling, and that is where to
 look. In a generated app that is one test, `src/app/api/personal-data/personal-data-routes.test.ts`, which now holds

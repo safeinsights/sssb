@@ -123,7 +123,7 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   `tabIndex={-1}`: the screen renders no `h1`, and the security screen moves focus to yours where it would to its own.
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the
-  one `pnpm dev` reads); with none set, SSSB's screens show the reader's browser's, with no name. SSSB's notices name their days in the zone of
+  one `pnpm dev` reads); with none set, SSSB's screens show the reader's browser's, with no name (the personal-data screens' days are UTC's). SSSB's notices name their days in the zone of
   whoever reads them: the bell in its reader's, an email or SMS in its recipient's team's, else the deployment's (a
   person's own zone lives on their account, which a deployment reads only in their session; the simulated world reads
   it). Schedule summaries keep UTC, and an app's own notification copy formats its own values. The locale layout renders `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`) inside

@@ -101,7 +101,7 @@ function warnUnread(user: AuthUser, org: string): void {
 export function abilityActorFromUser(user: AuthUser, activeOrgId: string): AbilityActor {
     // A person without standing (role `none`, a person in no org among them) is in no org for any rule, whatever org
     // they are built in (@sssb/kit/core/abilities: `placed`), so for them the org decides nothing. The kit's own
-    // personal-data routes judge a person in no org in the tenant's operator org, where their request is recorded.
+    // personal-data routes judge a person in no org in the org their request is recorded in, the tenant's operator org or else its first.
     // Read once, so the role checked is the role the actor carries.
     const role = user.role
     if (hasStanding(role) && !isSessionOrg(user, activeOrgId)) {

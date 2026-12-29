@@ -21,7 +21,7 @@ the slug alone, so the first customer's team to take it became an operator team.
   line, as under a fixed org source. Two settings make no sense there, `selfErase: 'request'` and `notifyDuringHold:
 'operators'`. No check fails them: an app may approve through a route of its own, on a subject of its own, and SSSB
   cannot see that. The guide says it instead.
-- **A request by a person in no team is recorded on the tenant's first team's trail**, by slug: the fallback that was there for a
-  tenant with no operator team. With `null` it is every tenant's. An audit row names a team, so it must go on one.
+- **A request by a person in no team, and an erasure the replay after a restore opens again, is recorded on the tenant's first
+  team's trail**, by slug: the fallback that was there for a tenant with no operator team. With `null` it is every tenant's. An audit row names a team, so it must go on one.
 - **The generated app keeps its operator team.** Whether an app should start with none, and where the operators' team goes when
   every tenant is a customer's (safeinsights/sssb#1163), are not decided here.
