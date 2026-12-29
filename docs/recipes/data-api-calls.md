@@ -6,8 +6,8 @@ makes one after the other. An adopter's sandbox measured about 32 ms a call on a
 (safeinsights/sssb#1230). The `pg` transport sends the same statements over one connection, where each round trip is far cheaper.
 
 The counts here are from the contract suite's Data API emulator, on 2026-12-27, with safeinsights/sssb#1230,
-safeinsights/sssb#1232 and safeinsights/sssb#1233 in. Nothing was timed on AWS. **Warm** is a server that has run the statements before. A **new
-server** also asks Postgres once for the parameter types of each statement that has parameters, and once whether SSSB's
+safeinsights/sssb#1232 and safeinsights/sssb#1233 in, and the audited read's again on 2026-12-29. Nothing was timed on AWS. **Warm** is a server that has run the statements before. A **new
+server** also asks Postgres once for the parameter types of each statement with a parameter it does not cast, and once whether SSSB's
 function for that is there. It asks a statement's types again when what it learned is five minutes old. A read-only read
 asks nothing on either.
 
@@ -40,7 +40,7 @@ are the `withTenant` work alone, ordinary where they do not say read-only.
 | A page's total in the page's statement, not a second, read-only one  | 1, not 2  | 1, not 2   | 1                 |
 | Five rows in one `insert`, not five inserts                          | 4, not 8  | 6, not 10  | 4                 |
 | Four things a screen shows in one statement, not four                | 4, not 7  | 6, not 12  | 3                 |
-| An audited read's three statements in one `withTenant`, not in three | 6, not 12 | 10, not 16 | 6                 |
+| An audited read's three statements in one `withTenant`, not in three | 6, not 12 | 9, not 15  | 6                 |
 | Every parameter of a raw statement cast                              | the same  | one fewer¹ | 0                 |
 
 ¹ Two fewer where that statement would have been the first the server asks about.
@@ -66,7 +66,8 @@ const [newest, [count]] = await db.withTenant(
 ```
 
 Those two are two calls, sent together, so the request waits for one. `keysetPage`, the bell's feed and SSSB's reads
-of agreements, notification preferences, a team's time zone and the people directory already read this way. Use it for a
+of agreements, notification preferences, a team's time zone, the people directory and the activity list's actors, and its
+lists of webhook endpoints, personal tokens, personal-data requests and jobs, already read this way. Use it for a
 read a person waits for, in an app that may run on the Data API. On `pg` and in `pnpm dev` it is a read-only transaction,
 and saves nothing there.
 
@@ -135,6 +136,8 @@ rows from the cursor on. An empty page carries no total, so the snippet says it 
   a few hundred at a time in the same `withTenant`, or refuse a request that names more.
 - Many audit rows are one call too, one for each 200: `recordAuditEventsIn` (`@sssb/kit/db/audit`). Each event still
   gets its row.
+- SSSB's own audit rows (up to 140 in one list), webhook events (up to 200 deliveries), notices and job submissions cast their values, so a new
+  server asks nothing about them: a change of yours pays for the types of its own statements alone.
 - Many webhook events are three, as one event is: `enqueueWebhookEventsIn` (`@sssb/kit/db/webhooks`), with one more for
   each further 250 deliveries, 3 MiB of payloads or 1,000 teams.
 - SSSB's driver sends no `BatchExecuteStatement`. A multi-row insert already does that job in one call.
@@ -156,7 +159,7 @@ await sql`select id from items where org_id = ${org.id}::uuid and title = ${titl
 - Not in read-only work, where nothing is described, cast or not.
 - Never a length: `::varchar(3)` cuts a long value off, where the same value stored uncast is refused.
 
-A statement Kysely builds with parameters is described once per server, and again when that is five minutes old. Leave
+A statement Kysely builds with a parameter it does not cast is described once per server, and again when that is five minutes old. Leave
 it as it is.
 
 ## A screen in one statement

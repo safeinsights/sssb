@@ -2,7 +2,7 @@ import type { ExpressionBuilder, Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
 import type { DB } from './schema'
-import { textValue, uuidValue } from './typed-value'
+import { instantValue, textValue, uuidValue } from './typed-value'
 
 /**
  * The sign-in rows of the audit trail (safeinsights/sssb#959, safeinsights/sssb#108), each written inside `withTenant`
@@ -140,17 +140,20 @@ function fewerFailedInWindow(tenantId: string, orgId: string, since: string, cap
                     eb
                         .selectFrom('audit_events')
                         .select('id')
-                        .where('tenant_id', '=', tenantId)
-                        .where('org_id', '=', orgId)
-                        .where('action', '=', REFUSED)
-                        .where('at', '>', since)
-                        .$if(owner !== undefined, (rows) => rows.where('actor_user_id', '=', owner ?? ''))
-                        .limit(cap)
+                        .where((row) => row('tenant_id', '=', uuidValue(row, tenantId)))
+                        .where((row) => row('org_id', '=', uuidValue(row, orgId)))
+                        .where((row) => row('action', '=', textValue(row, REFUSED)))
+                        .where((row) => row('at', '>', instantValue(row, since)))
+                        .$if(owner !== undefined, (rows) =>
+                            rows.where((row) => row('actor_user_id', '=', textValue(row, owner ?? ''))),
+                        )
+                        // One of the two caps below, written as it is rather than bound: a number of the code's own.
+                        .limit((row) => row.lit(cap))
                         .as('in_window'),
                 )
                 .select((count) => count.fn.countAll().as('n')),
             '<',
-            cap,
+            eb.lit(cap),
         )
 }
 
@@ -293,10 +296,10 @@ export async function recordFailedSignIn(
                     exists(
                         selectFrom('audit_events')
                             .select('id')
-                            .where('tenant_id', '=', tenantId)
-                            .where('action', '=', REFUSED)
-                            .where('credential_id', '=', credentialId)
-                            .where('at', '>', since),
+                            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+                            .where((eb) => eb('action', '=', textValue(eb, REFUSED)))
+                            .where((eb) => eb('credential_id', '=', textValue(eb, credentialId)))
+                            .where((eb) => eb('at', '>', instantValue(eb, since))),
                     ),
                 ),
             )
