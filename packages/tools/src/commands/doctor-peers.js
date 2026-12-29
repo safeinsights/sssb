@@ -41,7 +41,8 @@ const word = (/** @type {string} */ value) =>
 
 /**
  * What moves the app's copy of `name` to `range`: `pnpm add` where the app or the root declares it (pnpm keeps it in the
- * field it is in), or the catalog's entry, where the declaration names one.
+ * field it is in), or the catalog's entry, where the declaration names one. An override in pnpm-workspace.yaml that
+ * names the package is said beside it, since `pnpm install` puts an override's version back.
  * @param {string} root
  * @param {string} app
  * @param {string} name
@@ -49,16 +50,16 @@ const word = (/** @type {string} */ value) =>
  * @returns {string}
  */
 export function updateCommand(root, app, name, range) {
-    // `pnpm add` rewrites package.json and installs what the override says all the same.
-    const override = overriddenIn(root, name)
-    if (override !== null)
-        return `an override in ${override} holds ${name}: raise it to ${range} or remove it, then pnpm install`
+    const overrides = overridesOf(root, name)
+    const note = overrides
+        ? ` (pnpm-workspace.yaml overrides ${name}, as ${printable(overrides)}: where that holds this copy, raise or remove it, or it comes back)`
+        : ''
     const own = declaredSpec(app, name)
     const shared = own === null && app !== root ? declaredSpec(root, name) : null
     const catalog = /^catalog:(.*)$/.exec(own ?? shared ?? '')?.[1]
     if (catalog !== undefined) {
         const named = catalog === '' || catalog === 'default' ? 'catalog' : `${printable(catalog)} catalog`
-        return `set ${name} to ${range} in pnpm-workspace.yaml's ${named}, then pnpm install`
+        return `set ${name} to ${range} in pnpm-workspace.yaml's ${named}, then pnpm install${note}`
     }
     // pnpm refuses an `add` in a workspace's root without -w.
     let target = ' -w'
@@ -66,31 +67,33 @@ export function updateCommand(root, app, name, range) {
         const manifest = readJson(path.join(app, 'package.json'))
         target = ` --filter ${word(typeof manifest.name === 'string' ? manifest.name : `./${path.relative(root, app)}`)}`
     }
-    return `pnpm${target} add ${word(`${name}@${range}`)}`
+    return `pnpm${target} add ${word(`${name}@${range}`)}${note}`
 }
 
 /**
- * The file whose `overrides` set the version of `name`, or null: pnpm-workspace.yaml's, or the root package.json's
- * `pnpm.overrides`. A key is a package, with a version or a `parent>` before it.
+ * The keys of pnpm-workspace.yaml's `overrides` whose package is `name`, comma-separated, or `''`: `name`,
+ * `name@<versions>` or either after `<parent>>`. package.json's `pnpm.overrides` is not read: pnpm 11 ignores it.
  * @param {string} root
  * @param {string} name
- * @returns {string | null}
+ * @returns {string}
  */
-function overriddenIn(root, name) {
-    const holds = (/** @type {unknown} */ overrides) =>
-        Object.keys(typeof overrides === 'object' && overrides ? overrides : {}).some((key) => {
-            const last = key.slice(key.lastIndexOf('>') + 1)
-            return last === name || last.startsWith(`${name}@`)
-        })
-    const workspace = path.join(root, 'pnpm-workspace.yaml')
-    if (existsSync(workspace)) {
-        try {
-            if (holds(parse(readFileSync(workspace, 'utf8'))?.overrides)) return 'pnpm-workspace.yaml'
-        } catch {
-            // Doctor's workspace walk says what it cannot read of this file.
-        }
+function overridesOf(root, name) {
+    const file = path.join(root, 'pnpm-workspace.yaml')
+    if (!existsSync(file)) return ''
+    /** @type {unknown} */
+    let overrides
+    try {
+        overrides = parse(readFileSync(file, 'utf8'))?.overrides
+    } catch {
+        // Doctor's workspace walk says what it cannot read of this file.
+        return ''
     }
-    return holds(readJson(path.join(root, 'package.json')).pnpm?.overrides) ? 'package.json' : null
+    // A `>` after a name's character ends a parent; one in a version range (`name@>=1`) follows `@`.
+    const escaped = name.replaceAll(/[$()*+.?[\\\]^{|}]/g, '\\$&')
+    const key = new RegExp(`(?:^|[\\w.~-]>)${escaped}(?:@|$)`)
+    return Object.keys(typeof overrides === 'object' && overrides ? overrides : {})
+        .filter((entry) => key.test(entry))
+        .join(', ')
 }
 
 /**
@@ -131,8 +134,9 @@ export function peerRangeProblems({ root, app, kitVersion, ranges, found }) {
         const inside = !below && semver.satisfies(version, range, { includePrerelease: true })
         const where = below ? 'below' : !inside && semver.gtr(version, range) ? 'above' : 'outside'
         const said = `${name} ${version} is ${where} ${range}, the range @sssb/kit ${kitVersion} declares`
-        // Up to the range's lowest part from below it, to its newest from anywhere else.
-        const target = /** @type {string} */ (below ? parts[0] : parts.at(-1))
+        // Up to the range's lowest part from below it, to the part that holds a prerelease's numbers, else its newest.
+        const holding = parts.find((part) => semver.satisfies(version, part, { includePrerelease: true }))
+        const target = /** @type {string} */ (below ? parts[0] : (holding ?? parts.at(-1)))
         const command = updateCommand(root, app, name, target)
         const to = semver.minVersion(target)
         const moves = semver.major(version) !== to?.major || semver.minor(version) !== to.minor

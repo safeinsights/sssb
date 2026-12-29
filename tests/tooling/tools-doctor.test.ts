@@ -399,14 +399,28 @@ describe('peer versions against the ranges @sssb/kit declares (safeinsights/sssb
         expect(check({ next: '16.4.6-canary.1', 'embedded-postgres': '18.4.0-beta.16' }).problems).toHaveLength(2)
     })
 
-    it('asks for -w in the workspace root, and names an override, which `pnpm add` would not move', () => {
+    it('asks for -w in the workspace root, and names a workspace override beside the command', () => {
         const alone = realpathSync(makeTestTmpDir('sssb-doctor-peer-root-'))
-        pkg(alone, { name: 'alone', dependencies: { kysely: '0.29.9' } })
-        expect(updateCommand(alone, alone, 'kysely', '^0.29.10')).toBe("pnpm -w add 'kysely@^0.29.10'")
-        write(path.join(alone, 'pnpm-workspace.yaml'), "overrides:\n    'web>kysely@0.29': 0.29.9\n")
-        expect(updateCommand(alone, alone, 'kysely', '^0.29.10')).toBe(
-            'an override in pnpm-workspace.yaml holds kysely: raise it to ^0.29.10 or remove it, then pnpm install',
+        pkg(alone, { name: 'alone', dependencies: { kysely: '0.29.9' }, pnpm: { overrides: { kysely: '0.29.9' } } })
+        const add = "pnpm -w add 'kysely@^0.29.10'"
+        // package.json's `pnpm.overrides`, which pnpm 11 ignores, says nothing.
+        expect(updateCommand(alone, alone, 'kysely', '^0.29.10')).toBe(add)
+        const overriding = (keys: string[]) => {
+            write(
+                path.join(alone, 'pnpm-workspace.yaml'),
+                `overrides:\n${keys.map((k) => `    '${k}': 1.0.0\n`).join('')}`,
+            )
+            return updateCommand(alone, alone, 'kysely', '^0.29.10')
+        }
+        expect(overriding(['kysely@>=0.29.0', 'web@1>kysely', 'kysely-codegen', 'kysely>pg'])).toBe(
+            `${add} (pnpm-workspace.yaml overrides kysely, as kysely@>=0.29.0, web@1>kysely: where that holds this copy, raise or remove it, or it comes back)`,
         )
+    })
+
+    it('keeps a pglite prerelease on the release whose numbers it has', () => {
+        const { problems, reports } = check({ '@electric-sql/pglite': '0.5.12-beta.1' })
+        expect(problems).toEqual([])
+        expect(reports).toEqual([expect.stringContaining("add '@electric-sql/pglite@^0.5.11')")])
     })
 
     it('passes a version in the range, a prerelease floor met and a peer the app does not install', () => {
