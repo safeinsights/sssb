@@ -163,7 +163,8 @@ export interface DbFamily {
     /**
      * The tables among `tables` (in the public schema) whose primary key is `id` alone and of a type whose text names the
      * value exactly, with that type: those `readEveryRow` (./rows-in-pages.ts) can read by it. A `timestamptz`, say, comes
-     * to JavaScript without its microseconds. One whose `id` the transaction's role may not read is left out.
+     * to JavaScript without its microseconds. One the transaction's role may read by some columns alone is left out, since
+     * a row's version is not among them.
      */
     exactKeys(trx: Transaction<DB>, tables: readonly string[]): Promise<Map<string, ExactKeyType>>
     /** The text of a key, as `keyAmong` and `keyAfter` take it. */
@@ -176,10 +177,12 @@ export interface DbFamily {
     gathered(value: Expression<unknown>, orderBy: string): RawBuilder<string[]>
     /** The last of a group's `value`s, in the order of the column `orderBy`. */
     lastOf(value: Expression<unknown>, orderBy: string): RawBuilder<string>
-    /** A digest of `values` together: the same while none of them changes. */
-    digest(values: readonly Expression<unknown>[]): RawBuilder<string>
-    /** The name of `value`'s type, or of the type its domain is over. */
+    /** The version of `table`'s row, which every change to the row makes a new one: its `xmin`, in Postgres. */
+    rowVersion(table: string): RawBuilder<string>
+    /** The name of `value`'s type. */
     typeName(value: Expression<unknown>): RawBuilder<string>
+    /** The type that `type`, a name `typeName` gave, comes down to: a domain's, however many domains it is over. */
+    baseType(trx: Transaction<DB>, type: string): Promise<string>
     /**
      * At most `length` of the bytes of `value`, whose type is `type`, from the byte `from`, the first being 1, in base64:
      * a `bytea`'s own, any other's text in UTF-8. Bytes and not characters, so a piece's size is known.
@@ -404,7 +407,7 @@ const postgresFamily: DbFamily = {
             WHERE n.nspname = 'public' AND c.relname = ANY (${[...tables]}::text[])
               AND i.indisprimary AND i.indisvalid AND i.indnkeyatts = 1 AND i.indexprs IS NULL AND a.attname = 'id'
               AND pg_catalog.format_type(a.atttypid, NULL) = ANY (${[...EXACT_KEY_TYPES]}::text[])
-              AND pg_catalog.has_column_privilege(c.oid, a.attnum, 'SELECT')
+              AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
         `.execute(trx)
         return new Map(rows.map((row) => [row.name, row.type]))
     },
@@ -413,10 +416,19 @@ const postgresFamily: DbFamily = {
     keyAfter: (column, type, key) => sql<SqlBool>`${sql.ref(column)} > ${key}::text::${keyType(type)}`,
     gathered: (value, orderBy) => sql<string[]>`array_agg(${value} ORDER BY ${sql.ref(orderBy)})`,
     lastOf: (value, orderBy) => sql<string>`(array_agg(${value} ORDER BY ${sql.ref(orderBy)} DESC))[1]`,
-    digest: (values) => sql<string>`encode(sha256(convert_to(ROW(${sql.join(values)})::text, 'UTF8')), 'hex')`,
-    typeName: (value) => sql<string>`(
-        SELECT pg_catalog.format_type(coalesce(nullif(t.typbasetype, 0), t.oid), NULL)
-        FROM pg_catalog.pg_type t WHERE t.oid = pg_typeof(${value})::oid)`,
+    rowVersion: (table) => sql<string>`${sql.ref(`${table}.xmin`)}::text`,
+    typeName: (value) => sql<string>`pg_typeof(${value})::text`,
+    baseType: async (trx, type) => {
+        const { rows } = await sql<{ type: string }>`
+            WITH RECURSIVE down AS (
+                SELECT oid, typbasetype FROM pg_catalog.pg_type WHERE oid = ${type}::text::regtype
+                UNION ALL
+                SELECT t.oid, t.typbasetype FROM pg_catalog.pg_type t JOIN down ON t.oid = down.typbasetype
+            )
+            SELECT pg_catalog.format_type(oid, NULL) AS type FROM down WHERE typbasetype = 0
+        `.execute(trx)
+        return rows[0]?.type ?? type
+    },
     pieceOf: (value, type, from, length) =>
         sql<string>`encode(substr(${bytesIn(value, type)}, ${from}::int, ${length}::int), 'base64')`,
     bytesOf: (value, type) => sql<number>`octet_length(${bytesIn(value, type)})`,

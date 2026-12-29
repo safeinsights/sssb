@@ -251,6 +251,19 @@ describe('a row larger than one answer', () => {
         expect(rows[0]).toMatchObject({ label: 'second' })
     }, 60_000)
 
+    test('that changes and changes back between its pieces is still one version', async () => {
+        await docket(sql`repeat('1', 3000000)`)
+        let pieces = 0
+        before = async (text) => {
+            if (!/substr\(/i.test(text)) return
+            pieces += 1
+            if (pieces === 2) await run(sql`UPDATE dockets SET body = repeat('2', 3000000)`)
+            if (pieces === 3) await run(sql`UPDATE dockets SET body = repeat('1', 3000000)`)
+        }
+        expect((await dockets(db))[0]!['body']).toBe('1'.repeat(3_000_000))
+        expect(pieces, 'started again').toBeGreaterThan(5)
+    }, 60_000)
+
     test('that is deleted between two pieces is left out, and the rest is read', async () => {
         await docket(sql`repeat('1', 2000000)`)
         await docket(sql`'kept'`)
@@ -318,6 +331,26 @@ describe('what a copy costs', () => {
     }, 60_000)
 })
 
+describe('a person with a great many medium rows', () => {
+    test('has them listed in answers that fit: 5,000 of 60 KB', async () => {
+        // Kept small on disk by what they repeat; an answer holds each at its full size.
+        await docket(sql`repeat('0123456789', 6000)`, 5_000)
+        let rows = 0
+        const listings = () => sent.filter((call) => /array_agg/.test(call.sql))
+        const stop = new Error('enough')
+        // Only the listings are of interest, not the 300 MB of rows: the first page after them stops the read.
+        const reading = () => {
+            if (listings().length > 0) throw stop
+        }
+        await expect(readInventoryExport(db, harbor, PERSON, undefined, reading)).rejects.toThrow(stop)
+        for (const { answer } of listings()) {
+            expect(answer).toBeLessThan(MIB)
+            rows += 1
+        }
+        expect(rows).toBeGreaterThan(0)
+    }, 60_000)
+})
+
 describe('an app table of another shape', () => {
     /** Makes `table` with `rows`, reads the person's of it both ways, and drops it. */
     const both = async (table: string, columns: string[], make: ReturnType<typeof sql>[], grant = sql`SELECT`) => {
@@ -371,15 +404,48 @@ describe('an app table of another shape', () => {
         expect(byText(viaDataApi)).toEqual(byText(viaPg))
     })
 
-    test('of 300 columns and more than one answer is read', async () => {
-        const columns = Array.from({ length: 300 }, (_, n) => `a_column_named_${n}`)
-        const { viaDataApi, viaPg } = await both('manifests', columns, [
-            sql`CREATE TABLE manifests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, owner text NOT NULL,
+    test.each([
+        ['150 columns with the longest names, and more than one answer', 150, 700],
+        ['600 columns, a few rows of them', 600, 3],
+    ])(
+        'of %s is read',
+        async (_name, many, rows) => {
+            const columns = Array.from({ length: many }, (_, n) =>
+                `a_column_named_${n}_`.padEnd(many > 150 ? 0 : 63, 'x'),
+            )
+            const { viaDataApi, viaPg } = await both('manifests', columns, [
+                sql`CREATE TABLE manifests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, owner text NOT NULL,
                 ${sql.join(columns.map((column) => sql`${sql.ref(column)} text DEFAULT 'some words'`))})`,
-            sql`INSERT INTO manifests (tenant_id, owner) SELECT ${harbor}::uuid, ${ME} FROM generate_series(1, 300) g`,
-        ])
-        expect(viaDataApi).toHaveLength(300)
-        expect(byText(viaDataApi)).toEqual(byText(viaPg))
+                sql`INSERT INTO manifests (tenant_id, owner) SELECT ${harbor}::uuid, ${ME} FROM generate_series(1, ${rows}::int) g`,
+                ...(many > 150
+                    ? []
+                    : [
+                          sql`UPDATE manifests SET ${sql.ref(columns[3]!)} = repeat('large', 300000) WHERE id = (SELECT id FROM manifests LIMIT 1)`,
+                      ]),
+            ])
+            expect(viaDataApi).toHaveLength(rows)
+            expect(byText(viaDataApi)).toEqual(byText(viaPg))
+        },
+        60_000,
+    )
+
+    test('of domains over domains gives each large value as itself', async () => {
+        const { viaDataApi, viaPg } = await both(
+            'seals',
+            ['id', 'doc', 'raw'],
+            [
+                sql`DROP DOMAIN IF EXISTS outer_doc, inner_doc, outer_raw, inner_raw`,
+                sql`CREATE DOMAIN inner_doc AS jsonb`,
+                sql`CREATE DOMAIN outer_doc AS inner_doc`,
+                sql`CREATE DOMAIN inner_raw AS bytea`,
+                sql`CREATE DOMAIN outer_raw AS inner_raw`,
+                sql`CREATE TABLE seals (id int PRIMARY KEY, tenant_id uuid NOT NULL, owner text NOT NULL, doc outer_doc, raw outer_raw)`,
+                sql`INSERT INTO seals SELECT 1, ${harbor}::uuid, ${ME}, jsonb_build_object('note', repeat('é"', 600000)),
+                decode(repeat('00ff10', 300000), 'hex')`,
+            ],
+        )
+        expect(viaDataApi[0]!['doc']).toEqual(viaPg[0]!['doc'])
+        expect(Buffer.compare(viaDataApi[0]!['raw'] as Buffer, viaPg[0]!['raw'] as Buffer)).toBe(0)
     }, 60_000)
 
     test('with a large array beside a large text keeps the array an array', async () => {

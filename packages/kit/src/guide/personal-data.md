@@ -128,8 +128,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   person's language where the deployment knows it, else in the default locale (a real deployment does not know it). A
   copy is built only where the app uses storage.
 - On the RDS Data API, which answers a statement with at most 1 MiB, SSSB reads a listed table in as many statements as it
-  takes, by its `id`. Give the table that primary key alone, a `uuid` as in the generated app's: one keyed any other way is
-  read in one statement, and past the limit no copy is made, with the table named in the server's log. What your `export`
+  takes, by its `id`. Give the table that primary key alone, a `uuid`, a `bigint` or a `text`: one keyed any other way is read in one statement, and past the limit no copy is made, with the table named in the server's log. What your `export`
   hook reads from the database meets the same limit there, so read a list that can grow in pages of your own. A copy that
   takes longer than ten seconds to read and build is not made on any transport.
 - A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId })`,

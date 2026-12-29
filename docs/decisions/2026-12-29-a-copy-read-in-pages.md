@@ -34,8 +34,9 @@ The modules said that every table was read "at one moment". That was never so: a
 what has been committed by then. Now two pages of one table do too. What holds, each with a test:
 
 - No row is in the copy twice, and every row that was there throughout is in it.
-- Each row is one version of itself. One read in pieces is read again from the start if a digest of it at the end is
-  not what it was at the start, up to five times, and then the run fails.
+- Each row is one version of itself. Every statement that reads part of a large row asks for the version the first one
+  saw (`xmin`, which each change makes a new one), and the row is read again from the start if it has another, up to
+  five times. Then the run fails.
 - An erasure of the person still wins. Pages after it find nothing, and the run checks for one that is running or
   settling before it reads, after it stores the copy and after it is done, as it did.
 
@@ -47,23 +48,25 @@ in a transaction the Data API opens, which nothing here has tried on AWS, and a 
 Its small columns come together in one statement, a larger one in a statement of its own, and one larger than an
 answer in pieces of about 660,000 bytes, as base64. Pieces are bytes and not characters, so their size is known and
 none is cut through a character that must then be read. Text, JSON and bytes come back as they do otherwise. A single
-value of any other type over about 900 KB, an array say, is in the copy as the text Postgres writes it as.
+value of any other type over about 900 KB, an array say, is in the copy as the text Postgres writes it as. A large
+array of arrays is not measured exactly, and may fail the copy, which the log then says.
 
 Rejected: leaving the column out with a line in the copy. A complete copy cost little more than an honest gap.
 
 ## A table whose primary key is not `id` alone is read whole, as before
 
-So is one whose `id` is of a type that JavaScript does not hold exactly (a `timestamptz` loses its microseconds), or
-that the app's role may not read. Past 1 MiB on the Data API the copy then fails, and the log names the table. The
-guide says so. Paging by `ctid`, the row's place, is not safe at READ COMMITTED: an update moves a row, so it could be
-read twice or missed.
+So is one whose `id` is of a type that JavaScript does not hold exactly (a `timestamptz` loses its microseconds), one
+the app's role may read by some columns alone, and an entry that exports more than 150 columns, whose statements could
+pass 65,536 characters. Past 1 MiB on the Data API the copy then fails, and the log names the table. The guide says
+so. Paging by `ctid`, the row's place, is not safe at READ COMMITTED: an update moves a row, so it could be read twice
+or missed.
 
 ## Time
 
 Over the emulator, a copy of 20,000 audit rows, 200 mails of 30 KB and 5,000 rows of an app's table takes 71
 statements and two transactions on a server that has just started, 75 calls: 3.8 seconds at an assumed 50 ms, of the
 10 a run may take. 22 of them ask for the statements' types, which a warm server does not. A row of a megabyte takes
-three or four statements. 100,000 audit rows among a million took 59 statements and 4.3 seconds of the emulator's own
+about three statements. 100,000 audit rows among a million took 59 statements and 4.3 seconds of the emulator's own
 time.
 
 The time is now checked before each statement, so a run stops between two and not past them all. A copy that needs

@@ -12,8 +12,8 @@ import { type ExactKeyType, family } from './family'
  *
  * WHAT IS READ THEN, in one transaction at READ COMMITTED, where each statement sees what has been committed by then: a
  * row is listed once, so none is read twice, and every row that is the query's throughout is read. Each row is one
- * version of itself: a row read in pieces is read again from the start when a digest of it at the end is not what it was
- * at the start. A row that is no longer the query's when its page is read is left out, and one written after the listing
+ * version of itself: each statement that reads part of a large one asks for the version the first saw, and the row is read
+ * again from the start when it has another. A row that is no longer the query's when its page is read is left out, and one written after the listing
  * may be. Two pages may see two moments, as two tables' reads always did.
  */
 
@@ -26,7 +26,7 @@ type Rows = SelectQueryBuilder<any, any, any>
 type Row = Record<string, any>
 
 export interface WholeRead {
-    /** What the read is of, for `reading`: the table's name. */
+    /** The table whose rows `query` answers with, one for one: what `reading` is told, and whose versions are compared. */
     name: string
     /** The transaction the read is made in. */
     trx: Loose
@@ -46,10 +46,18 @@ export interface WholeRead {
 /** Told before each statement of a read, with the read's name: to say where a copy stopped, or to stop it by throwing. */
 export type Reading = (name: string) => void
 
+/**
+ * The most columns read in parts: a statement that measures each takes up to 65,536 characters, the Data API's most,
+ * somewhere past this many with the longest names. A read of more is one statement.
+ */
+const MOST_COLUMNS = 150
 /** What an answer adds to each value: its kind, its quotes and a comma. */
 const VALUE_BYTES = 24
 /** How many chunks the listing cuts a page into: a page is filled with whole ones, to within one of them. */
 const CHUNKS = 16
+/** What an answer adds to a key it names, its place beside it included, and to each chunk. */
+const NAME_BYTES = 20
+const CHUNK_BYTES = 300
 /** How often a row that keeps changing while it is read in pieces is started again. */
 const LARGE_ROW_TRIES = 5
 
@@ -60,7 +68,7 @@ export async function readEveryRow(
     reading: Reading = () => undefined,
 ): Promise<Row[]> {
     const { name, query, columns, key, orderBy } = read
-    if (maxAnswerBytes === undefined || key === null) {
+    if (maxAnswerBytes === undefined || key === null || columns.length > MOST_COLUMNS) {
         reading(name)
         return await orderBy.reduce((rows, column) => rows.orderBy(column), query()).execute()
     }
@@ -69,7 +77,7 @@ export async function readEveryRow(
     reading(name)
     const all = await allThatFit(read, key, fits).execute()
     if (all[0]?.['sssb_fits'] === true) {
-        return all.filter((row) => row['sssb_place'] !== null).map((row) => only(columns, row))
+        return all.filter((row) => row['sssb_place'] !== null).map((row) => fromShort(columns, row))
     }
 
     const found: { place: number; row: Row }[] = []
@@ -116,7 +124,12 @@ export async function readEveryRow(
 const only = (columns: readonly string[], row: Row): Row =>
     Object.fromEntries(columns.map((column) => [column, row[column]]))
 
-/** The query's rows, each with its key, its place in the order and the bytes it takes in an answer. */
+/** The columns by short names, `c0` on, so that a statement which names each several times stays short. */
+const short = (columns: readonly string[]): string[] => columns.map((_, n) => `c${n}`)
+const fromShort = (columns: readonly string[], row: Row): Row =>
+    Object.fromEntries(columns.map((column, n) => [column, row[`c${n}`]]))
+
+/** The query's rows, their columns by short names, each with its key, its place in the order and the bytes it takes in an answer. */
 function sized({ trx, query, columns, orderBy }: WholeRead, key: NonNullable<WholeRead['key']>): Rows {
     const fixed = VALUE_BYTES * (columns.length + 3) + 80
     const placed = query().select((eb) => [
@@ -126,11 +139,15 @@ function sized({ trx, query, columns, orderBy }: WholeRead, key: NonNullable<Who
             .over((o) => [...orderBy, key.column].reduce((over, column) => over.orderBy(column), o))
             .as('sssb_place'),
     ])
-    return trx
+    const renamed = trx
         .selectFrom(placed.as('placed'))
-        .select([...columns, 'sssb_key', 'sssb_place'])
+        .select(['sssb_key', 'sssb_place'])
+        .select((eb) => columns.map((column, n) => eb.ref(column).as(`c${n}`)))
+    return trx
+        .selectFrom(renamed.as('renamed'))
+        .selectAll()
         .select((eb) =>
-            columns
+            short(columns)
                 .reduce(
                     (sum, column) => eb(sum, '+', family.jsonBytes(eb.ref(column))),
                     eb(eb.lit(fixed), '+', family.jsonBytes(eb.ref('sssb_key'))),
@@ -155,7 +172,7 @@ function allThatFit(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: n
         )
         .selectFrom('whole')
         .leftJoin('mine', (join) => join.on('sssb_fits', '=', true))
-        .select([...read.columns, 'sssb_place', 'sssb_fits'])
+        .select([...short(read.columns), 'sssb_place', 'sssb_fits'])
         .orderBy('sssb_place')
 }
 
@@ -183,13 +200,20 @@ function listed(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: numbe
                     .selectAll()
                     .select((eb) => [
                         eb.fn.countAll().over().as('ahead'),
-                        // What naming it takes: its key, its place, and what wraps a chunk where it is one by itself.
+                        // What naming it takes: its key, its place, and its share of what wraps a chunk, or all of it.
                         eb.fn
                             .sum(
                                 eb(
                                     family.jsonBytes(eb.ref('sssb_key')),
                                     '+',
-                                    eb.case().when('large', '=', true).then(eb.lit(300)).else(eb.lit(20)).end(),
+                                    eb(
+                                        eb.fn<number>('div', [
+                                            eb.ref('sssb_bytes'),
+                                            eb.lit(Math.floor(chunk / CHUNK_BYTES)),
+                                        ]),
+                                        '+',
+                                        eb.lit(NAME_BYTES),
+                                    ),
                                 ),
                             )
                             .over((o) => o.orderBy('sssb_key'))
@@ -234,7 +258,7 @@ function listed(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: numbe
 
 /**
  * The row of `read` that `keyText` names, null when it is gone: its small columns in the first statement, each larger one in
- * a statement of its own, and one larger than an answer in pieces. The last statement asks for the row's digest again.
+ * a statement of its own, and one larger than an answer in pieces, all of one version of the row.
  */
 async function readLargeRow(
     read: WholeRead,
@@ -244,80 +268,70 @@ async function readLargeRow(
     reading: Reading,
 ): Promise<Row | null> {
     const { name, trx, query, columns } = read
-    const one = () =>
-        trx.selectFrom(
-            query()
-                .where(family.keyAmong(key.column, key.type, [keyText]))
-                .as('one'),
-        )
+    const one = () => {
+        const found = query()
+            .select(family.rowVersion(name).as('sssb_version'))
+            .where(family.keyAmong(key.column, key.type, [keyText]))
+        return trx
+            .selectFrom(found.as('found'))
+            .select('sssb_version')
+            .select((eb) => columns.map((column, n) => eb.ref(column).as(`c${n}`)))
+    }
     const small = Math.floor(fits / (columns.length + 1))
     // In base64 a piece is a third larger, and each line of it ends with an escaped newline.
     const piece = Math.floor(fits * 0.72)
     attempt: for (let tries = 0; tries < LARGE_ROW_TRIES; tries += 1) {
         reading(name)
-        const first: Row | undefined = await one()
-            .select((eb) => [
-                family.digest(columns.map((column) => eb.ref(column))).as('digest'),
-                ...columns.flatMap((column, n) => [
-                    family.jsonBytes(eb.ref(column)).as(`b${n}`),
-                    family.typeName(eb.ref(column)).as(`t${n}`),
+        const measured = trx
+            .selectFrom(one().as('one'))
+            .selectAll()
+            .select((eb) => columns.map((_, n) => family.jsonBytes(eb.ref(`c${n}`)).as(`b${n}`)))
+        const first: Row | undefined = await trx
+            .selectFrom(measured.as('measured'))
+            .select('sssb_version')
+            .select((eb) =>
+                columns.flatMap((_, n) => [
+                    eb.ref(`b${n}`).as(`b${n}`),
+                    family.typeName(eb.ref(`c${n}`)).as(`t${n}`),
                     eb
                         .case()
-                        .when(family.jsonBytes(eb.ref(column)), '<=', eb.lit(small))
-                        .then(eb.ref(column))
+                        .when(`b${n}`, '<=', eb.lit(small))
+                        .then(eb.ref(`c${n}`))
                         .end()
-                        .as(`v${n}`),
+                        .as(`c${n}`),
                 ]),
-            ])
+            )
             .executeTakeFirst()
         if (!first) return null
-        const row: Row = Object.fromEntries(columns.map((column, n) => [column, first[`v${n}`]]))
-        const larger = columns.map((column, n) => ({ column, n })).filter(({ n }) => Number(first[`b${n}`]) > small)
-        let digest: unknown = larger.length === 0 ? first['digest'] : null
-        for (const { column, n } of larger) {
-            const last = n === larger.at(-1)!.n
-            if (Number(first[`b${n}`]) <= fits) {
+        const same = () => trx.selectFrom(one().as('one')).where('sssb_version', '=', first['sssb_version'])
+        const row = fromShort(columns, first)
+        for (const [n, column] of columns.entries()) {
+            const bytes = Number(first[`b${n}`])
+            if (bytes <= small) continue
+            if (bytes <= fits) {
                 reading(name)
-                const value: Row | undefined = await one()
-                    .select(column)
-                    .$if(last, (qb) =>
-                        qb.select((eb) => family.digest(columns.map((c) => eb.ref(c))).as('sssb_digest')),
-                    )
-                    .executeTakeFirst()
-                if (!value) continue attempt
-                row[column] = value[column]
-                digest = value['sssb_digest']
+                const found: Row | undefined = await same().select(`c${n}`).executeTakeFirst()
+                if (!found) continue attempt
+                row[column] = found[`c${n}`]
                 continue
             }
-            const type = String(first[`t${n}`])
-            const parts: Buffer[] = []
-            for (let from = 1, bytes = Infinity; from <= bytes; from += piece) {
+            const type = await family.baseType(trx, String(first[`t${n}`]))
+            const pieces: Buffer[] = []
+            for (let from = 1, length = Infinity; from <= length; from += piece) {
                 reading(name)
-                const part: Row | undefined = await one()
+                const found: Row | undefined = await same()
                     .select((eb) => [
-                        family.pieceOf(eb.ref(column), type, from, piece).as('piece'),
-                        family.bytesOf(eb.ref(column), type).as('bytes'),
+                        family.pieceOf(eb.ref(`c${n}`), type, from, piece).as('piece'),
+                        family.bytesOf(eb.ref(`c${n}`), type).as('length'),
                     ])
-                    // Only with the last piece: it is a digest of the whole row.
-                    .$if(last, (qb) =>
-                        qb.select((eb) =>
-                            eb
-                                .case()
-                                .when(family.bytesOf(eb.ref(column), type), '<', eb.lit(from + piece))
-                                .then(family.digest(columns.map((c) => eb.ref(c))))
-                                .end()
-                                .as('digest'),
-                        ),
-                    )
                     .executeTakeFirst()
-                if (!part || part['piece'] === null) continue attempt
-                parts.push(Buffer.from(String(part['piece']), 'base64'))
-                bytes = Number(part['bytes'])
-                digest = part['digest']
+                if (!found) continue attempt
+                pieces.push(Buffer.from(String(found['piece']), 'base64'))
+                length = Number(found['length'])
             }
-            row[column] = family.fromBytes(type, Buffer.concat(parts))
+            row[column] = family.fromBytes(type, Buffer.concat(pieces))
         }
-        if (digest === first['digest']) return row
+        return row
     }
     throw new Error(`SSSB: a row of \`${name}\` changed each time it was read in pieces`)
 }
