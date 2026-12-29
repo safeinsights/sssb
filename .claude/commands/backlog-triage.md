@@ -10,8 +10,9 @@ The rules it enforces are `CLAUDE.md`'s "Backlog" bullets; read them first.
 
 1. **Read the state.** `gh issue list -R safeinsights/sssb --state open --limit 2000 --json
 number,title,labels,issueType,updatedAt,body` and the Project's items with their Status
-   (`gh project item-list 6 --owner safeinsights --limit 2000 --format json`). Both cut a longer list off without
-   saying so: check that neither came back at its limit. The last triage's date is the `Last triaged:` line in the
+   (`gh project item-list 6 --owner safeinsights --limit 2000 --format json`). `gh issue list` cuts a
+   longer list off without saying so: check that it did not come back at its limit. The Project's JSON carries
+   `totalCount`: check that it equals the number of items. The last triage's date is the `Last triaged:` line in the
    Project's README (`gh project view 6 --owner safeinsights`).
 
 2. **Inbox.** An issue missing a type, a `P0`-`P3` label or an `area:*` label, or not on the Project, or on it with no

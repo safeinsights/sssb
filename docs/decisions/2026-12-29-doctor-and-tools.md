@@ -8,8 +8,8 @@
   `--dns-result-order=ipv4first`: the socket stays where it always was, and Next's own name agrees with it. Measured on a
   real-mode build of the starter with made-up Clerk keys: before, no page or health request was answered, by name or by
   address; after, both answered 200 by `localhost` and by `127.0.0.1`. `[::1]` is not answered, as before.
-- **A peer below the kit's range fails doctor; above it, only pglite does (#1321).** A new `next` or `react` minor is
-  usually fine, and a gate that failed it would fail an app for being ahead. pglite's range is a list of the majors SSSB
+- **A peer below the kit's range fails doctor; above it, only pglite does (#1321).** A new `react` or `typescript`
+  minor, or a new `next` major, may well work, and a gate that failed it would fail an app for being ahead. pglite's range is a list of the majors SSSB
   tested, and a world one wrote is not opened by another. The comparison is the `semver` package's, a new dependency of
   `@sssb/tools`: the ranges hold `||` and a prerelease floor. It lives in its own module, since `doctor-checks.js` is
   loaded by commands that run with nothing installed.

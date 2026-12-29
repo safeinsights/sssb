@@ -1007,7 +1007,7 @@ const E2E_TIMEOUT = 120_000
 
 describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
     it(
-        'fails a peer below the range the installed kit declares, in every app (safeinsights/sssb#1321)',
+        'fails a peer below the range the installed kit declares (safeinsights/sssb#1321)',
         async () => {
             const ws = doctorWorkspace('sssb-doctor-e2e-peer-range-', 'packed', ['a'])
             const declare = (range: string) => {

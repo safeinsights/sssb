@@ -1287,7 +1287,8 @@ export const printable = (value) => value.replace(/[\p{Cc}\p{Cf}]/gu, '?')
 export const COMMIT = /^[0-9a-f]{40}$/
 
 /**
- * A URL of a repository on github.com itself, `https`, `git+https`, `ssh`, `git` or scp-like, anchored on the host:
+ * A URL of a repository on github.com or www.github.com (`http(s)` or `ssh`, either with `git+`, `git`, or scp-like),
+ * anchored on the host:
  * 1 the owner, 2 the name. A lookalike host, or `github.com` further along the URL, matches nothing
  * (safeinsights/sssb#1287).
  */

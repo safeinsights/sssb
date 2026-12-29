@@ -20,7 +20,7 @@ export const nameWord = (/** @type {string} */ name) => (/^[\w.@-]+$/.test(name)
 
 /**
  * Whether a printed command may carry a marketplace's `source`: a `github` one, or a `git` one whose whole url is
- * SSSB's repository at github.com with no user info of its own. `sourceRepository` takes a url that carries a token.
+ * SSSB's repository at github.com with no user info but ssh's `git@`. `sourceRepository` takes a url that carries a token.
  * @param {any} source a source `sourceRepository` takes for `repository`
  * @param {string} repository `owner/name`, lowercased
  */

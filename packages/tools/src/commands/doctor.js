@@ -16,8 +16,8 @@
 //     chose its own start, any app the workspace names);
 //   - two copies of a singleton: a peer of @sssb/kit found from the kit's directory and from an app's must be ONE
 //     real directory (the `readlink -f` check build-notes tells a dependency PR to run by hand);
-//   - an app's copy of a peer below the range the installed kit declares for it, or, for pglite, above it
-//     (doctor-peers.js); a copy outside another peer's range but not below it is reported;
+//   - an app's copy of a peer below the range the installed kit declares for it, or, for pglite, above it or between
+//     its parts (doctor-peers.js); any other copy outside its range is reported;
 //   - an importer of @sssb/kit, anywhere in the workspace, without its own seam: it must declare its
 //     `@sssb/app-config` link, and the instance it resolves must have that very seam linked (in-repo mode, where the
 //     seam goes through aliases instead, every tsconfig `paths` entry and every Vitest alias that would resolve the

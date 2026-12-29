@@ -41,7 +41,7 @@ const word = (/** @type {string} */ value) =>
 
 /**
  * What moves the app's copy of `name` to `range`: `pnpm add` where the app or the root declares it (pnpm keeps it in the
- * field it is in), or the catalog's entry, where the declaration names one. An override in pnpm-workspace.yaml that
+ * field it is in) or, where neither does, for the app; or the catalog's entry, where the declaration names one. An override in pnpm-workspace.yaml that
  * names the package is said beside it, since `pnpm install` puts an override's version back.
  * @param {string} root
  * @param {string} app
@@ -72,7 +72,8 @@ export function updateCommand(root, app, name, range) {
 
 /**
  * The keys of pnpm-workspace.yaml's `overrides` whose package is `name`, comma-separated, or `''`: `name`,
- * `name@<versions>` or either after `<parent>>`. package.json's `pnpm.overrides` is not read: pnpm 11 ignores it.
+ * `name@<versions>` or either after `<parent>>` (a parent whose version ends in `*` is missed). package.json's
+ * `pnpm.overrides` is not read: pnpm 11 ignores it.
  * @param {string} root
  * @param {string} name
  * @returns {string}
@@ -85,7 +86,8 @@ function overridesOf(root, name) {
     try {
         overrides = parse(readFileSync(file, 'utf8'))?.overrides
     } catch {
-        // Doctor's workspace walk says what it cannot read of this file.
+        // Not YAML: no override is named. Doctor's workspace walk reads `packages` with a reader of its own, and may not
+        // say so.
         return ''
     }
     // A `>` after a name's character ends a parent; one in a version range (`name@>=1`) follows `@`.
@@ -98,9 +100,9 @@ function overridesOf(root, name) {
 
 /**
  * Each peer the app's copy of which is outside the kit's declared range. Below every version the range allows fails.
- * Outside it otherwise (above it, or between its parts) is reported, never failed, since a new minor is usually fine,
- * but for pglite, which fails. An optional peer the app does not install is not looked at; a copy whose version cannot
- * be read is reported.
+ * Outside it otherwise (above it, between its parts, or a prerelease whose numbers it holds) is reported, never failed,
+ * since a newer release may well work; but pglite above it or between its parts fails. An optional peer the app does not
+ * install is not looked at; a copy whose version cannot be read is reported.
  * @param {{
  *   root: string,
  *   app: string,
@@ -134,7 +136,8 @@ export function peerRangeProblems({ root, app, kitVersion, ranges, found }) {
         const inside = !below && semver.satisfies(version, range, { includePrerelease: true })
         const where = below ? 'below' : !inside && semver.gtr(version, range) ? 'above' : 'outside'
         const said = `${name} ${version} is ${where} ${range}, the range @sssb/kit ${kitVersion} declares`
-        // Up to the range's lowest part from below it, to the part that holds a prerelease's numbers, else its newest.
+        // From below, to the range's first part (they are listed lowest first); else to the part that holds a prerelease's
+        // numbers, else its last.
         const holding = parts.find((part) => semver.satisfies(version, part, { includePrerelease: true }))
         const target = /** @type {string} */ (below ? parts[0] : (holding ?? parts.at(-1)))
         const command = updateCommand(root, app, name, target)

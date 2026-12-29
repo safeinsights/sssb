@@ -349,9 +349,10 @@ These are the parts that take judgement:
     claude plugin install sssb@sssb --scope project
     ```
 
-    `<commit>` is the `ref` in `.claude/settings.json`. The first command matters on a machine that already holds the
-    `sssb` marketplace: without it Claude Code installs the commit it holds, which another workspace may have set
-    (safeinsights/sssb#1292). `pnpm exec sssb doctor` prints both with the commit filled in.
+    `<commit>` is the `ref` in `.claude/settings.json`. Without the first command, Claude Code installs the commit it
+    already holds the `sssb` marketplace at, which another workspace on this machine may have set, or, where it holds none,
+    can refuse the install (safeinsights/sssb#1292). Until the plugin is installed, `pnpm exec sssb doctor` prints both
+    with the commit filled in.
 
 ### The starter's content is still wired into your UI
 
@@ -502,8 +503,8 @@ Windows only Vitest's own process), and `SSSB_DOCTOR_VITEST_TIMEOUT`, in seconds
 listing that never finishes is a problem doctor names rather than a hang: it says doctor could not tell, never that
 tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
-Kysely...), a copy of one below the range the installed kit declares for it (`pnpm add` in the message moves it; pnpm
-itself only warns), pglite above its range too, while any other peer above its range is only reported, an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
+Kysely...), a copy of one below the range the installed kit declares for it (the message says what moves it, a `pnpm add`
+or a catalog entry; pnpm itself only warns), pglite above its range too, while any other peer above its range is only reported, an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
 have, and an
 `@sssb/*` package out of step with the framework's version, and it reports framework cutover rows your

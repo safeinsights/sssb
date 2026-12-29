@@ -42,7 +42,9 @@ on and the reusable workflow is allowed, once `origin` is on GitHub and `gh` is 
 Code (`/sssb:new-entity` and the rest) need Claude Code 2.1.324 or later: after trusting the folder, each person runs,
 once per clone, `claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project` (the `ref` in
 `.claude/settings.json`), then `claude plugin install sssb@sssb --scope project`. Without the first, Claude Code installs
-the commit it already holds. `pnpm sssb:doctor` prints both, and says when an installed plugin is behind your pin. Without Claude Code, each command is a file of plain
+the commit it already holds the marketplace at, or, where it holds none, can refuse the install. Until the plugin is
+installed, `pnpm sssb:doctor` prints both with the commit filled in; after that it says when the plugin is not at the
+commit your settings pin, and how to move it. Without Claude Code, each command is a file of plain
 instructions in SSSB's `plugins/sssb/commands/`.
 
 ## 3. Take out the starter's content

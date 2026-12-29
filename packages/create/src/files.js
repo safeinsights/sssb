@@ -676,7 +676,7 @@ marketplace's pins to the release's commit, and the secret scan's \`@sssb/tools\
 
 SSSB's Claude Code plugin, which \`.claude/settings.json\` enables, walks the common changes file by file. It needs Claude
 Code ${CLAUDE_CODE_FLOOR} or later, and each person installs it once per clone, after trusting the folder (\`pnpm exec sssb doctor\`
-says when it is not, and prints the commands with the values filled in):
+says when it is not; until it is installed, doctor prints the commands with the values filled in):
 
 \`\`\`sh
 claude plugin marketplace add '<repo>#<commit>' --scope project
@@ -685,7 +685,7 @@ claude plugin install sssb@sssb --scope project
 
 \`<repo>\` and \`<commit>\` are the \`repo\` and \`ref\` that \`.claude/settings.json\` declares for the \`sssb\` marketplace. Without
 the first command Claude Code installs the commit it already holds the marketplace at, which another workspace on this
-machine may have set.
+machine may have set, or, where it holds none, can refuse the install.
 
 Then:
 
@@ -821,10 +821,11 @@ the commands an app author runs, namespaced as \`/${c.meta.plugin.name}:<command
 - **Raise the marketplace's \`ref\` with the workflow's pin** when you upgrade: \`pnpm exec sssb pin\` raises both
   (below).
 
-Claude Code installs the commit it already holds the marketplace at, which another workspace on this machine may have
-set, so the first command adds the marketplace at your pin: \`<repo>\` and \`<commit>\` are its \`repo\` and \`ref\` in
-\`.claude/settings.json\`, and \`pnpm exec sssb doctor\` prints both filled in. Where \`claude plugin marketplace add\` is
-refused, your user or managed settings declare that marketplace differently: change that entry, then run it again.
+Without the first command, Claude Code installs the commit it already holds the marketplace at, which another workspace
+on this machine may have set, or, where it holds none, can refuse the install: \`<repo>\` and \`<commit>\` are the
+marketplace's \`repo\` and \`ref\` in \`.claude/settings.json\`, and until the plugin is installed \`pnpm exec sssb doctor\`
+prints both filled in. Where \`claude plugin marketplace add\` is refused, your user or managed settings declare that
+marketplace differently: change that entry, then run it again.
 
 \`\`\`sh
 claude plugin marketplace add '<repo>#<commit>' --scope project

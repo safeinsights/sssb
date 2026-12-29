@@ -730,13 +730,11 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
             install,
             refused,
         ])
-        const unrecorded = pluginReport({
-            settings: settings(),
-            installed: null,
-            root,
-            repository: 'safeinsights/sssb',
-        })
-        expect(unrecorded?.lines).toEqual([add, install, refused])
+        // Two plugins of the one marketplace: it is added once, ahead of both installs.
+        const one = settings()
+        const both = { ...one, text: one.text.replace('"sssb@sssb":true', '"sssb@sssb":true,"two@sssb":true') }
+        const unrecorded = pluginReport({ settings: both, installed: null, root, repository: 'safeinsights/sssb' })
+        expect(unrecorded?.lines).toEqual([add, install, 'claude plugin install two@sssb --scope project', refused])
         // Where this machine reads the marketplace from a local directory, nothing is re-pointed.
         const local = judge([], settings(), 'safeinsights/sssb', { sssb: { source: { source: 'directory' } } })
         expect(local.lines).toEqual([`sssb@sssb: not installed for this workspace: ${install}`])

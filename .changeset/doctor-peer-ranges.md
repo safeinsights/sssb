@@ -10,4 +10,4 @@
 
 **What changed.** `sssb doctor` compares each app's copy of `@sssb/kit`'s peers with the ranges the installed kit declares. A copy below its range fails, and so does `@electric-sql/pglite` above its range; another peer above its range is only reported. pnpm installs all of these with no more than a warning.
 
-**To adopt.** Run `pnpm exec sssb doctor` after upgrading. For each line it fails, run the `pnpm add` it prints. After a pglite move across releases (0.5 to 0.6 or back), delete `.data/pglite`.
+**To adopt.** Run `pnpm exec sssb doctor` after upgrading. For each line it fails, do what it says: run its `pnpm add`, or set the catalog entry it names and run `pnpm install`; where it names an override, raise or remove that too. After a pglite move across releases (0.5 to 0.6 or back), delete `.data/pglite`.
