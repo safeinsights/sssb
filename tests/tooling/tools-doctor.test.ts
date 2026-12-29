@@ -420,7 +420,7 @@ describe('peer versions against the ranges @sssb/kit declares (safeinsights/sssb
     it('names the app by its directory where its name would be read as a flag or a filter', () => {
         const odd = realpathSync(makeTestTmpDir('sssb-doctor-peer-odd-'))
         pkg(odd, { name: 'odd' })
-        for (const name of ['-w', '*', 'a b']) {
+        for (const name of ['-w', '*', 'a b', 'acme...']) {
             const at = pkg(path.join(odd, 'apps', 'x'), { name })
             expect(updateCommand(odd, at, 'kysely', '^0.29.10')).toBe("pnpm --filter ./apps/x add 'kysely@^0.29.10'")
         }
@@ -2152,6 +2152,8 @@ describe('pinReport: the workflow and plugin pins against the kit’s release st
         'https://www.github.com/safeinsights/sssb.git',
         'ssh://git@github.com/safeinsights/sssb.git',
         'git+ssh://git@github.com/safeinsights/sssb.git',
+        // GitHub's ssh through a firewall that takes only port 443.
+        'ssh://git@ssh.github.com:443/safeinsights/sssb.git',
         'git@github.com:safeinsights/sssb.git',
         'github:safeinsights/sssb',
         'safeinsights/sssb',
@@ -2161,6 +2163,7 @@ describe('pinReport: the workflow and plugin pins against the kit’s release st
 
     it.each([
         'https://notgithub.com/safeinsights/sssb.git',
+        'ssh://git@notssh.github.com:443/safeinsights/sssb.git',
         'https://evil.example/github.com/safeinsights/sssb',
         'https://github.com.evil.example/safeinsights/sssb',
         'https://github.com@evil.example/safeinsights/sssb',
