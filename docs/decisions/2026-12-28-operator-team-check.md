@@ -28,3 +28,6 @@ Not decided here: which tenant the operators' team belongs in when nobody can be
 **Later the same day, from the agent trial** (safeinsights/sssb#1373): an opt-out leaves `staffOrgSlug` live, and the match
 is on the slug alone, so a customer's team that takes a usable one becomes an operator team. The check's message, the guide
 and the release note now say to set a value no team's slug can be. Letting the seam say "no operators" is that issue's.
+
+**Since then (2026-12-29):** the seam can say it. `staffOrgSlug: null` is an app with no operators, and passes the check with no
+opt-out (`docs/decisions/2026-12-29-no-operators.md`).

@@ -36,3 +36,5 @@ state and one with a statement running.
 - The simulated database has the gap too, by a finished `trx` alone: safeinsights/sssb#1309.
 - The kit's peer range admits Kysely releases that can send a waiting query after its transaction's rollback, which
   neither guard sees: safeinsights/sssb#1311 (settled the same day, `docs/decisions/2026-12-28-kysely-peer-floor.md`). What both guards rest on was read in 0.29.10, the release SSSB locks.
+
+**Since then (2026-12-29):** the simulated database's gap is closed (`docs/decisions/2026-12-29-db-quiet-faults.md`).

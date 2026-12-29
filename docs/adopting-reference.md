@@ -1849,7 +1849,7 @@ stays UTC: this is display only. The zone is the first of these that is set:
    `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), audited as `org.time-zone-set`;
 3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
 
-With none set, the personal-data screens' days are in UTC and every other time is in the reader's browser's zone, with no
+With none set, the days of a person's data, their API tokens and their accepted agreements are in UTC, and every other time is in the reader's browser's zone, with no
 short name. On a page the server renders with a time already in it, that time is in UTC, with its name, until the page is
 live (`useFormatInstant` in `@sssb/kit/components/time-zone`, for your own components too). SSSB's notices (a held erasure's, a ready copy's) carry the
 instant and name its day in the reader's zone: the bell in the zone its page resolved, an email or SMS in the

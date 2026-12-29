@@ -37,3 +37,6 @@ a table holds, a function or a trigger that runs once a row), and a refusal a mi
 again. Putting a tenant there would reach the loops, but every right one would then need an exception.
 
 The framework's migrations, both apps' and the fixture's pass, `up` and `down`.
+
+**Since then (2026-12-29):** a refusal the migration itself catches now fails the pass (safeinsights/sssb#1366,
+`docs/decisions/2026-12-29-db-quiet-faults.md`). One that plpgsql's own `EXCEPTION` catches is still not seen.

@@ -86,7 +86,9 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   nothing of that kind reaches it, and no gate says so, until someone who manages the team adds the kind under Change
   events on its card. The signing secret stays, so the receiver changes nothing. Tell the teams that have endpoints when
   you ship a kind. A route of your own changes the kinds with `updateEndpoint` (`@sssb/kit/db/webhooks`) and, as SSSB's
-  does, asks for a recent second factor when a kind is added and not when one is only taken away.
+  does, asks for a recent second factor when a kind is added and not when one is only taken away. The list it sends
+  replaces the whole of the old one, so a screen of your own that may have been open a while reads the endpoint again and
+  makes only its person's change: `webhookKindsChange` and `applyWebhookKindsChange` (`@sssb/kit/core/webhook-events`).
 - Under `pnpm dev` a download link, `storage.getSignedDownloadUrl(key, expiresInSeconds?)`, behaves like S3's: a path
   into your own app that carries `expires` (Unix seconds) and `signature` (an HMAC over the key and that expiry) in its
   query. It lives `expiresInSeconds` (900 by default; a copy of a person's data gets 300) and needs no session, since the

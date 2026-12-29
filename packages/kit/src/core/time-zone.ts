@@ -117,15 +117,15 @@ export interface FormatInstantOptions {
     /** The resolved display zone ({@link resolveDisplayTimeZone}); undefined when no layer is set. */
     timeZone: string | undefined
     /**
-     * The zone this surface used before there was a display zone, for `timeZone` undefined: `'UTC'` for the
-     * personal-data screens' days, undefined (the runtime's own zone) for the rest.
+     * The zone this surface uses where no display zone is set (`timeZone` undefined): `'UTC'` for the
+     * days of a person's data, tokens and agreements, undefined (the runtime's own zone) for the rest.
      */
     unsetTimeZone?: string | undefined
 }
 
 /**
  * An instant (an ISO string, epoch milliseconds or a `Date`) for display. With a zone it is shown in that zone,
- * followed by the zone's short name; without one, exactly as SSSB showed it before (`unsetTimeZone`, no name). A
+ * followed by the zone's short name; without one, in `unsetTimeZone`, with no name. A
  * value that is not an instant is returned as given, as the Simulator's rows that carry a plain label need.
  *
  * In a client component use `useFormatInstant` (`@sssb/kit/components/time-zone`) instead: with no zone set, this gives a

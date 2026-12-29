@@ -607,3 +607,13 @@ The inventory gains a fourth optional hook, `lock`. Step 4 calls it first in the
 so an app can take its row locks in the order its own changes take them, and the two cannot deadlock over those rows. It
 locks and never writes. A failure is the step code `step-4.lock`. The entries with a generated eraser stay outside it.
 `docs/decisions/2026-12-29-erasure-lock-hook.md` has the reasons.
+
+## Addendum (2026-12-29): a copy read in pages, and an app with no operators
+
+On the RDS Data API a table that does not fit one answer is read in pages by its `id`, and a very large row in pieces
+(safeinsights/sssb#1378, `docs/decisions/2026-12-29-a-copy-read-in-pages.md`). The time budget is now also checked before
+each statement that reads a table's rows. What the copy holds is unchanged.
+
+An app may say that it has no operators (`staffOrgSlug: null`, safeinsights/sssb#1373). What the decisions above leave to
+operators then has nobody to do it, so such an app chooses a policy that needs none
+(`docs/decisions/2026-12-29-no-operators.md`).
