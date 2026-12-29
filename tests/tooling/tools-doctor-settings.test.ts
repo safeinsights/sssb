@@ -718,6 +718,35 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
         ])
     })
 
+    // safeinsights/sssb#1292: an install takes the commit this machine already holds the marketplace at.
+    it('adds the marketplace at the pin ahead of a first install, and once', () => {
+        const add = `claude plugin marketplace add 'safeinsights/sssb#${PIN}' --scope project`
+        const install = 'claude plugin install sssb@sssb --scope project'
+        const refused = expect.stringContaining('Where `claude plugin marketplace add` is refused')
+        const report = judge([])
+        expect(report.lines).toEqual([
+            'sssb@sssb: not installed for this workspace: run these, in order',
+            add,
+            install,
+            refused,
+        ])
+        // Two plugins of the one marketplace: it is added once, ahead of both installs.
+        const one = settings()
+        const both = { ...one, text: one.text.replace('"sssb@sssb":true', '"sssb@sssb":true,"two@sssb":true') }
+        const unrecorded = pluginReport({ settings: both, installed: null, root, repository: 'safeinsights/sssb' })
+        expect(unrecorded?.lines).toEqual([add, install, 'claude plugin install two@sssb --scope project', refused])
+        // Where this machine reads the marketplace from a local directory, nothing is re-pointed.
+        const local = judge([], settings(), 'safeinsights/sssb', { sssb: { source: { source: 'directory' } } })
+        expect(local.lines).toEqual([`sssb@sssb: not installed for this workspace: ${install}`])
+        // Nor where there is nothing to pin it to: no ref, a branch, another repository's marketplace.
+        for (const given of [
+            settings({ ...SOURCE, ref: undefined }),
+            settings({ ...SOURCE, ref: 'main' }),
+            settings({ ...SOURCE, repo: 'someone/fork' }),
+        ])
+            expect(judge([], given).lines).toEqual([`sssb@sssb: not installed for this workspace: ${install}`])
+    })
+
     it('compares the SHA, not a manifest’s own version number', () => {
         expect(judge([at(PIN, { version: '0.10.1' })]).status).toBe('ok')
         expect(judge([at(OLD, { version: '0.10.1' })]).status).toBe('report')
@@ -777,25 +806,25 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
     })
 
     it('takes a `git` source for SSSB’s only at github.com itself, so no other host’s url reaches a command', () => {
+        // Another host's url, or `github.com` further along one, is nobody's repository (safeinsights/sssb#1287).
         for (const url of [
             'https://evil.example/github.com/safeinsights/sssb',
             'https://notgithub.com/safeinsights/sssb.git',
-        ]) {
-            const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
-            expect(text(report), url).not.toContain('claude plugin marketplace')
-            expect(report.status, url).toBe('ok')
-        }
-        for (const url of [
             'https://github.com:x@evil.example/github.com/safeinsights/sssb',
             'https://github.com/evil/github.com/safeinsights/sssb',
             'https://github.com/evil/x?github.com/safeinsights/sssb',
-            'https://token@github.com/safeinsights/sssb.git',
         ]) {
             const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
             expect(text(report), url).not.toContain('claude plugin marketplace')
             expect(text(report), url).not.toContain(url)
-            expect(text(report), url).toContain('(not compared:')
+            expect(report.status, url).toBe('ok')
         }
+        // SSSB's repository, by a url that carries a token: compared by nobody, and printed nowhere.
+        const withToken = 'https://token@github.com/safeinsights/sssb.git'
+        const held = judge([at(OLD)], settings({ source: 'git', url: withToken, ref: PIN }))
+        expect(text(held)).not.toContain('claude plugin marketplace')
+        expect(text(held)).not.toContain(withToken)
+        expect(text(held)).toContain('(not compared:')
         for (const url of ['git@github.com:safeinsights/sssb.git', 'ssh://git@github.com/safeinsights/sssb'])
             expect(judge([at(OLD)], settings({ source: 'git', url, ref: PIN })).status, url).toBe('report')
     })

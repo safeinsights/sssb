@@ -20,8 +20,7 @@ export const nameWord = (/** @type {string} */ name) => (/^[\w.@-]+$/.test(name)
 
 /**
  * Whether a printed command may carry a marketplace's `source`: a `github` one, or a `git` one whose whole url is
- * SSSB's repository at github.com. `sourceRepository` alone reads the name off the end of any url, and a url may carry
- * a token.
+ * SSSB's repository at github.com with no user info but ssh's `git@`. `sourceRepository` takes a url that carries a token.
  * @param {any} source a source `sourceRepository` takes for `repository`
  * @param {string} repository `owner/name`, lowercased
  */
@@ -32,6 +31,16 @@ export function printsInCommand(source, repository) {
 }
 
 /**
+ * What moves this machine's marketplace to the pinned commit. It goes ahead of a first `plugin install` too, which
+ * takes the commit Claude Code already holds the marketplace at, another workspace's say (safeinsights/sssb#1292;
+ * observed with 2.1.354).
+ * @param {any} source the settings' `source` of the marketplace
+ * @param {string} ref the pinned commit
+ */
+export const marketplaceAddCommand = (source, ref) =>
+    `claude plugin marketplace add ${shellWord(`${source.source === 'github' ? source.repo : source.url}#${ref}`)} --scope project`
+
+/**
  * The commands, in order. The marketplace is added at the new commit first: while Claude Code still holds it at the old
  * one, `update` leaves the plugin where it was and answers "already at the latest version" (observed with 2.1.354).
  * @param {{ source: any, ref: string, marketplace: string, plugins: string[], scope?: unknown }} input `source`: the
@@ -40,10 +49,9 @@ export function printsInCommand(source, repository) {
  * @returns {string[]}
  */
 export function pluginUpdateCommands({ source, ref, marketplace, plugins, scope }) {
-    const from = source.source === 'github' ? source.repo : source.url
     const at = ['user', 'project', 'local', 'managed'].find((known) => known === scope) ?? 'project'
     return [
-        `claude plugin marketplace add ${shellWord(`${from}#${ref}`)} --scope project`,
+        marketplaceAddCommand(source, ref),
         `claude plugin marketplace update ${nameWord(marketplace)}`,
         ...plugins.map((key) => `claude plugin update ${nameWord(key)} --scope ${at}`),
     ]

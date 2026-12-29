@@ -81,6 +81,24 @@ describe('sssb serve-standalone', () => {
         expect(status).toBe(128 + 15)
     }, 20_000)
 
+    // safeinsights/sssb#1302: under HOSTNAME 127.0.0.1 Next fetches what Clerk's middleware rewrites from itself, so the
+    // name is `localhost`; the socket stays on the IPv4 loopback, which the e2e tooling asks by address.
+    it('names the server localhost and listens on the IPv4 loopback', async () => {
+        const { app, pidFile } = standaloneApp(`
+            const server = require('node:http').createServer((q, s) => s.end('ok'))
+            server.listen(process.env.PORT, process.env.HOSTNAME, () => {
+                require('node:fs').writeFileSync(__dirname + '/bound.json', JSON.stringify([process.env.HOSTNAME, server.address().address]))
+            })
+        `)
+        const { wrapper, exited } = serve(app, await freePort())
+        const bound = path.join(app, '.next', 'standalone', 'bound.json')
+        await until(() => existsSync(bound) && readFileSync(bound, 'utf8') !== '', 'the server to listen')
+        wrapper.kill('SIGTERM')
+        await exited
+        expect(JSON.parse(readFileSync(bound, 'utf8'))).toEqual(['localhost', '127.0.0.1'])
+        expect(existsSync(pidFile)).toBe(true)
+    }, 20_000)
+
     it('exits non-zero when the server dies on a signal', async () => {
         const { app, pidFile } = standaloneApp("process.kill(process.pid, 'SIGKILL')")
         const { exited } = serve(app, await freePort())

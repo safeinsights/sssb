@@ -3,7 +3,7 @@
 // (workflow-yaml.js, so the `yaml` package), and commands that run with nothing installed load doctor-checks.js:
 // pack-and-consume runs `sssb add-app` from the packed tarball before the workspace's install.
 import { COMMIT, printable, sourceRepository, stampedCommit, WORKFLOW_USES } from './doctor-checks.js'
-import { readWorkflowYaml } from './workflow-yaml.js'
+import { readWorkflowYaml, yamlProblem } from './workflow-yaml.js'
 
 /**
  * @typedef {{ where: string, ref: string | null }} Pin a place the workspace pins SSSB, and the ref it pins (null: none,
@@ -27,7 +27,7 @@ function workflowPins(repository, workflows) {
         const read = readWorkflowYaml(text)
         if (read === null) {
             if (text.split('\n').some((line) => WORKFLOW_USES.exec(line)?.[2]?.toLowerCase() === repository))
-                unread.push(`${file} is not YAML doctor can read, so its pin was not checked`)
+                unread.push(`${file} is not YAML doctor can read, so its pin was not checked${yamlProblem(text)}`)
             continue
         }
         for (const call of read.calls)

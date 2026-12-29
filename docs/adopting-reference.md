@@ -341,8 +341,18 @@ These are the parts that take judgement:
   when that is not the installed kit's guide, so after an upgrade `pnpm exec sssb guide` refreshes it and the change
   reaches your diff. The app-author commands arrive as SSSB's Claude Code plugin, which `.claude/settings.json`
   enables from SSSB's marketplace pinned to the workflow's commit: `/sssb:new-slice`, `/sssb:new-entity` and the
-  rest. A commit `ref` needs Claude Code 2.1.324 or later, and enabling it does not install it: each person runs
-  `claude plugin install sssb@sssb --scope project` once per clone, after trusting the folder.
+  rest. A commit `ref` needs Claude Code 2.1.324 or later, and enabling it does not install it: each person runs, once
+  per clone and after trusting the folder:
+
+    ```sh
+    claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project
+    claude plugin install sssb@sssb --scope project
+    ```
+
+    `<commit>` is the `ref` in `.claude/settings.json`. Without the first command, Claude Code installs the commit it
+    already holds the `sssb` marketplace at, which another workspace on this machine may have set, or, where it holds none,
+    can refuse the install (safeinsights/sssb#1292). Until the plugin is installed, `pnpm exec sssb doctor` prints both
+    with the commit filled in.
 
 ### The starter's content is still wired into your UI
 
@@ -493,7 +503,8 @@ Windows only Vitest's own process), and `SSSB_DOCTOR_VITEST_TIMEOUT`, in seconds
 listing that never finishes is a problem doctor names rather than a hang: it says doctor could not tell, never that
 tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
-Kysely...), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
+Kysely...), a copy of one below the range the installed kit declares for it (the message says what moves it, a `pnpm add`
+or a catalog entry; pnpm itself only warns), pglite above its range too, while any other peer above its range is only reported, an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
 have, and an
 `@sssb/*` package out of step with the framework's version, and it reports framework cutover rows your
@@ -2104,8 +2115,8 @@ in them. The steps say why each is there:
     the kit's adapter that replaces it carries its own copy. Remove it from the `package.json` that lists it, unless
     other code still imports it.
 
-6. **Check, then push**: `pnpm exec sssb doctor`, which fails on versions out of step, a second copy of a peer and
-   a stale guide copy, and only REPORTS a pin that is not the release commit or a framework cutover row your
+6. **Check, then push**: `pnpm exec sssb doctor`, which fails on versions out of step, a second copy of a peer, a
+   peer below the release's range and a stale guide copy, and only REPORTS a pin that is not the release commit or a framework cutover row your
    checklist does not mention: read its `report` lines, not just its last one. Then `pnpm verify`. CI then runs
    SSSB's checks at the new pin.
 

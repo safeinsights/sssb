@@ -17,6 +17,7 @@ import {
     aliasRoutes,
     cutoverReport,
     githubRepositoryOf,
+    githubRepositoryOfUrl,
     exportStorage,
     importerSeamProblems,
     isInRepoKit,
@@ -35,6 +36,7 @@ import {
     vitestInvocations,
     workspacePackages,
 } from '../../packages/tools/src/commands/doctor-checks.js'
+import { peerRangeProblems, updateCommand } from '../../packages/tools/src/commands/doctor-peers.js'
 import { pinReport } from '../../packages/tools/src/commands/doctor-pins.js'
 import {
     listTimeoutMs,
@@ -334,6 +336,109 @@ describe('one copy of each singleton', () => {
         ])
         expect(same).toEqual(['@types/react'])
         expect(notes).toEqual(['vitest: an optional peer neither installs'])
+    })
+})
+
+describe('peer versions against the ranges @sssb/kit declares (safeinsights/sssb#1321)', () => {
+    const ws = realpathSync(makeTestTmpDir('sssb-doctor-peer-ranges-'))
+    pkg(ws, { name: 'ws', devDependencies: { typescript: '~6.0.3' } })
+    const app = pkg(path.join(ws, 'apps', 'a'), {
+        name: '@acme/a',
+        dependencies: { kysely: '0.29.9', next: '^17.0.0', '@electric-sql/pglite': '^0.7.0', react: 'catalog:' },
+    })
+    const ranges = {
+        kysely: '^0.29.10',
+        next: '^16.4.6',
+        '@electric-sql/pglite': '^0.5.11 || ^0.6.0',
+        typescript: '~6.0.3',
+        react: '~19.3.1',
+        'embedded-postgres': '^18.4.0-beta.17',
+    }
+    const check = (versions: Record<string, string>) =>
+        peerRangeProblems({
+            root: ws,
+            app,
+            kitVersion: '0.43.0',
+            ranges,
+            found: (name) =>
+                name in versions
+                    ? pkg(path.join(ws, 'found', name, versions[name]!), { name, version: versions[name] })
+                    : null,
+        })
+
+    it('fails a version below the range, naming both and what moves it, in the package that declares it', () => {
+        expect(check({ kysely: '0.29.9', typescript: '5.9.3', react: '19.2.0' }).problems).toEqual([
+            "kysely 0.29.9 is below ^0.29.10, the range @sssb/kit 0.43.0 declares: pnpm --filter @acme/a add 'kysely@^0.29.10'",
+            "typescript 5.9.3 is below ~6.0.3, the range @sssb/kit 0.43.0 declares: pnpm -w add 'typescript@~6.0.3'",
+            "react 19.2.0 is below ~19.3.1, the range @sssb/kit 0.43.0 declares: set react to ~19.3.1 in pnpm-workspace.yaml's catalog, then pnpm install",
+        ])
+    })
+
+    it('reports a version above the range and never fails it', () => {
+        const { problems, reports } = check({ next: '17.0.0' })
+        expect(problems).toEqual([])
+        expect(reports).toEqual([expect.stringMatching(/^next 17\.0\.0 is above \^16\.4\.6, .*reported, not failed/)])
+    })
+
+    it('fails pglite above its range, and says a move between its releases needs a new world', () => {
+        expect(check({ '@electric-sql/pglite': '0.7.0' }).problems).toEqual([
+            "@electric-sql/pglite 0.7.0 is above ^0.5.11 || ^0.6.0, the range @sssb/kit 0.43.0 declares: pnpm --filter @acme/a add '@electric-sql/pglite@^0.6.0', then delete .data/pglite: a world one pglite release wrote is not opened by another",
+        ])
+        expect(check({ '@electric-sql/pglite': '0.5.5' }).problems).toEqual([
+            "@electric-sql/pglite 0.5.5 is below ^0.5.11 || ^0.6.0, the range @sssb/kit 0.43.0 declares: pnpm --filter @acme/a add '@electric-sql/pglite@^0.5.11'",
+        ])
+    })
+
+    it('takes a later prerelease for one past the floor, never for one below it', () => {
+        const later = check({ 'embedded-postgres': '18.5.0-beta.1', next: '16.6.0-canary.3' })
+        expect(later.problems).toEqual([])
+        expect(later.reports).toEqual([
+            expect.stringMatching(/^next 16\.6\.0-canary\.3 is outside \^16\.4\.6,/),
+            expect.stringMatching(/^embedded-postgres 18\.5\.0-beta\.1 is outside \^18\.4\.0-beta\.17,/),
+        ])
+        expect(check({ next: '16.4.6-canary.1', 'embedded-postgres': '18.4.0-beta.16' }).problems).toHaveLength(2)
+    })
+
+    it('asks for -w in the workspace root, and names a workspace override beside the command', () => {
+        const alone = realpathSync(makeTestTmpDir('sssb-doctor-peer-root-'))
+        pkg(alone, { name: 'alone', dependencies: { kysely: '0.29.9' }, pnpm: { overrides: { kysely: '0.29.9' } } })
+        const add = "pnpm -w add 'kysely@^0.29.10'"
+        // package.json's `pnpm.overrides`, which pnpm 11 ignores, says nothing.
+        expect(updateCommand(alone, alone, 'kysely', '^0.29.10')).toBe(add)
+        const overriding = (keys: string[]) => {
+            write(
+                path.join(alone, 'pnpm-workspace.yaml'),
+                `overrides:\n${keys.map((k) => `    '${k}': 1.0.0\n`).join('')}`,
+            )
+            return updateCommand(alone, alone, 'kysely', '^0.29.10')
+        }
+        expect(overriding(['kysely@>=0.29.0', 'web@1>kysely', 'kysely-codegen', 'kysely>pg'])).toBe(
+            `${add} (pnpm-workspace.yaml overrides kysely, as kysely@>=0.29.0, web@1>kysely: where that holds this copy, raise or remove it, or it comes back)`,
+        )
+    })
+
+    it('names the app by its directory where its name would be read as a flag or a filter', () => {
+        const odd = realpathSync(makeTestTmpDir('sssb-doctor-peer-odd-'))
+        pkg(odd, { name: 'odd' })
+        for (const name of ['-w', '*', 'a b']) {
+            const at = pkg(path.join(odd, 'apps', 'x'), { name })
+            expect(updateCommand(odd, at, 'kysely', '^0.29.10')).toBe("pnpm --filter ./apps/x add 'kysely@^0.29.10'")
+        }
+    })
+
+    it('keeps a pglite prerelease on the release whose numbers it has', () => {
+        const { problems, reports } = check({ '@electric-sql/pglite': '0.5.12-beta.1' })
+        expect(problems).toEqual([])
+        expect(reports).toEqual([expect.stringContaining("add '@electric-sql/pglite@^0.5.11')")])
+    })
+
+    it('passes a version in the range, a prerelease floor met and a peer the app does not install', () => {
+        const inRange = {
+            kysely: '0.29.12',
+            'embedded-postgres': '18.4.0-beta.17',
+            '@electric-sql/pglite': '0.6.3',
+        }
+        expect(check(inRange)).toEqual({ problems: [], reports: [] })
     })
 })
 
@@ -910,6 +1015,27 @@ async function doctorIn(cwd: string, args: string[] = []) {
 const E2E_TIMEOUT = 120_000
 
 describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
+    it(
+        'fails a peer below the range the installed kit declares (safeinsights/sssb#1321)',
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-peer-range-', 'packed', ['a'])
+            const declare = (range: string) => {
+                const manifest = path.join(ws, 'store', 'a', 'node_modules', '@sssb', 'kit', 'package.json')
+                json(manifest, { ...KIT_MANIFEST, peerDependencies: { typescript: range } })
+            }
+            declare('^99.0.0')
+            const below = await doctor(ws, 'apps/a')
+            expect(below.out).toMatch(/^FAIL +apps\/a: peer versions: a peer is outside the range/m)
+            expect(below.out).toContain("add 'typescript@^99.0.0'")
+            expect(below.code).toBe(1)
+            declare('>=5.0.0')
+            const within = await doctor(ws, 'apps/a')
+            expect(within.out).toMatch(/^ok +apps\/a: peer versions/m)
+            expect(within.code).toBe(0)
+        },
+        E2E_TIMEOUT,
+    )
+
     it(
         'reports, without failing, a secret scan whose PUSH_BRANCHES is not the push trigger (safeinsights/sssb#1128)',
         async () => {
@@ -2012,6 +2138,50 @@ describe('pinReport: the workflow and plugin pins against the kit’s release st
         expect(githubRepositoryOf('git@github.com:Org/Repo.git')).toBe('org/repo')
         expect(githubRepositoryOf({ url: 'https://gitlab.com/o/r' })).toBeNull()
         expect(githubRepositoryOf(undefined)).toBeNull()
+    })
+
+    // safeinsights/sssb#1287: the match is anchored on the host.
+    it.each([
+        'https://github.com/safeinsights/sssb',
+        'https://github.com/safeinsights/sssb.git',
+        'https://github.com/safeinsights/sssb/',
+        'https://x-access-token:secret@github.com/safeinsights/sssb.git',
+        'HTTPS://GitHub.com/SafeInsights/SSSB',
+        'git+https://github.com/safeinsights/sssb.git',
+        'git://github.com/safeinsights/sssb.git',
+        'https://www.github.com/safeinsights/sssb.git',
+        'ssh://git@github.com/safeinsights/sssb.git',
+        'git+ssh://git@github.com/safeinsights/sssb.git',
+        'git@github.com:safeinsights/sssb.git',
+        'github:safeinsights/sssb',
+        'safeinsights/sssb',
+    ])('reads %s', (url) => {
+        expect(githubRepositoryOf(url)).toBe('safeinsights/sssb')
+    })
+
+    it.each([
+        'https://notgithub.com/safeinsights/sssb.git',
+        'https://evil.example/github.com/safeinsights/sssb',
+        'https://github.com.evil.example/safeinsights/sssb',
+        'https://github.com@evil.example/safeinsights/sssb',
+        'https://evil.example?@github.com/safeinsights/sssb',
+        'https://evil.example#@github.com/safeinsights/sssb',
+        'https://evil.example\\@github.com/safeinsights/sssb',
+        'git@evil.example:github.com/safeinsights/sssb',
+        'gitlab:safeinsights/sssb',
+        'ssh://-oProxyCommand=x@github.com/safeinsights/sssb',
+        '-oX@github.com:safeinsights/sssb',
+        'https://github.com/safeinsights/sssb/tree/main',
+        '../sssb',
+        './safeinsights',
+    ])('takes %s for nobody’s repository', (url) => {
+        expect(githubRepositoryOf(url)).toBeNull()
+    })
+
+    it('takes no shorthand where a URL is asked for, which is a local path there', () => {
+        expect(githubRepositoryOfUrl('safeinsights/sssb')).toBeNull()
+        expect(githubRepositoryOfUrl('github:safeinsights/sssb')).toBeNull()
+        expect(githubRepositoryOfUrl('git@github.com:safeinsights/sssb.git')).toBe('safeinsights/sssb')
     })
 })
 

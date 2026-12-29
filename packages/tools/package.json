@@ -72,6 +72,7 @@
     "dependencies": {
         "esbuild": "^0.28.2",
         "postcss": "^8.5.35",
+        "semver": "^7.8.6",
         "yaml": "^2.9.1"
     },
     "peerDependencies": {
@@ -91,6 +92,7 @@
         }
     },
     "devDependencies": {
+        "@types/semver": "^7.7.1",
         "next": "^16.5.3",
         "vite": "^8.4.6",
         "vitest": "^4.1.12"
