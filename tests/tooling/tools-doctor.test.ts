@@ -35,6 +35,7 @@ import {
     vitestInvocations,
     workspacePackages,
 } from '../../packages/tools/src/commands/doctor-checks.js'
+import { peerRangeProblems } from '../../packages/tools/src/commands/doctor-peers.js'
 import { pinReport } from '../../packages/tools/src/commands/doctor-pins.js'
 import {
     listTimeoutMs,
@@ -334,6 +335,66 @@ describe('one copy of each singleton', () => {
         ])
         expect(same).toEqual(['@types/react'])
         expect(notes).toEqual(['vitest: an optional peer neither installs'])
+    })
+})
+
+describe('peer versions against the ranges @sssb/kit declares (safeinsights/sssb#1321)', () => {
+    const ws = realpathSync(makeTestTmpDir('sssb-doctor-peer-ranges-'))
+    pkg(ws, { name: 'ws', devDependencies: { typescript: '~6.0.3' } })
+    const app = pkg(path.join(ws, 'apps', 'a'), {
+        name: '@acme/a',
+        dependencies: { kysely: '0.29.9', next: '^17.0.0', '@electric-sql/pglite': '^0.7.0', react: 'catalog:' },
+    })
+    const ranges = {
+        kysely: '^0.29.10',
+        next: '^16.4.6',
+        '@electric-sql/pglite': '^0.5.11 || ^0.6.0',
+        typescript: '~6.0.3',
+        react: '~19.3.1',
+        'embedded-postgres': '^18.4.0-beta.17',
+    }
+    const check = (versions: Record<string, string>) =>
+        peerRangeProblems({
+            root: ws,
+            app,
+            kitVersion: '0.43.0',
+            ranges,
+            found: (name) =>
+                name in versions
+                    ? pkg(path.join(ws, 'found', name, versions[name]!), { name, version: versions[name] })
+                    : null,
+        })
+
+    it('fails a version below the range, naming both and what moves it, in the package that declares it', () => {
+        expect(check({ kysely: '0.29.9', typescript: '5.9.3', react: '19.2.0' }).problems).toEqual([
+            "kysely 0.29.9 is below ^0.29.10, the range @sssb/kit 0.43.0 declares: pnpm --filter @acme/a add 'kysely@^0.29.10'",
+            "typescript 5.9.3 is below ~6.0.3, the range @sssb/kit 0.43.0 declares: pnpm -w add 'typescript@~6.0.3'",
+            "react 19.2.0 is below ~19.3.1, the range @sssb/kit 0.43.0 declares: set react to ~19.3.1 in pnpm-workspace.yaml's catalog, then pnpm install",
+        ])
+    })
+
+    it('reports a version above the range and never fails it', () => {
+        const { problems, reports } = check({ next: '17.0.0' })
+        expect(problems).toEqual([])
+        expect(reports).toEqual([expect.stringMatching(/^next 17\.0\.0 is above \^16\.4\.6, .*reported, not failed/)])
+    })
+
+    it('fails pglite above its range, and says a move between its releases needs a new world', () => {
+        expect(check({ '@electric-sql/pglite': '0.7.0' }).problems).toEqual([
+            "@electric-sql/pglite 0.7.0 is above ^0.5.11 || ^0.6.0, the range @sssb/kit 0.43.0 declares: pnpm --filter @acme/a add '@electric-sql/pglite@^0.6.0', then delete .data/pglite: a world one pglite release wrote is not opened by another",
+        ])
+        expect(check({ '@electric-sql/pglite': '0.5.5' }).problems).toEqual([
+            "@electric-sql/pglite 0.5.5 is below ^0.5.11 || ^0.6.0, the range @sssb/kit 0.43.0 declares: pnpm --filter @acme/a add '@electric-sql/pglite@^0.5.11'",
+        ])
+    })
+
+    it('passes a version in the range, a prerelease floor met and a peer the app does not install', () => {
+        const inRange = {
+            kysely: '0.29.12',
+            'embedded-postgres': '18.4.0-beta.17',
+            '@electric-sql/pglite': '0.6.3',
+        }
+        expect(check(inRange)).toEqual({ problems: [], reports: [] })
     })
 })
 
@@ -910,6 +971,27 @@ async function doctorIn(cwd: string, args: string[] = []) {
 const E2E_TIMEOUT = 120_000
 
 describe.concurrent('sssb doctor, end to end over a workspace on disk', () => {
+    it(
+        'fails a peer below the range the installed kit declares, in every app (safeinsights/sssb#1321)',
+        async () => {
+            const ws = doctorWorkspace('sssb-doctor-e2e-peer-range-', 'packed', ['a'])
+            const declare = (range: string) => {
+                const manifest = path.join(ws, 'store', 'a', 'node_modules', '@sssb', 'kit', 'package.json')
+                json(manifest, { ...KIT_MANIFEST, peerDependencies: { typescript: range } })
+            }
+            declare('^99.0.0')
+            const below = await doctor(ws, 'apps/a')
+            expect(below.out).toMatch(/^FAIL +apps\/a: peer versions: a peer is outside the range/m)
+            expect(below.out).toContain("add 'typescript@^99.0.0'")
+            expect(below.code).toBe(1)
+            declare('>=5.0.0')
+            const within = await doctor(ws, 'apps/a')
+            expect(within.out).toMatch(/^ok +apps\/a: peer versions/m)
+            expect(within.code).toBe(0)
+        },
+        E2E_TIMEOUT,
+    )
+
     it(
         'reports, without failing, a secret scan whose PUSH_BRANCHES is not the push trigger (safeinsights/sssb#1128)',
         async () => {

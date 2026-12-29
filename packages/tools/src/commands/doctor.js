@@ -16,6 +16,8 @@
 //     chose its own start, any app the workspace names);
 //   - two copies of a singleton: a peer of @sssb/kit found from the kit's directory and from an app's must be ONE
 //     real directory (the `readlink -f` check build-notes tells a dependency PR to run by hand);
+//   - an app's copy of a peer below the range the installed kit declares for it, or, for pglite, above it
+//     (doctor-peers.js); a copy outside another peer's range but not below it is reported;
 //   - an importer of @sssb/kit, anywhere in the workspace, without its own seam: it must declare its
 //     `@sssb/app-config` link, and the instance it resolves must have that very seam linked (in-repo mode, where the
 //     seam goes through aliases instead, every tsconfig `paths` entry and every Vitest alias that would resolve the
@@ -80,6 +82,7 @@ import {
     versionProblems,
     vitestInvocations,
 } from './doctor-checks.js'
+import { peerRangeProblems } from './doctor-peers.js'
 import { pinReport } from './doctor-pins.js'
 import { secretScanBranchReport, secretScanFloorReport } from './doctor-secret-scan.js'
 import { toolsSpecOf } from './pin.js'
@@ -226,6 +229,7 @@ export async function doctorFor(chosen) {
             chosen.named.map((dir) => realpathSync(dir)),
         ),
         ...targets.map((target) => singletons(root, target)),
+        ...targets.flatMap((target) => peerRanges(root, target)),
         inRepo ? await inRepoAliases(root, workspace, plans) : importers(root, workspace),
         ...targets.map((target) => versions(root, target)),
         portSlots(root, apps),
@@ -380,6 +384,45 @@ function singletons(root, target) {
         problems,
         notes,
     )
+}
+
+/**
+ * THE PEERS ARE IN THE KIT'S RANGES: the app's copy of each, by version (doctor-peers.js). Nothing for an app whose kit
+ * cannot be found, which singletons has failed already.
+ * @param {string} root
+ * @param {string} target
+ * @returns {Result[]}
+ */
+function peerRanges(root, target) {
+    const name = relativeTo(root)(target)
+    let kitDir
+    try {
+        kitDir = kitDirOf(target)
+    } catch {
+        return []
+    }
+    const manifest = readJson(path.join(kitDir, 'package.json'))
+    const { peers } = kitPeers(kitDir)
+    const { problems, reports } = peerRangeProblems({
+        root,
+        app: target,
+        kitVersion: manifest.version,
+        ranges: Object.fromEntries(peers.map((peer) => [peer, manifest.peerDependencies[peer]])),
+        found: (peer) => packageDirFrom(target, peer),
+    })
+    /** @type {Result[]} */
+    const results = []
+    if (reports.length > 0)
+        results.push({ status: 'report', title: `${name}: peer versions outside @sssb/kit's ranges`, lines: reports })
+    results.push(
+        verdict(
+            problems.length > 0
+                ? `${name}: peer versions: a peer is outside the range its @sssb/kit declares`
+                : `${name}: peer versions: ${reports.length > 0 ? 'none fails' : "each is in its @sssb/kit's ranges"}`,
+            problems,
+        ),
+    )
+    return results
 }
 
 /** @param {unknown} error */

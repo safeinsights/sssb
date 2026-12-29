@@ -493,7 +493,8 @@ Windows only Vitest's own process), and `SSSB_DOCTOR_VITEST_TIMEOUT`, in seconds
 listing that never finishes is a problem doctor names rather than a hang: it says doctor could not tell, never that
 tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
-Kysely...), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
+Kysely...), a copy of one below the range the installed kit declares for it (`pnpm add` in the message moves it; pnpm
+itself only warns), pglite above its range too, while any other peer above its range is only reported, an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
 have, and an
 `@sssb/*` package out of step with the framework's version, and it reports framework cutover rows your
@@ -2103,8 +2104,8 @@ in them. The steps say why each is there:
     the kit's adapter that replaces it carries its own copy. Remove it from the `package.json` that lists it, unless
     other code still imports it.
 
-6. **Check, then push**: `pnpm exec sssb doctor`, which fails on versions out of step, a second copy of a peer and
-   a stale guide copy, and only REPORTS a pin that is not the release commit or a framework cutover row your
+6. **Check, then push**: `pnpm exec sssb doctor`, which fails on versions out of step, a second copy of a peer, a
+   peer below the release's range and a stale guide copy, and only REPORTS a pin that is not the release commit or a framework cutover row your
    checklist does not mention: read its `report` lines, not just its last one. Then `pnpm verify`. CI then runs
    SSSB's checks at the new pin.
 
