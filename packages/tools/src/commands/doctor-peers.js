@@ -35,8 +35,8 @@ function declaredSpec(dir, name) {
     return null
 }
 
-/** What npm takes for a package's name, capitals of older names included. */
-const PACKAGE_NAME = /^(?:@[a-z0-9~][\w.~-]*\/)?[a-z0-9~][\w.~-]*$/i
+/** What npm takes for a package's name, capitals of older names included, but one ending in `...`: a selector to pnpm. */
+const PACKAGE_NAME = /^(?!.*\.\.\.$)(?:@[a-z0-9~][\w.~-]*\/)?[a-z0-9~][\w.~-]*$/i
 
 /** A word for a command someone copies, quoted where a shell would read more into it. */
 const word = (/** @type {string} */ value) =>

@@ -1287,13 +1287,12 @@ export const printable = (value) => value.replace(/[\p{Cc}\p{Cf}]/gu, '?')
 export const COMMIT = /^[0-9a-f]{40}$/
 
 /**
- * A URL of a repository on github.com or www.github.com (`http(s)` or `ssh`, either with `git+`, `git`, or scp-like),
- * anchored on the host:
- * 1 the owner, 2 the name. A lookalike host, or `github.com` further along the URL, matches nothing
- * (safeinsights/sssb#1287).
+ * A URL of a repository on github.com, www.github.com or ssh.github.com, GitHub's ssh on port 443 (`http(s)` or `ssh`,
+ * either with `git+`, `git`, or, on github.com, scp-like), anchored on the host: 1 the owner, 2 the name. A lookalike
+ * host, or `github.com` further along the URL, matches nothing (safeinsights/sssb#1287).
  */
 const GITHUB_URL =
-    /^(?:(?:(?:git\+)?https?|(?:git\+)?ssh|git):\/\/(?:[^-/\\?#@\s][^/\\?#@\s]*@)?(?:www\.)?github\.com(?::\d*)?\/|(?:\w[\w.-]*@)?github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
+    /^(?:(?:(?:git\+)?https?|(?:git\+)?ssh|git):\/\/(?:[^-/\\?#@\s][^/\\?#@\s]*@)?(?:www\.|ssh\.)?github\.com(?::\d*)?\/|(?:\w[\w.-]*@)?github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
 
 /** npm's shorthand for a `repository` on GitHub, `github:owner/name` or `owner/name`. */
 const GITHUB_SHORTHAND = /^(?:github:)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:#\S*)?$/
