@@ -137,15 +137,16 @@ export async function enqueueWebhookEventsIn(
     for (const lot of insertLots(deliveries, most, payloadBytes)) {
         await trx
             .insertInto('webhook_deliveries')
-            .values((eb) =>
-                lot.map((delivery) => ({
+            .values((eb) => {
+                const cast = lot.length <= DELIVERIES_CAST
+                return lot.map(({ endpointId, kind, payload }) => ({
                     tenant_id: family.scopedTenant(),
-                    endpoint_id: uuidValue(eb, delivery.endpointId),
-                    event_kind: textValue(eb, delivery.kind),
-                    payload: family.json(delivery.payload),
-                    next_attempt_at: instantValue(eb, now),
-                })),
-            )
+                    endpoint_id: cast ? uuidValue(eb, endpointId) : endpointId,
+                    event_kind: cast ? textValue(eb, kind) : kind,
+                    payload: family.json(payload),
+                    next_attempt_at: cast ? instantValue(eb, now) : now,
+                }))
+            })
             .execute()
     }
     return deliveries.length
@@ -159,10 +160,17 @@ const TEAMS_PER_READ = 1_000
 
 /**
  * The most deliveries one insert holds. The RDS Data API takes at most 65,536 characters of SQL a statement (AWS's
- * `ExecuteStatement` reference), and its driver sends about 240 for each row, so 250 are some 59,500 of them. It is
+ * `ExecuteStatement` reference), and its driver sends about 190 for each row, so 250 leave a quarter of it spare. It is
  * the tighter bound: Postgres's 65,535 parameters would hold 16,000 rows of four.
  */
 const DELIVERIES_PER_INSERT = 250
+
+/**
+ * The most deliveries whose values are cast (./typed-value.ts), which spares a new server the call that asks for their
+ * types: a cast row is about 240 characters, so 200 leave the same room as a full lot does uncast. A larger lot goes
+ * uncast, and is asked about once.
+ */
+const DELIVERIES_CAST = 200
 
 /**
  * The most bytes of payload one insert holds, as a request carries them. AWS gives 4 MiB as the size of a request to the

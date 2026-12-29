@@ -16,7 +16,7 @@ a warm server nothing changes. This takes up part of what `2026-12-27-one-call-d
 | An audit row in a transaction of its own                          |      6 |     4 |
 | A job submitted, with its audit row                               |     10 |     6 |
 | A job's move, its webhook event with no endpoint to take it       |     16 |    11 |
-| One webhook event queued, or 200                                  |      9 |     6 |
+| One webhook event queued, or 200 deliveries of them               |      9 |     6 |
 | A notice in the bell                                              |      6 |     4 |
 | A personal token checked                                          |      8 |     5 |
 | Then, for one not found live: looked up, and its refusal recorded |  6 + 6 | 4 + 4 |
@@ -59,14 +59,16 @@ A cast to another type than the column's may convert a value and say nothing: `d
   instant to the microsecond, JSON holding a JSON-looking string, text that looks like SQL.
 - **An absent job payload is left out of the insert**, never cast: a cast makes it a NULL, where the column has a default.
 
-## An audit batch of over 140 rows is not cast
+## A large batch is not cast
 
 A statement holds at most 65,536 characters on the Data API. How many an audit row takes depends on what is bound: a time
 from a port that has a clock, as the simulated one has, is longer than the database's own. At their longest, 200 rows are
 62,658 characters uncast, 140 are 61,358 cast, and 150 are 65,808 cast. So a lot of up to 140 rows is cast, and a larger
 one is sent as before, 200 rows to a statement. Refused: lots of 140 for all, which would cost a list of 1,000 three more
-calls every time to save one describe now and then. A lot of webhook deliveries stays at 250 rows, 59,504 characters
-cast.
+calls every time to save one describe now and then.
+
+Webhook deliveries follow the same rule at 200 rows, 47,603 characters cast. A full lot of 250 would be 59,504, which fits,
+but `webhooks.contract.test.ts` keeps an insert under four fifths of the limit.
 
 ## The reads (safeinsights/sssb#1291)
 

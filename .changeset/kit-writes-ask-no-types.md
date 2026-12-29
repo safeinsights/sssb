@@ -10,7 +10,7 @@
 
 **What changed.** On the RDS Data API, a server that had just started asked Postgres for the parameter types of each of
 SSSB's own writes the first time it made them, one call each. These no longer ask: an audit row (up to 140 in one list),
-submitting a job and moving it on, queueing webhook events, a notice in the bell, and checking a personal API token. A
+submitting a job and moving it on, queueing webhook events (up to 200 deliveries), a notice in the bell, and checking a personal API token. A
 change of yours that records an audit row makes one call fewer on a new server.
 
 These reads now take one call for each statement, on every server: the activity list's actors, the webhook endpoints

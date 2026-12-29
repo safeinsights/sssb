@@ -438,6 +438,9 @@ describe('what queueing webhook events costs (safeinsights/sssb#1338)', () => {
         const budget = { cold: once, warm: once }
         expect(await queue(1)).toEqual({ queued: 1, ...budget })
         expect(await queue(200), 'the first team’s 100 have an endpoint').toEqual({ queued: 100, ...budget })
+        // 200 deliveries are cast; more, too long a statement cast, are asked about once.
+        expect(await queue(400), '200 deliveries').toEqual({ queued: 200, ...budget })
+        expect((await queue(402)).cold.byKind, '201 deliveries').toMatchObject({ work: 3, describe: 2 })
         expect((await queue(0)).warm.byKind.work).toBe(0)
     })
 })
