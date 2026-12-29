@@ -6,17 +6,28 @@ import {
     readAcceptancesForUser,
     readAgreement,
 } from '../../db/agreements'
-import { AUDIT_DETAIL_MAX_BYTES, recordAuditEventIn, recordAuditEventsIn } from '../../db/audit'
+import { AUDIT_DETAIL_MAX_BYTES, recordAuditEvent, recordAuditEventIn, recordAuditEventsIn } from '../../db/audit'
+import { auditActorActsIn, listAuditActorIds } from '../../db/audit-list'
+import { auditListScope } from '../../db/audit-list-scope'
+import { jobKindAndOrg, listJobs, listServiceJobs, recordJobStatus, submitJob } from '../../db/jobs'
 import { keysetPage } from '../../db/keyset'
-import { getNotificationsForRecipient, readPrefRows } from '../../db/notifications'
+import { getNotificationsForRecipient, insertNotification, readPrefRows } from '../../db/notifications'
 import { orgTimeZone } from '../../db/org-time-zone'
-import { addReplayTargets, dropReplayTargets } from '../../db/personal-data-replay'
 import { readDirectory } from '../../db/people-directory'
+import { listOpenPersonalDataRequests, listPersonalDataRequestsOfPerson } from '../../db/personal-data'
+import { addReplayTargets, dropReplayTargets } from '../../db/personal-data-replay'
+import {
+    findAndTouchLivePersonalToken,
+    findDeadPersonalToken,
+    insertPersonalToken,
+    listPersonalTokens,
+} from '../../db/personal-tokens'
 import { sessionOrgOf, sessionTenantOf } from '../../db/session-scope'
+import { recordFailedSignIn } from '../../db/sign-ins'
 import type { AuthUser } from '../../ports/auth'
 import { emulatedDataApi, type DataApiCallKind, type DataApiCost } from '../../testing/contract'
 import { orgRowsOf } from '../org-rows'
-import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn } from '../../db/webhooks'
+import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, listEndpointsForOrg } from '../../db/webhooks'
 import { signInDirectory } from '../people-directory'
 import { sessionHash, signInAudit } from '../sign-in-audit'
 
@@ -50,6 +61,7 @@ beforeAll(async () => {
         .executeTakeFirstOrThrow()
     Object.assign(team, { tenantId: tenant.id, orgId: org.id })
     await db.withTenant(tenant.id, (trx) => trx.insertInto('dockets').values([docket(), docket()]).execute())
+    await submitted()
 })
 
 const docket = () => ({
@@ -59,6 +71,9 @@ const docket = () => ({
     body: 'text',
     created_by_user_id: 'user_ana',
 })
+
+const job = { kind: 'export-dockets', payload: { month: '2026-10' }, requestedBy: 'user_ana' }
+const submitted = () => submitJob(db, { start: async () => undefined }, { ...team, ...job })
 
 /** Why either recorder gave up, a write past its second included: they swallow every failure and log it. */
 const failures: string[] = []
@@ -125,6 +140,15 @@ async function signedIn(): Promise<AuthUser> {
 const signedInUnderFixedSource = () =>
     ({ id: 'user_ana', tenantSlug: team.tenantSlug, orgSlug: team.orgSlug }) as AuthUser
 
+/** The activity list's scope, as its authorization mints it for the session's team. */
+async function auditScope() {
+    const org = (await sessionOrgOf(db, await signedIn()))!
+    return auditListScope({
+        ...{ tenantId: org.tenantId, orgId: org.id, orgSlug: team.orgSlug },
+        actor: { userId: 'user_ana' } as never,
+    })
+}
+
 async function list(user: AuthUser): Promise<void> {
     const org = (await sessionOrgOf(db, user))!
     const page = await keysetPage(db, { tenantId: org.tenantId, after: null, limit: 20 }, (trx) =>
@@ -181,6 +205,32 @@ const requests: Record<string, () => Promise<unknown>> = {
         const org = (await sessionOrgOf(db, await signedIn()))!
         await readDirectory(db, { tenantId: org.tenantId, orgId: org.id, providerOrgId: null }, ['user_ana', 'user_bo'])
     },
+    'the actors the activity list offers': async () => {
+        await listAuditActorIds(db, await auditScope())
+    },
+    'the activity list, filtered by an actor': async () => {
+        await auditActorActsIn(db, await auditScope(), 'user_ana')
+    },
+    "the team page's webhook endpoints": async () => {
+        const org = (await sessionOrgOf(db, await signedIn()))!
+        await listEndpointsForOrg(db, org.tenantId, org.id)
+    },
+    "the profile's personal data": async () => {
+        const tenantId = (await sessionTenantOf(db, await signedIn()))!
+        await listPersonalDataRequestsOfPerson(db, tenantId, 'user_ana')
+    },
+    "the operators' personal data requests": async () => {
+        const tenantId = (await sessionTenantOf(db, await signedIn()))!
+        await listOpenPersonalDataRequests(db, tenantId)
+    },
+    "the profile's personal tokens": async () => {
+        const tenantId = (await sessionTenantOf(db, await signedIn()))!
+        await listPersonalTokens(db, tenantId, 'user_ana')
+    },
+    "a team's jobs, with their timelines": async () => {
+        const org = (await sessionOrgOf(db, await signedIn()))!
+        expect(await listJobs(db, org.tenantId, org.id)).not.toHaveLength(0)
+    },
     // Neither write looks the team up again: the binding read's row names it.
     'a first sighting': async () => {
         await signedIn()
@@ -202,13 +252,15 @@ const ONE_READ = { cold: cost(3, 1, { work: 2, describe: 1 }), warm: cost(2, 1, 
 /**
  * The budgets. `work` is the statements the code asks for; `describe` is what the driver asks about them. Cold, that is
  * the driver's opening call (the binding read casts its parameters, so nothing is asked about it), then one for each new
- * statement in a transaction that does not cast every parameter: the scope does, and so do a first sighting's writes. A read-only read asks nothing and opens no transaction.
+ * statement in a transaction that does not cast every parameter: the scope does, and so do a first sighting's writes and
+ * the kit's writes below. A read-only read asks nothing and opens no transaction.
  */
 const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
     'a list': ONE_READ,
     'a list under a fixed org source': ONE_READ,
     'a create': {
-        cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
+        // The opening call and the app's own insert: the audit row casts its values.
+        cold: cost(8, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 2 }),
         warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
     },
     "the bell's feed": ONE_READ,
@@ -221,6 +273,17 @@ const BUDGETS: Record<string, { cold: DataApiCost; warm: DataApiCost }> = {
     'the notification preferences': ONE_READ,
     "the team's time zone": ONE_READ,
     'the names of people who left the team': ONE_READ,
+    'the actors the activity list offers': ONE_READ,
+    'the activity list, filtered by an actor': ONE_READ,
+    "the team page's webhook endpoints": ONE_READ,
+    "the profile's personal data": ONE_READ,
+    "the operators' personal data requests": ONE_READ,
+    "the profile's personal tokens": ONE_READ,
+    // The jobs, then the timelines of those it found.
+    "a team's jobs, with their timelines": {
+        cold: cost(4, 1, { work: 3, describe: 1 }),
+        warm: cost(3, 1, { work: 3 }),
+    },
     'a first sighting': {
         cold: cost(6, 2, { begin: 2, scope: 2, commit: 2, work: 3, describe: 1 }),
         warm: cost(5, 2, { begin: 2, scope: 2, commit: 2, work: 3 }),
@@ -249,6 +312,95 @@ describe('what a request costs on the RDS Data API', () => {
         await checked(warm.result)
         expect(cold.cost, `${name}, cold:\n${cold.statements.join('\n')}`).toEqual(BUDGETS[name]!.cold)
         expect(warm.cost, `${name}, warm:\n${warm.statements.join('\n')}`).toEqual(BUDGETS[name]!.warm)
+    })
+})
+
+describe('what the kit’s own writes and lookups cost a new server, which is what they cost a warm one', () => {
+    const hash = () => randomUUID().replaceAll('-', '').repeat(2)
+    const oneTransaction = (work: number) => cost(work + 3, 1, { begin: 1, scope: 1, commit: 1, work })
+    const token = async () => {
+        const minted = { label: 'cli', hash: hash(), expiresAt: null, secondFactor: false }
+        const owner = `user_${randomUUID()}`
+        await insertPersonalToken(db, { ...team, ...minted, userId: owner, audit: { actorUserId: owner } })
+        return minted.hash
+    }
+
+    /** What each needs first, which is not measured, then the call that is. */
+    const calls: Record<string, [DataApiCost, () => Promise<() => Promise<unknown>>]> = {
+        'an audit row of a change a provider made': [
+            oneTransaction(1),
+            async () => () => {
+                const event = { action: 'membership.removed', subjectType: 'Membership', subjectId: 'user_bo' } as const
+                return recordAuditEvent(db, { ...team, ...event, actorUserId: 'user_ana' })
+            },
+        ],
+        'a job submitted, with its audit row': [
+            oneTransaction(3),
+            async () => () =>
+                submitJob(db, { start: async () => undefined }, { ...team, ...job }, (trx, { id }) =>
+                    recordAuditEventIn(db, trx, {
+                        ...{ orgId: team.orgId, actorUserId: 'user_ana', action: 'job.submitted' },
+                        ...{ subjectType: 'Job', subjectId: id },
+                    }),
+                ),
+        ],
+        // Its status and its timeline; then its webhook event, in a transaction of its own.
+        'a job’s move': [
+            cost(11, 1, { begin: 2, scope: 2, commit: 2, work: 5 }),
+            async () => {
+                const { id } = await submitted()
+                return () => recordJobStatus(db, team.tenantId, id, 'running')
+            },
+        ],
+        'a notice in the bell': [
+            oneTransaction(1),
+            async () => () => {
+                const payload = { docketId: '1', label: 'a docket', orgName: 'Depot' }
+                return insertNotification(db, {
+                    ...{ ...team, recipientUserId: 'user_ana', kind: 'docket.flagged', payload },
+                })
+            },
+        ],
+        'a personal token checked': [
+            oneTransaction(2),
+            async () => {
+                const known = await token()
+                return () => findAndTouchLivePersonalToken(db, team.tenantId, known)
+            },
+        ],
+        'a personal token that is not known': [
+            oneTransaction(1),
+            async () => () => findDeadPersonalToken(db, team.tenantId, hash()),
+        ],
+        'a refused personal token recorded': [
+            oneTransaction(1),
+            async () => () => {
+                const refused = { ...team, userId: 'user_ana', credentialId: randomUUID(), reason: 'revoked' } as const
+                return recordFailedSignIn(db, refused, new Date(Date.now() + 120_000))
+            },
+        ],
+        'a service caller’s poll for jobs': [
+            cost(1, 1, { work: 1 }),
+            async () => () => listServiceJobs(db, team.tenantId, team.orgId),
+        ],
+        // The job, then whether a later attempt of it exists.
+        'whom a job’s end concerns': [
+            cost(2, 1, { work: 2 }),
+            async () => {
+                const { id } = await submitted()
+                return () => jobKindAndOrg(db, team.tenantId, id)
+            },
+        ],
+    }
+
+    test.each(Object.keys(calls))('%s', async (name) => {
+        const [budget, prepare] = calls[name]!
+        const first = await prepare()
+        const again = await prepare()
+        const cold = await dataApi.measure(first, { cold: true })
+        const warm = await dataApi.measure(again)
+        expect(cold.cost, `${name}, cold:\n${cold.statements.join('\n')}`).toEqual(budget)
+        expect(warm.cost, `${name}, warm:\n${warm.statements.join('\n')}`).toEqual(budget)
     })
 })
 
@@ -281,13 +433,14 @@ describe('what queueing webhook events costs (safeinsights/sssb#1338)', () => {
             secret: 'whsec_budget',
             createdBy: 'user_ana',
         })
-        // The tenant in scope, the team's endpoints, one insert.
-        const budget = {
-            cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
-            warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
-        }
+        // The tenant in scope, the team's endpoints, one insert: every value cast, so a new server asks nothing.
+        const once = cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 })
+        const budget = { cold: once, warm: once }
         expect(await queue(1)).toEqual({ queued: 1, ...budget })
         expect(await queue(200), 'the first team’s 100 have an endpoint').toEqual({ queued: 100, ...budget })
+        // 200 deliveries are cast; more, too long a statement cast, are asked about once.
+        expect(await queue(400), '200 deliveries').toEqual({ queued: 200, ...budget })
+        expect((await queue(402)).cold.byKind, '201 deliveries').toMatchObject({ work: 3, describe: 2 })
         expect((await queue(0)).warm.byKind.work).toBe(0)
     })
 })
@@ -316,13 +469,32 @@ describe('what a long list costs (safeinsights/sssb#1350)', () => {
         expect(one).toEqual(cost(4, 1, { begin: 1, scope: 1, commit: 1, work: 1 }))
         expect(await warm(100)).toEqual(one)
         expect(await warm(1_000)).toEqual(cost(8, 1, { begin: 1, scope: 1, commit: 1, work: 5 }))
+        // Up to 140 rows are cast, which a new server asks nothing about; more would be too long a statement cast.
+        const cold = async (count: number) => (await dataApi.measure(record(count), { cold: true })).cost
+        expect(await cold(140)).toEqual(one)
+        expect(await cold(141)).toEqual(cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 1, describe: 2 }))
         const recorded = await db
             .getDb()
             .selectFrom('audit_events')
             .select((eb) => eb.fn.countAll<string>().as('n'))
             .where('actor_user_id', '=', actor)
             .executeTakeFirstOrThrow()
-        expect(Number(recorded.n)).toBe(2 * 1_101)
+        expect(Number(recorded.n)).toBe(2 * 1_101 + 140 + 141)
+    })
+
+    test.each([
+        // Cast, a NULL detail is longer than one that is given; uncast, it is shorter.
+        [140, null],
+        [200, { n: 1 }],
+    ])('%i audit rows fit a statement at their longest', async (count, detail) => {
+        // The time bound, as under a world clock, which is more text than the database's own.
+        const clocked = { ...db, now: () => new Date() }
+        const bare = { orgId: team.orgId, actorUserId: 'user_ana', action: 'docket.filed', subjectType: 'Docket' }
+        const rows = Array.from({ length: count }, () => ({ ...bare, detail }) as never)
+        const { cost: made } = await dataApi.measure(() =>
+            db.withTenant(team.tenantId, (trx) => recordAuditEventsIn(clocked, trx, rows)),
+        )
+        expect(made.byKind.work).toBe(1)
     })
 
     test('a restore that undid a thousand erasures in a tenant can have its replay started', async () => {

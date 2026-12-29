@@ -1,11 +1,12 @@
 import type { AppAuditAction } from '@sssb/app-config/audit'
-import type { Transaction } from 'kysely'
+import type { ExpressionBuilder, Transaction } from 'kysely'
 import { type Actor, type Credential, principalIdOf, type SubjectType } from '../core/abilities'
 import type { FrameworkAuditAction } from '../core/audit'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
 import { insertLots } from './insert-lots'
 import type { DB } from './schema'
+import { instantValue, jsonTextValue, textValue, uuidValue } from './typed-value'
 
 /**
  * The FRAMEWORK's audit-action vocabulary is `FRAMEWORK_AUDIT_ACTIONS` (`@sssb/kit/core/audit`, where each verb's
@@ -374,18 +375,32 @@ export async function recordAuditEventsIn(
             )
         }
     }
-    const rows = inputs.map((input) => eventRow(db, input, detailToWrite(input.detail)))
-    for (const lot of insertLots(rows, { rows: AUDIT_ROWS_PER_INSERT })) {
-        await trx.insertInto('audit_events').values(lot).execute()
+    // Every detail checked before anything is written.
+    const events = inputs.map((input) => ({ input, detail: detailToWrite(input.detail) }))
+    for (const lot of insertLots(events, { rows: AUDIT_ROWS_PER_INSERT })) {
+        await trx
+            .insertInto('audit_events')
+            .values((eb) => {
+                const cast = lot.length <= AUDIT_ROWS_CAST ? eb : null
+                return lot.map(({ input, detail }) => eventRow(db, input, detail, cast))
+            })
+            .execute()
     }
 }
 
 /**
  * The most rows one insert holds, for the RDS Data API's 65,536 characters of SQL a statement (./insert-lots.ts): the
- * driver sends about 290 for each row with every column given. A detail is at most {@link AUDIT_DETAIL_MAX_BYTES}, so
+ * driver sends about 290 for each row with every column given, and 315 where the port has a clock. A detail is at most {@link AUDIT_DETAIL_MAX_BYTES}, so
  * the size of the request never decides.
  */
 const AUDIT_ROWS_PER_INSERT = 200
+
+/**
+ * The most rows whose values are cast (./typed-value.ts), which spares a new server the call that asks for their types: a
+ * cast row is at most about 440 characters, so {@link AUDIT_ROWS_PER_INSERT} of them would be over the same limit. A
+ * larger lot goes uncast, and is asked about once: smaller lots would cost a long list more calls than that, every time.
+ */
+const AUDIT_ROWS_CAST = 140
 
 /**
  * Records an audit event in a transaction of its own: for a change that was NOT made in this database (a provider
@@ -410,26 +425,33 @@ async function insertEvent(
 ): Promise<void> {
     await trx
         .insertInto('audit_events')
-        .values(eventRow(db, input, detail))
+        .values((eb) => eventRow(db, input, detail, eb))
         .execute()
 }
 
-/** One event's row. */
-function eventRow(db: DbPort, input: Omit<AuditEventInput, 'tenantId' | 'detail'>, detail: AuditDetail | null) {
+/** One event's row, each value cast to its column's type where it is handed the insert's builder. */
+function eventRow(
+    db: DbPort,
+    input: Omit<AuditEventInput, 'tenantId' | 'detail'>,
+    detail: AuditDetail | null,
+    eb: ExpressionBuilder<DB, 'audit_events'> | null,
+) {
+    const text = <V extends string | null>(value: V) => (eb ? textValue(eb, value) : value)
+    const at = db.now?.().toISOString()
     return {
         // The tenant the transaction is scoped to, never one the caller names: NULL (refused) outside one.
         tenant_id: family.scopedTenant(),
-        org_id: input.orgId,
-        actor_user_id: input.actorUserId,
-        action: input.action,
-        subject_type: input.subjectType,
-        subject_id: input.subjectId ?? null,
-        credential_kind: input.credential?.kind ?? null,
-        credential_id: input.credential?.id ?? null,
+        org_id: eb ? uuidValue(eb, input.orgId) : input.orgId,
+        actor_user_id: text(input.actorUserId),
+        action: text(input.action),
+        subject_type: text(input.subjectType),
+        subject_id: text(input.subjectId ?? null),
+        credential_kind: text(input.credential?.kind ?? null),
+        credential_id: text(input.credential?.id ?? null),
         // Without a world clock, the database's own, at this statement: the column's default is the
         // transaction's start, which two events of one transaction would share.
-        at: db.now?.().toISOString() ?? family.writeTime(),
-        detail: detail === null ? null : family.json(detail),
+        at: at === undefined ? family.writeTime() : eb ? instantValue(eb, at) : at,
+        detail: detail !== null ? family.json(detail) : eb ? jsonTextValue(eb, null) : null,
     }
 }
 

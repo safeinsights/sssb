@@ -189,24 +189,27 @@ export async function listAuditActorIds(
         ? Math.min(Math.max(Math.floor(limit), 1), AUDIT_LIST_MAX_IDS)
         : AUDIT_LIST_MAX_IDS
     requireAuditListScope(scope)
-    const rows = await db.withTenant(scope.tenantId, (trx) =>
-        trx
-            .selectFrom('audit_events')
-            .where('tenant_id', '=', scope.tenantId)
-            .where('org_id', '=', scope.orgId)
-            .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
-            .where((eb) =>
-                eb.or([
-                    eb('actor_user_id', 'not like', '%:%'),
-                    eb('actor_user_id', 'like', `${SYSTEM_WRITER_PREFIX}%`),
-                ]),
-            )
-            .select('actor_user_id')
-            .groupBy('actor_user_id')
-            .orderBy((eb) => eb.fn.max('at'), 'desc')
-            .orderBy('actor_user_id', 'asc')
-            .limit(take)
-            .execute(),
+    const rows = await db.withTenant(
+        scope.tenantId,
+        (trx) =>
+            trx
+                .selectFrom('audit_events')
+                .where('tenant_id', '=', scope.tenantId)
+                .where('org_id', '=', scope.orgId)
+                .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
+                .where((eb) =>
+                    eb.or([
+                        eb('actor_user_id', 'not like', '%:%'),
+                        eb('actor_user_id', 'like', `${SYSTEM_WRITER_PREFIX}%`),
+                    ]),
+                )
+                .select('actor_user_id')
+                .groupBy('actor_user_id')
+                .orderBy((eb) => eb.fn.max('at'), 'desc')
+                .orderBy('actor_user_id', 'asc')
+                .limit(take)
+                .execute(),
+        { readOnly: true },
     )
     return rows.map((row) => row.actor_user_id)
 }
@@ -220,16 +223,19 @@ export async function listAuditActorIds(
 export async function auditActorActsIn(db: DbPort, scope: AuditListScope, actorId: string): Promise<boolean> {
     requireAuditListScope(scope)
     if (actorId === '' || (actorId.includes(':') && auditSystemWriterName(actorId) === null)) return false
-    const row = await db.withTenant(scope.tenantId, (trx) =>
-        trx
-            .selectFrom('audit_events')
-            .select('id')
-            .where('tenant_id', '=', scope.tenantId)
-            .where('org_id', '=', scope.orgId)
-            .where('actor_user_id', '=', actorId)
-            .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
-            .limit(1)
-            .executeTakeFirst(),
+    const row = await db.withTenant(
+        scope.tenantId,
+        (trx) =>
+            trx
+                .selectFrom('audit_events')
+                .select('id')
+                .where('tenant_id', '=', scope.tenantId)
+                .where('org_id', '=', scope.orgId)
+                .where('actor_user_id', '=', actorId)
+                .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
+                .limit(1)
+                .executeTakeFirst(),
+        { readOnly: true },
     )
     return row !== undefined
 }

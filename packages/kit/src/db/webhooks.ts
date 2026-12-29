@@ -32,6 +32,7 @@ import { keysetPage, type KeysetPage } from './keyset'
 import type { KeysetPosition } from '../core/keyset'
 import type { DB } from './schema'
 import { allTenantIds } from './tenant-lookup'
+import { booleanValue, instantValue, textValue, uuidValue } from './typed-value'
 
 /** timestamptz comes back from both engines as a Date; local (avoids a jobs.ts import cycle since
  *  jobs.ts imports enqueueWebhookEvent from here). */
@@ -114,8 +115,14 @@ export async function enqueueWebhookEventsIn(
         const read = trx
             .selectFrom('webhook_endpoints')
             .select(['id', 'org_id', 'event_kinds'])
-            .where('org_id', 'in', teams.slice(from, from + TEAMS_PER_READ))
-            .where('enabled', '=', true)
+            .where((eb) =>
+                eb(
+                    'org_id',
+                    'in',
+                    teams.slice(from, from + TEAMS_PER_READ).map((team) => uuidValue(eb, team)),
+                ),
+            )
+            .where((eb) => eb('enabled', '=', booleanValue(eb, true)))
         for (const { id, org_id, event_kinds } of await read.execute()) {
             const team = uuidKey(org_id)
             endpointsOf.set(team, [...(endpointsOf.get(team) ?? []), { id, kinds: event_kinds as string[] }])
@@ -130,15 +137,16 @@ export async function enqueueWebhookEventsIn(
     for (const lot of insertLots(deliveries, most, payloadBytes)) {
         await trx
             .insertInto('webhook_deliveries')
-            .values(
-                lot.map((delivery) => ({
+            .values((eb) => {
+                const cast = lot.length <= DELIVERIES_CAST
+                return lot.map(({ endpointId, kind, payload }) => ({
                     tenant_id: family.scopedTenant(),
-                    endpoint_id: delivery.endpointId,
-                    event_kind: delivery.kind,
-                    payload: family.json(delivery.payload),
-                    next_attempt_at: now,
-                })),
-            )
+                    endpoint_id: cast ? uuidValue(eb, endpointId) : endpointId,
+                    event_kind: cast ? textValue(eb, kind) : kind,
+                    payload: family.json(payload),
+                    next_attempt_at: cast ? instantValue(eb, now) : now,
+                }))
+            })
             .execute()
     }
     return deliveries.length
@@ -147,7 +155,7 @@ export async function enqueueWebhookEventsIn(
 /** A uuid however it was spelled: Postgres reads capitals, braces and missing hyphens as the same one. */
 const uuidKey = (id: string): string => id.toLowerCase().replace(/[{}-]/g, '')
 
-/** The most teams one read of the endpoints names: about 25 characters of SQL each, under the limit below. */
+/** The most teams one read of the endpoints names: about 40 characters of SQL each, under the limit below. */
 const TEAMS_PER_READ = 1_000
 
 /**
@@ -156,6 +164,13 @@ const TEAMS_PER_READ = 1_000
  * the tighter bound: Postgres's 65,535 parameters would hold 16,000 rows of four.
  */
 const DELIVERIES_PER_INSERT = 250
+
+/**
+ * The most deliveries whose values are cast (./typed-value.ts), which spares a new server the call that asks for their
+ * types: a cast row is about 240 characters, so 200 leave the same room as a full lot does uncast. A larger lot goes
+ * uncast, and is asked about once.
+ */
+const DELIVERIES_CAST = 200
 
 /** A payload's bytes in the request: a `jsonb` parameter is JSON text inside the request's own JSON, escaped once more. */
 const payloadBytes = ({ payload }: { payload: WebhookEventPayload }): number =>
@@ -527,21 +542,25 @@ export interface EndpointView {
 
 /** The active org's endpoints, newest-first. Never returns the secret (shown once on create only). */
 export async function listEndpointsForOrg(db: DbPort, tenantId: string, orgId: string): Promise<EndpointView[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('webhook_endpoints')
-            .select(['id', 'url', 'event_kinds', 'enabled', 'created_at'])
-            .where('org_id', '=', orgId)
-            .orderBy('created_at', 'desc')
-            .execute()
-        return rows.map((r) => ({
-            id: r.id,
-            url: r.url,
-            eventKinds: r.event_kinds as string[],
-            enabled: r.enabled,
-            createdAt: iso(r.created_at),
-        }))
-    })
+    return db.withTenant(
+        tenantId,
+        async (trx) => {
+            const rows = await trx
+                .selectFrom('webhook_endpoints')
+                .select(['id', 'url', 'event_kinds', 'enabled', 'created_at'])
+                .where('org_id', '=', orgId)
+                .orderBy('created_at', 'desc')
+                .execute()
+            return rows.map((r) => ({
+                id: r.id,
+                url: r.url,
+                eventKinds: r.event_kinds as string[],
+                enabled: r.enabled,
+                createdAt: iso(r.created_at),
+            }))
+        },
+        { readOnly: true },
+    )
 }
 
 /** One delivery of a team's endpoints, as its admins see it (`listDeliveriesForOrg`). Never its payload or secret. */
@@ -663,7 +682,8 @@ export async function createEndpoint(
  * both when absent and when it belongs to another org (a foreign endpoint is indistinguishable from a
  * missing one, so another org's endpoint ids can't be probed; the same doctrine as jobForOrg). The route calls it
  * after authorize(), so a person who may not manage endpoints gets the same 403 whether or not the id exists
- * (safeinsights/sssb#137).
+ * (safeinsights/sssb#137). An ordinary `withTenant`, not a read-only one: the change that follows names the endpoint by
+ * its id alone, and rests on this answer.
  */
 export async function endpointForOrg(
     db: DbPort,

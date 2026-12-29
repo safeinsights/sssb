@@ -8,14 +8,20 @@ import {
     readAcceptancesForUser,
     readAgreement,
 } from '../../db/agreements'
+import { auditActorActsIn, listAuditActorIds } from '../../db/audit-list'
+import { auditListScope } from '../../db/audit-list-scope'
+import { jobKindAndOrg, listJobs, listServiceJobs } from '../../db/jobs'
 import { migrateToLatest } from '../../db/migrate'
 import * as tenantReadMigration from '../../db/migrations/0048_tenant_read'
 import { getNotificationsForRecipient, readPrefRows } from '../../db/notifications'
 import { orgTimeZone } from '../../db/org-time-zone'
 import { readDirectory, readSightings } from '../../db/people-directory'
+import { listOpenPersonalDataRequests, listPersonalDataRequestsOfPerson } from '../../db/personal-data'
+import { listPersonalTokens } from '../../db/personal-tokens'
 import { proveRlsCoverage } from '../../db/rls-coverage'
 import type { DB } from '../../db/schema'
 import { tenantReadProblems } from '../../db/tenant-read-proofs'
+import { listEndpointsForOrg } from '../../db/webhooks'
 import type { DbPort } from '../../ports/db'
 import { openPglite, PGliteDialect } from '../fake/pglite-dialect'
 import { EMULATED_ARNS } from './contract-data-api'
@@ -365,6 +371,163 @@ describe.each(['pglite', 'pg', 'the Data API'] as const)('read-only tenant work 
         expect(await bell(1)).toEqual({ items: [item(3, null)], unread: 2 })
         expect(await bell(0)).toEqual({ items: [], unread: 2 })
         expect(await bell(20, 'user_nobody')).toEqual({ items: [], unread: 0 })
+    })
+
+    // safeinsights/sssb#1291: the kit's lists and lookups that a page or a poll waits for.
+    test('the kit’s short lists answer the same, and nothing of another team’s or tenant’s', async () => {
+        const { port, login, harbor, lakeside } = engines[name]
+        const person = 'user_lister'
+        const at = (second: number) => `2026-10-02T19:02:0${second}.123456Z`
+        const iso = (second: number) => `2026-10-02T19:02:0${second}.123Z`
+        const annex = await login
+            .insertInto('organizations')
+            .values({ tenant_id: harbor.id, slug: 'annex', name: 'Annex' })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        const teams = {
+            depot: { tenant_id: harbor.id, org_id: harbor.org },
+            annex: { tenant_id: harbor.id, org_id: annex.id },
+            other: { tenant_id: lakeside.id, org_id: lakeside.org },
+        }
+        const made = {} as Record<keyof typeof teams, { endpoint: string; request: string; job: string; retry: string }>
+        for (const [team, ids] of Object.entries(teams)) {
+            const event = (actor_user_id: string, second: number, action = 'docket.filed') => ({
+                ...{ ...ids, actor_user_id, action, subject_type: 'Docket', at: at(second) },
+            })
+            await login
+                .insertInto('audit_events')
+                .values([
+                    ...[event(`${team}_ana`, 1), event(`${team}_ana`, 4), event(`${team}_bo`, 3)],
+                    ...[event('system:scheduler', 2), event('erased:gone', 5)],
+                    event(`${team}_copied`, 6, 'personal-data.export-requested'),
+                ])
+                .execute()
+            const endpoint = await login
+                .insertInto('webhook_endpoints')
+                .values({
+                    ...{ ...ids, url: `https://${team}.example`, secret: 's', created_by: person, created_at: at(1) },
+                    event_kinds: JSON.stringify(['docket.filed']) as never,
+                })
+                .returning('id')
+                .executeTakeFirstOrThrow()
+            const request = await login
+                .insertInto('personal_data_requests')
+                .values({
+                    ...{ tenant_id: ids.tenant_id, kind: 'erase', state: 'held', requested_by: person },
+                    ...{ subject_user_id: `${team}_subject`, subject_emails: [`${team}@example.test`, 'a,"b"@c.d'] },
+                    ...{ created_at: at(1), updated_at: at(2), hold_until: at(3) },
+                })
+                .returning('id')
+                .executeTakeFirstOrThrow()
+            const job = (over: object) =>
+                login
+                    .insertInto('jobs')
+                    .values({ ...ids, kind: 'flaky-dockets', payload: JSON.stringify({ note: HOSTILE }), ...over })
+                    .returning('id')
+                    .executeTakeFirstOrThrow()
+            const failed = { status: 'failed', error: HOSTILE, requested_by: person, created_at: at(1) }
+            const first = await job(failed)
+            const retry = await job({ attempt: 2, retry_of: first.id, run_after: at(9), created_at: at(2) })
+            const line = (status: string, message: string | null, second: number) => ({
+                ...{ tenant_id: ids.tenant_id, job_id: first.id, status, message, at: at(second) },
+            })
+            await login
+                .insertInto('job_status_changes')
+                .values([line('failed', HOSTILE, 3), line('queued', null, 1)])
+                .execute()
+            made[team as 'depot'] = { endpoint: endpoint.id, request: request.id, job: first.id, retry: retry.id }
+        }
+        const { depot } = made
+
+        const scope = auditListScope({
+            ...{ tenantId: harbor.id, orgId: harbor.org, orgSlug: 'depot' },
+            actor: { userId: person } as never,
+        })
+        expect(await listAuditActorIds(port, scope)).toEqual(['depot_ana', 'depot_bo', 'system:scheduler'])
+        expect(await listAuditActorIds(port, scope, 1)).toEqual(['depot_ana'])
+        for (const [actor, acted] of Object.entries({ depot_bo: true, depot_copied: false, annex_bo: false })) {
+            expect(await auditActorActsIn(port, scope, actor), actor).toBe(acted)
+        }
+
+        const endpoint = { url: 'https://depot.example', eventKinds: ['docket.filed'], enabled: true }
+        expect(await listEndpointsForOrg(port, harbor.id, harbor.org)).toEqual([
+            { ...endpoint, id: depot.endpoint, createdAt: iso(1) },
+        ])
+
+        const own = await listPersonalDataRequestsOfPerson(port, harbor.id, 'depot_subject')
+        expect(own).toEqual([
+            {
+                ...{ id: depot.request, kind: 'erase', state: 'held', requestedBy: person, attempts: 0 },
+                ...{ subjectUserId: 'depot_subject', subjectEmails: ['depot@example.test', 'a,"b"@c.d'] },
+                ...{ createdAt: iso(1), updatedAt: iso(2), holdUntil: iso(3), completedAt: null, nextRunAt: null },
+                ...{ pseudonym: null, unlinked: null, pauseReason: null, lastError: null, artifactKey: null },
+                ...{ expiresAt: null, accountOutcome: null, step3Done: null, replayWaitingSince: null },
+            },
+        ])
+        expect(await listPersonalDataRequestsOfPerson(port, harbor.id, 'other_subject')).toEqual([])
+        // Every team's of the tenant, and no other tenant's; the two were opened at one instant, so by id.
+        const open = await listOpenPersonalDataRequests(port, harbor.id)
+        expect(open.map((request) => request.id)).toEqual([depot.request, made.annex.request].sort())
+        expect(open).toContainEqual(own[0])
+
+        const job = { kind: 'flaky-dockets', status: 'failed', resultKey: null, error: HOSTILE, attempt: 1 }
+        const listed = { ...job, id: depot.job, retryOf: null, createdAt: iso(1) }
+        const timeline = [
+            { status: 'queued', message: null, at: iso(1) },
+            { status: 'failed', message: HOSTILE, at: iso(3) },
+        ]
+        const retry = { ...listed, id: depot.retry, status: 'queued', error: null, attempt: 2, createdAt: iso(2) }
+        expect(await listJobs(port, harbor.id, harbor.org)).toEqual([
+            { ...retry, retryOf: depot.job, timeline: [] },
+            { ...listed, timeline },
+        ])
+        expect(await listJobs(port, harbor.id, harbor.org, { requestedOnly: true, kind: 'flaky-dockets' })).toEqual([
+            { ...listed, timeline },
+        ])
+        expect(await listJobs(port, harbor.id, lakeside.org)).toEqual([])
+        expect(await listServiceJobs(port, harbor.id, harbor.org)).toEqual([{ ...listed, payload: { note: HOSTILE } }])
+        expect(await listServiceJobs(port, harbor.id, harbor.org, { status: 'queued' })).toEqual([])
+
+        const ended = { kind: 'flaky-dockets', orgId: harbor.org }
+        expect(await jobKindAndOrg(port, harbor.id, depot.job)).toEqual({
+            ...{ ...ended, requestedBy: person, attempt: 1, retried: true },
+        })
+        expect(await jobKindAndOrg(port, harbor.id, depot.retry)).toEqual({
+            ...{ ...ended, requestedBy: null, attempt: 2, retried: false },
+        })
+        expect(await jobKindAndOrg(port, harbor.id, made.other.job)).toBeNull()
+    })
+
+    test('a person’s tokens: every live one, then the newest hundred ended, in one list', async () => {
+        const { port, login, harbor, lakeside } = engines[name]
+        const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString()
+        const token = (label: string, over: object = {}) => ({
+            ...{ tenant_id: harbor.id, org_id: harbor.org, user_id: 'user_holder', label, created_at: day(0) },
+            ...{ token_hash: randomUUID().replaceAll('-', '').repeat(2), ...over },
+        })
+        const revoked = { revoked_at: day(300), revoked_reason: 'owner' }
+        await login
+            .insertInto('personal_tokens')
+            .values([
+                // Ended a hundred and two times over, all of them made after the first live one.
+                ...Array.from({ length: 101 }, (_, n) => token(`revoked ${n}`, { created_at: day(n + 1), ...revoked })),
+                token('expired', { created_at: day(200), expires_at: day(201) }),
+                token('live, the oldest'),
+                token('live, for a while', { created_at: day(2), expires_at: '2999-01-01T00:00:00.123456Z' }),
+                token('someone else’s', { user_id: 'user_other' }),
+                token('another tenant’s', { tenant_id: lakeside.id, org_id: lakeside.org }),
+            ] as never)
+            .execute()
+        const list = await listPersonalTokens(port, harbor.id, 'user_holder')
+        const newest = Array.from({ length: 99 }, (_, n) => `revoked ${100 - n}`)
+        expect(list.map((each) => each.label)).toEqual(['live, for a while', 'live, the oldest', 'expired', ...newest])
+        expect(list[0]).toEqual({
+            ...{ id: expect.any(String), orgId: harbor.org, teamName: 'Depot', label: 'live, for a while' },
+            ...{ createdAt: day(2), expiresAt: '2999-01-01T00:00:00.123Z', lastUsedAt: null },
+            ...{ revokedAt: null, revokedReason: null },
+        })
+        expect(list[3]).toMatchObject({ createdAt: day(101), revokedAt: day(300), revokedReason: 'owner' })
+        expect(await listPersonalTokens(port, harbor.id, 'user_nobody')).toEqual([])
     })
 
     test.each(Object.keys(REFUSED))('refuses %s, and nothing is written', async (what) => {
