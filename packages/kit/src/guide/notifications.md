@@ -52,8 +52,9 @@ Read this before adding a notification kind, a channel, or changing notification
 - `notifyAdmins` (`ctx.notify.admins` in a job, `world.notifyAdminsOf` in the static demo) tells everyone who manages the
   team, its admins and its staff, and so does a job's end. To tell the admins alone, pass `role: 'admin'`; the static
   demo's twin takes it in its options, `world.notifyAdminsOf(orgSlug, kind, payload, undefined, { role: 'admin' })`.
-  The static demo's two twins tell the team of that slug in the tenant on screen, else in the one tenant that has it; a
-  slug two tenants hold needs `{ tenantSlug }` in their options to mean the other's.
+  `world`'s two tell the team of that slug in the tenant on screen, else in the one other tenant that has it (two others:
+  nobody): to mean another tenant's team, pass `{ tenantSlug }` in their options. Those `onJobCompleted` is handed tell
+  the job's tenant, and a preset step's `notifyMemberOf` the tenant of the team it names.
 - Prove that a change tells whom it should with `runFanOut` (`@sssb/kit/testing`), over the simulated database (`db` is
   set up as the `tests-and-dev-loop` topic shows). It runs SSSB's real fan-out, your channels and copy included, and hands
   back the bell's rows and the mail and SMS it made; nothing is sent:
