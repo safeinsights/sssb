@@ -509,21 +509,25 @@ export interface EndpointView {
 
 /** The active org's endpoints, newest-first. Never returns the secret (shown once on create only). */
 export async function listEndpointsForOrg(db: DbPort, tenantId: string, orgId: string): Promise<EndpointView[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('webhook_endpoints')
-            .select(['id', 'url', 'event_kinds', 'enabled', 'created_at'])
-            .where('org_id', '=', orgId)
-            .orderBy('created_at', 'desc')
-            .execute()
-        return rows.map((r) => ({
-            id: r.id,
-            url: r.url,
-            eventKinds: r.event_kinds as string[],
-            enabled: r.enabled,
-            createdAt: iso(r.created_at),
-        }))
-    })
+    return db.withTenant(
+        tenantId,
+        async (trx) => {
+            const rows = await trx
+                .selectFrom('webhook_endpoints')
+                .select(['id', 'url', 'event_kinds', 'enabled', 'created_at'])
+                .where('org_id', '=', orgId)
+                .orderBy('created_at', 'desc')
+                .execute()
+            return rows.map((r) => ({
+                id: r.id,
+                url: r.url,
+                eventKinds: r.event_kinds as string[],
+                enabled: r.enabled,
+                createdAt: iso(r.created_at),
+            }))
+        },
+        { readOnly: true },
+    )
 }
 
 /** One delivery of a team's endpoints, as its admins see it (`listDeliveriesForOrg`). Never its payload or secret. */
@@ -645,7 +649,8 @@ export async function createEndpoint(
  * both when absent and when it belongs to another org (a foreign endpoint is indistinguishable from a
  * missing one, so another org's endpoint ids can't be probed; the same doctrine as jobForOrg). The route calls it
  * after authorize(), so a person who may not manage endpoints gets the same 403 whether or not the id exists
- * (safeinsights/sssb#137).
+ * (safeinsights/sssb#137). An ordinary `withTenant`, not a read-only one: the change that follows names the endpoint by
+ * its id alone, and rests on this answer.
  */
 export async function endpointForOrg(
     db: DbPort,
