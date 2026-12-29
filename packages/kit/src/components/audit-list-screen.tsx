@@ -14,7 +14,7 @@ import {
     Title,
     VisuallyHidden,
 } from '@mantine/core'
-import { useLocale, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
 import { type FormEvent, type ReactNode, useState } from 'react'
 import { auditActionLabel, type AuditTranslator } from '../core/audit'
 import {
@@ -26,9 +26,8 @@ import {
     auditListQueryString,
     auditWireActorLabel,
 } from '../core/audit-list'
-import { formatInstant } from '../core/time-zone'
 import { ScreenRoot, useScreenParts, type ScreenLayoutProps, type ScreenParts } from './parts'
-import { useDisplayTimeZone } from './time-zone'
+import { useFormatInstant } from './time-zone'
 
 /** The earliest and latest day a day filter takes (`parseAuditListQuery` refuses the rest). */
 const FIRST_DAY = '1970-01-01'
@@ -326,8 +325,7 @@ function Filters({
 
 function Rows({ rows, parts }: { rows: readonly AuditListItem[]; parts: ScreenParts }) {
     const t = useTranslations('auditList')
-    const locale = useLocale()
-    const timeZone = useDisplayTimeZone()
+    const showInstant = useFormatInstant()
     const tRoot = useTranslations() as unknown as AuditTranslator
     const line = tRoot as unknown as (key: string, values: Record<string, string>) => string
     if (rows.length === 0) return null
@@ -354,9 +352,7 @@ function Rows({ rows, parts }: { rows: readonly AuditListItem[]; parts: ScreenPa
                         return (
                             <Table.Tr key={row.id} data-testid="audit-list-row" data-action={row.action}>
                                 <Table.Td>
-                                    <time dateTime={row.at}>
-                                        {formatInstant(row.at, { locale, style: 'dateTime', timeZone })}
-                                    </time>
+                                    <time dateTime={row.at}>{showInstant(row.at, 'dateTime')}</time>
                                 </Table.Td>
                                 <Table.Td>
                                     <Text size="sm">

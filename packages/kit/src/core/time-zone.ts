@@ -11,8 +11,9 @@
  *    is then next-intl's.
  *
  * Layer 4 is "unset", not a zone: {@link resolveDisplayTimeZone} answers `undefined`, and {@link formatInstant} then
- * formats exactly as SSSB did before, with no abbreviation (the personal-data screens' days in UTC, the Simulator's
- * and the bell's times in the runtime's zone: the browser's, once the page is live). With a zone, every time carries the zone's short name ("CST", "GMT-6").
+ * formats exactly as SSSB did before, with no abbreviation (the personal-data screens' days in UTC, everything else in the
+ * runtime's zone). The runtime's zone on a server is not the reader's, so a screen shows a time through
+ * `useFormatInstant` (`../components/time-zone`), which says UTC until the page is live and the reader's zone after. With a zone, every time carries the zone's short name ("CST", "GMT-6").
  *
  * Pure TypeScript: the client screens, the server and the static demo all read it.
  */
@@ -126,6 +127,9 @@ export interface FormatInstantOptions {
  * An instant (an ISO string, epoch milliseconds or a `Date`) for display. With a zone it is shown in that zone,
  * followed by the zone's short name; without one, exactly as SSSB showed it before (`unsetTimeZone`, no name). A
  * value that is not an instant is returned as given, as the Simulator's rows that carry a plain label need.
+ *
+ * In a client component use `useFormatInstant` (`@sssb/kit/components/time-zone`) instead: with no zone set, this gives a
+ * page the server renders one text there and another in the browser (safeinsights/sssb#1371).
  */
 export function formatInstant(value: string | number | Date, options: FormatInstantOptions): string {
     const at = value instanceof Date ? value.getTime() : typeof value === 'number' ? value : Date.parse(value)
