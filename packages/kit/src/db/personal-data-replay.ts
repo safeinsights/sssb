@@ -239,7 +239,7 @@ export async function personCandidates(
 /** The framework's tables the scan reads, each with an `id` primary key. */
 const FRAMEWORK_TABLES: ReadonlySet<string> = new Set(FRAMEWORK_PERSON_COLUMNS.map(({ table }) => table))
 
-/** How many ids one query of `loggedRequestStates` takes: each held one answers about 90 bytes of the Data API's 1 MiB. */
+/** How many ids one query of `loggedRequestStates` takes: each held one answers under 90 bytes of the Data API's 1 MiB. */
 const LOGGED_REQUESTS_CHUNK = 5_000
 
 /** What the database says about a request a log entry names. */
@@ -545,9 +545,9 @@ const matchBytes = ({ sealed }: { sealed: string }) => sealed.length + 50
  * One slice of the tenant's scan, in ONE transaction with the scan's row locked, so two replays never advance one scan
  * at once (the second waits, then goes on from where the first left it): `work` is handed the transaction, the scan as
  * stored and the targets as they are now, and returns where the scan is and what changed, which is written before the
- * transaction commits. Null when the tenant has no scan. The matches are written many to a statement: `work` returns at
- * its deadline, so a statement for each of a restore's thousands of people would run the server into its time limit, and
- * the slice would be lost whole, every tick (safeinsights/sssb#1355).
+ * transaction commits. Null when the tenant has no scan. The matches are written many to a statement: `work` may
+ * return at its deadline, so a statement for each of a restore's thousands of people would run the server into its time
+ * limit, and the slice would be lost whole, every tick (safeinsights/sssb#1355).
  */
 export async function advanceReplayScan(
     db: DbPort,

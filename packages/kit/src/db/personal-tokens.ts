@@ -597,7 +597,7 @@ export async function revokeLivePersonalToken(
     })
 }
 
-/** The most tokens one batch of `revokeEveryLivePersonalTokenIn` lists, about 400 KB of the RDS Data API's 1 MiB answer. */
+/** The most tokens one batch of `revokeEveryLivePersonalTokenIn` lists, about 325 KB of the RDS Data API's 1 MiB answer. */
 const TOKENS_PER_BATCH = 2_000
 
 /**

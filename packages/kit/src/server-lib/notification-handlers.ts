@@ -68,7 +68,8 @@ export async function notificationsGET(request: Request): Promise<Response> {
 /**
  * Marks the signed-in person's notifications read (mount as `POST` at `src/app/api/notifications/read/route.ts`). A body
  * `{ ids: string[] }` names the rows; `{}`, or a body that does not parse, marks all of theirs, as the bell does when it
- * opens. `ids` that is not a list of row ids, or names more than 10,000, is a 400, never a silent "mark all". Answers how many rows it marked.
+ * opens. `ids` that is not a list of row ids, or names more than 10,000, is a 400, never a silent "mark all".
+ * Answers how many rows it marked.
  */
 export async function markNotificationsReadPOST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

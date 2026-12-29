@@ -13,8 +13,8 @@ vi.mock('./defer', () => ({ deferAfterResponse: async () => undefined }))
 /*
  * THE REPLAY AFTER A RESTORE THAT UNDID THOUSANDS OF ERASURES, over the RDS Data API driver and its emulator
  * (safeinsights/sssb#1355). It used to stop for good past 1,200 to 2,000 of them in a tenant, by the size of the
- * answer that held its targets; and one that could still read them wrote what it had matched with one call a person, all
- * after its deadline. The first test starts from what such a replay left stored, so it is also what a tenant stuck on an
+ * answer that held its targets; and one that could still read them wrote what it had matched with one call a person,
+ * once its scan had stopped. The first test starts from what such a replay left stored, so it is also what a tenant stuck on an
  * earlier release meets on the first tick of this one.
  */
 

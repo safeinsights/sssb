@@ -24,7 +24,7 @@ import { runDueDeliveries } from './webhooks'
 /*
  * LISTS THE RDS DATA API CANNOT TAKE WHOLE (safeinsights/sssb#1355). It refuses a statement of more than 65,536
  * characters, an answer over 1 MiB and, by its batch operation's reference, a request over 4 MiB; `pg` has none of the
- * three. Each list here is past the size at which it used to fail, over the driver and its emulator on real Postgres.
+ * three. A list whose length a test names is past the size at which it used to fail, over the driver and its emulator on real Postgres.
  */
 
 const DATABASE = 'sssb_whole_lists'
