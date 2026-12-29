@@ -184,6 +184,14 @@ export const DRILLS = [
         fails: 'refuses nobody while connections change hands',
     },
     {
+        id: 'simulated-open-transaction-ended',
+        file: 'packages/kit/src/adapters/fake/pglite-dialect.ts',
+        take: 'if (!(connection as PGliteConnection).inTransaction) return',
+        leave: 'return',
+        ...unit('packages/kit/src/adapters/fake/open-transaction.test.ts'),
+        fails: 'is rolled back before the next query, which runs outside it',
+    },
+    {
         id: 'data-api-open-transaction-ended',
         file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
         take: 'if (!asConnection(connection).transactionId) return',
@@ -473,6 +481,22 @@ export const DRILLS = [
         leave: 'await ((_db, _name, _direction, run) => run())(db, name,',
         ...migrating,
         fails: "a backfill that reaches no row as a deployment's owner",
+    },
+    {
+        id: 'migration-refusal-caught',
+        file: `${DB}/migration-row-security.ts`,
+        take: 'if (table !== undefined) first ??= { table, error }',
+        leave: '',
+        ...migrating,
+        fails: 'a refusal the migration catches and rolls back to a savepoint',
+    },
+    {
+        id: 'migration-function-filters',
+        file: `${DB}/migration-row-security.ts`,
+        take: 'if (left.length > 0) {',
+        leave: 'if (false) {',
+        ...migrating,
+        fails: 'a function whose own settings turn the policies back on',
     },
     {
         id: 'migration-filtered-down',

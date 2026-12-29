@@ -24,6 +24,7 @@ import {
     databaseResumeBudgetMs,
     databaseSsl,
     databaseTransport,
+    refuseQueryTimeoutInUrl,
     refuseTlsInUrl,
 } from './database-transport'
 import { noAnalytics } from './no-analytics'
@@ -144,6 +145,11 @@ export function assertRealEnv(): void {
             refuseTlsInUrl(process.env['DATABASE_URL'] ?? '')
         } catch (error) {
             throw new CutoverPendingError(['db-tls'], (error as Error).message)
+        }
+        try {
+            refuseQueryTimeoutInUrl(process.env['DATABASE_URL'] ?? '')
+        } catch (error) {
+            throw new CutoverPendingError(['cloud-accounts'], (error as Error).message)
         }
     }
     // The auth settings: an unknown choice, a malformed slug, key or role, a setting its choice does not use, a fixed

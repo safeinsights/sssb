@@ -248,6 +248,9 @@ describe('the database transport is chosen by DATABASE_TRANSPORT, and the Data A
         // A URL that would override the mode fails here too, before the adapter would refuse it.
         stubEnv({ DATABASE_SSL_ROOT_CERT: undefined, DATABASE_URL: `${url}?sslmode=require` })
         expect(() => assertRealEnv()).toThrow(/db-tls.*the database URL \(DATABASE_URL\) sets sslmode/s)
+        // ...as one with a client-side timeout does, under the row that holds the URL.
+        stubEnv({ DATABASE_URL: `${url}?query_timeout=30000` })
+        expect(() => assertRealEnv()).toThrow(/cloud-accounts.*the database URL \(DATABASE_URL\) sets query_timeout/s)
         stubEnv({ DATABASE_URL: url, NODE_PG_FORCE_NATIVE: '1' })
         expect(() => assertRealEnv()).toThrow(/db-tls.*NODE_PG_FORCE_NATIVE is set/s)
         stubEnv({ NODE_PG_FORCE_NATIVE: undefined })

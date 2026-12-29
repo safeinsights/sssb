@@ -107,13 +107,45 @@ export function databaseSsl(): DatabaseSsl {
  * (pg's ConnectionParameters merges the parsed URL over the config), so `?sslmode=disable` or `?sslmode=no-verify`
  * would quietly undo the mode. Refused rather than stripped, so a URL that asks for something is never silently
  * answered with something else; the message names the parameters and never the URL, which holds the password.
- *
- * The query is read as `pg-connection-string` reads it: the same re-encoding of a URL with a space or a bad escape,
- * the same base, and the same retry for a URL with no host (`postgres://user@/db`). Any parameter whose name starts
- * with `ssl`, in any case, is refused, which covers names `pg` does not read yet.
+ * Any parameter whose name starts with `ssl`, in any case, is refused, which covers names `pg` does not read yet.
  */
 export function refuseTlsInUrl(databaseUrl: string): void {
-    if (databaseUrl.startsWith('/')) return // a socket path with a database name: no query string
+    const names = [...urlParameters(databaseUrl).keys()].filter(
+        (name) => /^ssl/i.test(name) || name.toLowerCase() === 'uselibpqcompat',
+    )
+    if (names.length > 0) {
+        throw new Error(
+            `the database URL (DATABASE_URL) sets ${names.join(', ')}; remove it and set DATABASE_SSL_MODE (and ` +
+                'DATABASE_SSL_ROOT_CERT) instead, which the server and the migrator both read',
+        )
+    }
+}
+
+/**
+ * The URL may not set `query_timeout`, refused where its TLS is (safeinsights/sssb#1301). `pg` applies it on its own
+ * side alone: it stops waiting and tells the server nothing. Where the answer to a `begin` is the one that is late,
+ * Kysely takes the transaction for never begun and hands the connection back, Postgres then opens it, and what the
+ * connection runs next is in a transaction nobody commits (`leftInTransaction`, ./db.ts, reads the status of the last
+ * answer, so it cannot see one still to come). Where it is the `commit`'s, the caller is told that work failed which was
+ * kept. `statement_timeout` ends the statement in Postgres, so the two agree. Zero is refused too: from a URL it is the
+ * text `0`, which `pg` takes for a timeout of no time at all. An empty one is no timeout to `pg`, and is let by.
+ */
+export function refuseQueryTimeoutInUrl(databaseUrl: string): void {
+    if (!urlParameters(databaseUrl).get('query_timeout')) return
+    throw new Error(
+        'the database URL (DATABASE_URL) sets query_timeout; remove it, or set statement_timeout (milliseconds) in its ' +
+            'place, which Postgres applies: with query_timeout pg only stops waiting, so a transaction can stay open on ' +
+            'a connection the next request uses',
+    )
+}
+
+/**
+ * The parameters in the database URL's query, read as `pg-connection-string` reads it: the last value of a name, the same
+ * re-encoding of a URL with a space or a bad escape, the same base, and the same retry for a URL with no host
+ * (`postgres://user@/db`). None for a URL `pg` cannot parse either, as it says when it connects.
+ */
+function urlParameters(databaseUrl: string): Map<string, string> {
+    if (databaseUrl.startsWith('/')) return new Map() // a socket path with a database name: no query string
     let str = databaseUrl
     if (/ |%[^a-f0-9]|%[a-f0-9][^a-f0-9]/i.test(str)) str = encodeURI(str).replace(/%25(\d\d)/g, '%$1')
     let url: URL
@@ -123,16 +155,8 @@ export function refuseTlsInUrl(databaseUrl: string): void {
         try {
             url = new URL(str.replace('@/', '@___DUMMY___/'), 'postgres://base')
         } catch {
-            return // `pg` cannot parse it either, and says so when it connects
+            return new Map()
         }
     }
-    const names = [...new Set([...url.searchParams.keys()])].filter(
-        (name) => /^ssl/i.test(name) || name.toLowerCase() === 'uselibpqcompat',
-    )
-    if (names.length > 0) {
-        throw new Error(
-            `the database URL (DATABASE_URL) sets ${names.join(', ')}; remove it and set DATABASE_SSL_MODE (and ` +
-                'DATABASE_SSL_ROOT_CERT) instead, which the server and the migrator both read',
-        )
-    }
+    return new Map(url.searchParams)
 }
