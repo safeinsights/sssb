@@ -16,7 +16,7 @@
 import { parse } from 'yaml'
 import { printable } from './doctor-checks.js'
 import { compareVersions, floorLines, lowerBoundOf, unboundJobNote } from './pin.js'
-import { readWorkflowYaml, unboundJobs } from './workflow-yaml.js'
+import { readWorkflowYaml, unboundJobs, yamlProblem } from './workflow-yaml.js'
 
 /** The variable the secret scan's range script reads, and the script's name. */
 const VARIABLE = 'PUSH_BRANCHES'
@@ -244,7 +244,7 @@ export function secretScanFloorReport(workflows, toolsSpec) {
     for (const { file, text } of workflows) {
         const named = text.includes('check-gitleaks') || text.includes('SSSB_TOOLS_FLOOR')
         const read = named ? readWorkflowYaml(text) : null
-        if (named && read === null) unread.push(`${file}: not YAML doctor can read`)
+        if (named && read === null) unread.push(printable(`${file}: not YAML doctor can read${yamlProblem(text)}`))
         for (const job of unboundJobs(read?.value)) {
             if (job.why === 'assigned') {
                 unread.push(

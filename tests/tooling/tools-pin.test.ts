@@ -742,6 +742,28 @@ describe('sssb pin: the text of a script, a comment or a file’s own names', ()
         expect(plan.refusals).toEqual([expect.stringContaining('is not YAML this command can read')])
     })
 
+    // safeinsights/sssb#1362: `pin` and both of doctor's readers say why, and on which line.
+    it('names the line of the key a workflow file repeats, in pin and in doctor', () => {
+        const twice = `jobs:\n    sssb:\n        uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD}\n        uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD}\n    secret-scan:\n        steps:\n            - run: sssb check-gitleaks\n`
+        const workflows = [{ file: WORKFLOW_FILE, text: twice }]
+        const why = ': Map keys must be unique at line 4, column 9'
+        const plan = planPins({ ...input, workflows })
+        expect(plan.refusals).toEqual([`${WORKFLOW_FILE} holds a pin and is not YAML this command can read${why}`])
+        expect(plan.notes).toContainEqual(expect.stringContaining(`was not looked for${why}`))
+        const pins = pinReport({
+            inRepo: false,
+            version: '0.3.0',
+            stamp: null,
+            repository: 'safeinsights/sssb',
+            workflows,
+            settings: null,
+        })
+        expect(pins.lines).toContain(`${WORKFLOW_FILE} is not YAML doctor can read, so its pin was not checked${why}`)
+        expect(JSON.stringify(secretScanFloorReport(workflows, '^0.3.1'))).toContain(
+            `${WORKFLOW_FILE}: not YAML doctor can read${why}`,
+        )
+    })
+
     it('prints no control character of a workflow’s old ref or a marketplace’s name (#1326)', () => {
         const name = 'ss\u001bsb'
         const { ws } = workspace('control', {
