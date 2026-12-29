@@ -74,7 +74,7 @@ export async function submitJob(
                 tenant_id: input.tenantId,
                 org_id: input.orgId,
                 kind: input.kind,
-                payload: input.payload,
+                payload: payloadToWrite(input.payload),
                 requested_by: input.requestedBy ?? null,
                 // The runner's starting ref, in the same insert, so no separate write can fail between the two (#251).
                 runner_ref: jobs.startingRef ?? null,
@@ -90,6 +90,15 @@ export async function submitJob(
     })
     await jobs.start({ id, kind: input.kind, tenantId: input.tenantId, orgId: input.orgId, payload: input.payload })
     return { id }
+}
+
+/**
+ * A submitted payload as its column takes it. An array is encoded here: `pg` and the RDS Data API would send it as a
+ * Postgres array, which `jsonb` refuses, or, empty, stores as `{}` (safeinsights/sssb#1382). A string is JSON text
+ * already, and an absent payload is the column's default.
+ */
+function payloadToWrite(payload: unknown): unknown {
+    return Array.isArray(payload) ? family.json(payload) : payload
 }
 
 /** A retry `recordJobStatus` armed: the next attempt's row, queued until `runAfter`. */
@@ -172,7 +181,8 @@ export async function recordJobStatus(
                 tenant_id: tenantId,
                 org_id: current.org_id,
                 kind: current.kind,
-                payload: current.payload,
+                // Read back as a value, so written as one: a string or a null here is JSON's own.
+                payload: family.json(current.payload),
                 requested_by: current.requested_by,
                 attempt: retry.attempt,
                 retry_of: current.retry_of ?? jobId,
