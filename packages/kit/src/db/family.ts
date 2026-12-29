@@ -1,4 +1,12 @@
-import { type Kysely, type RawBuilder, type SelectQueryBuilder, sql, type SqlBool, type Transaction } from 'kysely'
+import {
+    type Expression,
+    type Kysely,
+    type RawBuilder,
+    type SelectQueryBuilder,
+    sql,
+    type SqlBool,
+    type Transaction,
+} from 'kysely'
 import type { KeysetPosition } from '../core/keyset'
 import type { DbIsolation, TenantWork } from '../ports/db'
 import { jsonb } from './jsonb'
@@ -148,6 +156,44 @@ export interface DbFamily {
         matches: readonly { requestId: string; sealed: string }[],
     ): Promise<void>
     /**
+     * The most bytes `value` takes in JSON, as its text in a string or as itself (an array's elements are strings of
+     * their own there), quotes and what is escaped included; 0 for a NULL.
+     */
+    jsonBytes(value: Expression<unknown>): RawBuilder<number>
+    /**
+     * The tables among `tables` (in the public schema) whose primary key is `id` alone and of a type whose text names the
+     * value exactly, with that type: those `readEveryRow` (./rows-in-pages.ts) can read by it. A `timestamptz`, say, comes
+     * to JavaScript without its microseconds. One the transaction's role may read by some columns alone is left out, since
+     * a row's version is not among them.
+     */
+    exactKeys(trx: Transaction<DB>, tables: readonly string[]): Promise<Map<string, ExactKeyType>>
+    /** The text of a key, as `keyAmong` and `keyAfter` take it. */
+    keyText(key: Expression<unknown>): RawBuilder<string>
+    /** Whether the key `column`, of type `type`, is one of `keys`: `idAmong` for any exact type. */
+    keyAmong(column: string, type: ExactKeyType, keys: readonly string[]): RawBuilder<SqlBool>
+    /** Whether the key `column`, of type `type`, comes after `key`. */
+    keyAfter(column: string, type: ExactKeyType, key: string): RawBuilder<SqlBool>
+    /** A group's `value`s as one array, in the order of the column `orderBy`. */
+    gathered(value: Expression<unknown>, orderBy: string): RawBuilder<string[]>
+    /** The version of `table`'s row, which every change to the row makes a new one: its `xmin`, in Postgres. */
+    rowVersion(table: string): RawBuilder<string>
+    /** The name of `value`'s type. */
+    typeName(value: Expression<unknown>): RawBuilder<string>
+    /** The type that `type`, a name `typeName` gave, comes down to: a domain's, however many domains it is over. */
+    baseType(trx: Transaction<DB>, type: string): Promise<string>
+    /**
+     * At most `length` of the bytes of `value`, whose type is `type`, from the byte `from`, the first being 1, in base64:
+     * a `bytea`'s own, any other's text in UTF-8. Bytes and not characters, so a piece's size is known.
+     */
+    pieceOf(value: Expression<unknown>, type: string, from: number, length: number): RawBuilder<string>
+    /** How many bytes `pieceOf` cuts `value` from. */
+    bytesOf(value: Expression<unknown>, type: string): RawBuilder<number>
+    /**
+     * The value of type `type` whose bytes `pieceOf` gave: JSON parsed, a `bytea` as it is, a text its text, as the
+     * transports give them. A value of any other type is the text Postgres writes it as.
+     */
+    fromBytes(type: string, bytes: Buffer): unknown
+    /**
      * Deletes at most `limit` of the tenant's audit rows older than `cutoff`, the oldest first (sparing those of a
      * personal-data request still open or due), and returns, for each org it deleted from, how many rows went and how
      * many of them were not `audit.purged` rows (`AuditPurgeCount`; safeinsights/sssb#982). In Postgres it is the
@@ -171,6 +217,10 @@ export interface DbFamily {
      */
     sweepLogins(db: Kysely<DB>, tenantId: string, limit: number): Promise<LoginSweepCount>
 }
+
+/** The types of key whose text names the value exactly, as Postgres names them. */
+const EXACT_KEY_TYPES = ['uuid', 'text', 'character varying', 'smallint', 'integer', 'bigint', 'numeric'] as const
+export type ExactKeyType = (typeof EXACT_KEY_TYPES)[number]
 
 /** What one call of the login sweep deleted in one tenant, by table. */
 export interface LoginSweepCount {
@@ -229,6 +279,18 @@ export function setWorldClock(clock: (() => Date) | null): void {
 export function currentInstant(): Date {
     return worldClock?.() ?? new Date()
 }
+
+/** A key's type, written as SQL: one of the names above and nothing else. */
+const keyType = (type: ExactKeyType): RawBuilder<unknown> => {
+    if (!EXACT_KEY_TYPES.includes(type))
+        throw new Error(`SSSB: \`${String(type)}\` is not a type of key read by its text`)
+    return sql.raw(type)
+}
+const keyAmong = (column: string, type: ExactKeyType, keys: readonly string[]): RawBuilder<SqlBool> =>
+    sql<SqlBool>`${sql.ref(column)} = ANY (ARRAY(SELECT named::${keyType(type)} FROM unnest(${[...keys]}::text[]) AS named))`
+/** What `pieceOf` cuts. */
+const bytesIn = (value: Expression<unknown>, type: string): RawBuilder<unknown> =>
+    type === 'bytea' ? sql`${value}::bytea` : sql`convert_to(${value}::text, 'UTF8')`
 
 const postgresFamily: DbFamily = {
     name: 'postgres',
@@ -318,8 +380,7 @@ const postgresFamily: DbFamily = {
         `.execute(trx)
         return new Set(rows.map((row) => row.name))
     },
-    idAmong: (column, ids) =>
-        sql<SqlBool>`${sql.ref(column)} = ANY (ARRAY(SELECT named::uuid FROM unnest(${[...ids]}::text[]) AS named))`,
+    idAmong: (column, ids) => keyAmong(column, 'uuid', ids),
     writeReplayMatches: async (trx, tenantId, matches) => {
         await sql`
             UPDATE personal_data_replay_targets AS target
@@ -330,6 +391,48 @@ const postgresFamily: DbFamily = {
             ) AS matched(request_id, sealed)
             WHERE target.tenant_id = ${tenantId}::uuid AND target.request_id = matched.request_id::uuid
         `.execute(trx)
+    },
+    jsonBytes: (value) =>
+        sql<number>`coalesce(greatest(octet_length(to_json(${value}::text)::text), octet_length(to_json(${value})::text)), 0)`,
+    exactKeys: async (trx, tables) => {
+        if (tables.length === 0) return new Map()
+        const { rows } = await sql<{ name: string; type: ExactKeyType }>`
+            SELECT c.relname AS name, pg_catalog.format_type(a.atttypid, NULL) AS type
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0]
+            WHERE n.nspname = 'public' AND c.relname = ANY (${[...tables]}::text[])
+              AND i.indisprimary AND i.indisvalid AND i.indnkeyatts = 1 AND i.indexprs IS NULL AND a.attname = 'id'
+              AND pg_catalog.format_type(a.atttypid, NULL) = ANY (${[...EXACT_KEY_TYPES]}::text[])
+              AND pg_catalog.has_table_privilege(c.oid, 'SELECT')
+        `.execute(trx)
+        return new Map(rows.map((row) => [row.name, row.type]))
+    },
+    keyText: (key) => sql<string>`${key}::text`,
+    keyAmong,
+    keyAfter: (column, type, key) => sql<SqlBool>`${sql.ref(column)} > ${key}::text::${keyType(type)}`,
+    gathered: (value, orderBy) => sql<string[]>`array_agg(${value} ORDER BY ${sql.ref(orderBy)})`,
+    rowVersion: (table) => sql<string>`${sql.ref(`${table}.xmin`)}::text`,
+    typeName: (value) => sql<string>`pg_typeof(${value})::text`,
+    baseType: async (trx, type) => {
+        const { rows } = await sql<{ type: string }>`
+            WITH RECURSIVE down AS (
+                SELECT oid, typbasetype FROM pg_catalog.pg_type WHERE oid = ${type}::text::regtype
+                UNION ALL
+                SELECT t.oid, t.typbasetype FROM pg_catalog.pg_type t JOIN down ON t.oid = down.typbasetype
+            )
+            SELECT pg_catalog.format_type(oid, NULL) AS type FROM down WHERE typbasetype = 0
+        `.execute(trx)
+        return rows[0]?.type ?? type
+    },
+    pieceOf: (value, type, from, length) =>
+        sql<string>`encode(substr(${bytesIn(value, type)}, ${from}::int, ${length}::int), 'base64')`,
+    bytesOf: (value, type) => sql<number>`octet_length(${bytesIn(value, type)})`,
+    fromBytes: (type, bytes) => {
+        if (type === 'bytea') return bytes
+        const text = bytes.toString('utf8')
+        return type === 'json' || type === 'jsonb' ? (JSON.parse(text) as unknown) : text
     },
     purgeAuditEvents: (db, tenantId, { cutoff, limit }, then) =>
         transactionKeepingWorkError(db, async (trx) => {

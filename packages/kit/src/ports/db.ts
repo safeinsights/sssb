@@ -53,6 +53,11 @@ export interface DbPort {
      * adapter it stands in for (`'rls'` for any of SSSB's).
      */
     readonly isolation: DbIsolation
+    /**
+     * The most bytes one statement may answer with, where the transport has such a limit: the RDS Data API's 1 MiB. Absent
+     * where it has none. A read that must be complete, however much there is, is cut to it (`../db/rows-in-pages`).
+     */
+    readonly maxAnswerBytes?: number
     getDb(): Kysely<DB>
     withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>, work?: TenantWork): Promise<T>
     /** Resolves once the database is usable (fake: migrated + seeded). Await before raw getDb reads. */

@@ -6,6 +6,7 @@ import { family } from './family'
 import { personEraserSpecProblems, type PersonEraserSpec } from './person-eraser'
 import { erasePersonFromTable, type PersonErasureInput } from './personal-data'
 import { locksOnly } from './reads-only'
+import { type Reading, readEveryRow } from './rows-in-pages'
 import type { DB } from './schema'
 
 /**
@@ -286,8 +287,11 @@ export interface InventoryExport {
 /**
  * THE INVENTORY'S READER for a person's copy of their data: for each entry, its `export.columns` of every row of its
  * table that names the person, matched as the executor matches (an `id` column equal to their id, an `email` column equal
- * to one of their addresses ignoring case), in the inventory's order. Read as `app_user` in ONE `withTenant`, so every
- * table is read at one moment, each statement filtering `tenant_id` explicitly as the executor's do.
+ * to one of their addresses ignoring case), in the inventory's order. Read as `app_user` in ONE `withTenant`, each
+ * statement filtering `tenant_id` explicitly as the executor's do. Each table is one statement. Where an answer has a
+ * limit (`DbPort.maxAnswerBytes`), one that `family.exactKeys` can name the rows of, and whose entry exports no more
+ * columns than ./rows-in-pages.ts reads in parts, is read however much there is; any other fails past the limit, and the
+ * copy with it. `reading` is told the table before each statement that reads its rows.
  *
  * It refuses, before it reads, an entry the executor would refuse (`personEraserSpecProblems`), one with no `export`, a
  * section that is not a name (`EXPORT_SECTION`), and an export column that is not a plain identifier, or none.
@@ -297,6 +301,7 @@ export async function readInventoryExport(
     tenantId: string,
     person: { userId: string; emails: readonly string[] },
     inventory: AnyAppPersonalData = personalData,
+    reading: Reading = () => undefined,
 ): Promise<InventoryExport[]> {
     const entries = inventory.tables.map((entry) => ({ ...specOf(entry), part: exportPartOf(entry) }))
     const problems = entryProblems(entries)
@@ -329,14 +334,22 @@ export async function readInventoryExport(
     return db.withTenant(tenantId, async (trx) => {
         const loose = trx as unknown as Loose
         const out: InventoryExport[] = []
+        const tables = entries.map(({ spec }) => spec.table)
+        const keys = db.maxAnswerBytes === undefined ? null : await family.exactKeys(trx, tables)
         for (const { spec, part } of entries) {
             if (part === null) continue
-            const rows = (await loose
-                .selectFrom(spec.table)
-                .select(part.columns.map((column) => `${spec.table}.${column}`))
-                .where(`${spec.table}.tenant_id`, '=', tenantId)
-                .where((eb) => anyMatch(eb, spec, person, emails))
-                .execute()) as Record<string, unknown>[]
+            const { table } = spec
+            const columns = [...new Set(part.columns)]
+            const query = () =>
+                loose
+                    .selectFrom(table)
+                    .select(columns.map((column) => `${table}.${column}`))
+                    .where(`${table}.tenant_id`, '=', tenantId)
+                    .where((eb) => anyMatch(eb, spec, person, emails))
+            const type = keys?.get(table)
+            const key = type ? { column: `${table}.id`, type } : null
+            const read = { name: table, trx: loose, query, columns, key, orderBy: [] }
+            const rows = await readEveryRow(read, db.maxAnswerBytes, reading)
             out.push({ table: spec.table, section: part.section, rows })
         }
         return out

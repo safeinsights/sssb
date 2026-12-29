@@ -1125,6 +1125,7 @@ function portIn(db: DbPort, tenantId: string, trx: Transaction<DB>): DbPort {
     const now = db.now?.bind(db)
     return {
         isolation: db.isolation,
+        ...(db.maxAnswerBytes !== undefined && { maxAnswerBytes: db.maxAnswerBytes }),
         getDb: () => trx,
         withTenant: <U>(id: string, fn: (inner: Transaction<DB>) => Promise<U>): Promise<U> => {
             if (id !== tenantId) {
