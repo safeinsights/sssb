@@ -43,6 +43,7 @@ tenant. `packages/kit/src/adapters/fake/pglite-dialect.ts` now rolls it back whe
 next caller takes it, and warns as both real transports do. The warning moved to
 `packages/kit/src/adapters/open-transaction.ts`, since a fake never imports `adapters/real`.
 
-Whether one is open is what pglite reports (`isInTransaction()`), so a `begin` sent as SQL text is seen too, as on `pg`.
-One that was open when the connection was taken is left alone: the simulated world has two handles over one pglite, the
-seeder's and everyone's, each with its own turn on it. The test runs on both pglite majors the kit takes.
+Whether one is open is what the driver itself began and ended on that connection, as on the Data API. pglite's
+`isInTransaction()` was tried and dropped: the simulated world has two handles over one pglite, the seeder's and
+everyone's, each with its own turn on it, and it cannot say whose transaction it sees, so one handle ended the other's.
+The cost is that a `begin` sent as SQL text is not seen here, where `pg` closes the connection.

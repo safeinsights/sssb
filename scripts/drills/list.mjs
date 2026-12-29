@@ -178,7 +178,7 @@ export const DRILLS = [
     {
         id: 'simulated-open-transaction-ended',
         file: 'packages/kit/src/adapters/fake/pglite-dialect.ts',
-        take: 'if (!(connection as PGliteConnection).leftInTransaction()) return',
+        take: 'if (!(connection as PGliteConnection).inTransaction) return',
         leave: 'return',
         ...unit('packages/kit/src/adapters/fake/open-transaction.test.ts'),
         fails: 'is rolled back before the next query, which runs outside it',

@@ -98,14 +98,6 @@ describe('a transaction that comes back open', () => {
         expect(warned).toHaveBeenCalledTimes(2)
     })
 
-    it('is rolled back where a `begin` sent as SQL text opened it', async () => {
-        const outside = await scopeOf(db.getDb())
-        await sql`BEGIN`.execute(db.getDb())
-        await sql`SET LOCAL ROLE app_user`.execute(db.getDb())
-        expect(await scopeOf(db.getDb())).toEqual(outside)
-        expect(warned).toHaveBeenCalledTimes(1)
-    })
-
     it("is left alone when it is another handle's over the same pglite", async () => {
         // As the simulated world's is: the handle its seeder is given and the one every caller gets.
         const client = openPglite()
@@ -115,6 +107,14 @@ describe('a transaction that comes back open', () => {
             await scopeOf(seeder!)
             expect((await scopeOf(trx))?.tenant).toBe('mine')
         })
+        // And begun in the same instant as the other's query, before pglite has answered either.
+        const begun = everyone!.transaction().execute(async (trx) => {
+            await sql`SET LOCAL app.current_tenant = 'mine'`.execute(trx)
+            await scopeOf(trx)
+            return (await scopeOf(trx))?.tenant
+        })
+        await scopeOf(seeder!)
+        expect(await begun).toBe('mine')
         expect(warned).not.toHaveBeenCalled()
         await client.close()
         // Closed, it has no transaction to end, and the query's own error is the one to see.

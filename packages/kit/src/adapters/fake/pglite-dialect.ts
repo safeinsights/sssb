@@ -314,11 +314,12 @@ class PGliteDriver implements Driver {
 
     /**
      * Rolls back a transaction still open when its connection comes back (../open-transaction.ts says how one is), before
-     * the next caller, who would otherwise run inside it (`PGliteConnection.leftInTransaction`). It never throws: Kysely releases in a `finally`, where an error would replace the work's own.
+     * the next caller, who would otherwise run inside it. It never throws: Kysely releases in a `finally`, where an error
+     * would replace the work's own.
      */
     async releaseConnection(connection: DatabaseConnection): Promise<void> {
         try {
-            if (!(connection as PGliteConnection).leftInTransaction()) return
+            if (!(connection as PGliteConnection).inTransaction) return
             await this.rollbackTransaction(connection)
             warnOpenTransaction('the transaction was rolled back')
         } catch (error) {
@@ -333,13 +334,16 @@ class PGliteDriver implements Driver {
         if (settings.accessMode) parts.push(settings.accessMode)
         if (settings.isolationLevel) parts.push(`isolation level ${settings.isolationLevel}`)
         await connection.executeQuery(CompiledQuery.raw(parts.join(' ')))
+        ;(connection as PGliteConnection).inTransaction = true
     }
 
     async commitTransaction(connection: DatabaseConnection): Promise<void> {
         await connection.executeQuery(CompiledQuery.raw('commit'))
+        ;(connection as PGliteConnection).inTransaction = false
     }
 
     async rollbackTransaction(connection: DatabaseConnection): Promise<void> {
+        ;(connection as PGliteConnection).inTransaction = false
         await connection.executeQuery(CompiledQuery.raw('rollback'))
     }
 
@@ -350,24 +354,15 @@ class PGliteDriver implements Driver {
 
 class PGliteConnection implements DatabaseConnection {
     private readonly client: PGlite
-    private readonly foundInTransaction: boolean
+    /**
+     * Whether the driver began a transaction on this connection and has sent neither a commit that was answered nor a
+     * rollback. Kept here and not asked of pglite, whose `isInTransaction()` cannot say whose transaction it is: the
+     * simulated world has two dialects over one pglite (./db.ts), each with a turn of its own on it.
+     */
+    inTransaction = false
 
     constructor(client: PGlite) {
         this.client = client
-        this.foundInTransaction = this.inTransaction()
-    }
-
-    /**
-     * Whether a transaction is open, by pglite's own account, that was not when this connection was taken. One already
-     * open then is another dialect's over the same pglite (the simulated world has two, ./db.ts), and not this one's to end.
-     */
-    leftInTransaction(): boolean {
-        return !this.foundInTransaction && this.inTransaction()
-    }
-
-    /** None before pglite has started or once it is closing, when it cannot be asked. */
-    private inTransaction(): boolean {
-        return this.client.ready && this.client.isInTransaction()
     }
 
     async executeQuery<R>(compiledQuery: CompiledQuery): Promise<QueryResult<R>> {
