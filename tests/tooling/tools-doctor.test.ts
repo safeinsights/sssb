@@ -417,6 +417,15 @@ describe('peer versions against the ranges @sssb/kit declares (safeinsights/sssb
         )
     })
 
+    it('names the app by its directory where its name would be read as a flag or a filter', () => {
+        const odd = realpathSync(makeTestTmpDir('sssb-doctor-peer-odd-'))
+        pkg(odd, { name: 'odd' })
+        for (const name of ['-w', '*', 'a b']) {
+            const at = pkg(path.join(odd, 'apps', 'x'), { name })
+            expect(updateCommand(odd, at, 'kysely', '^0.29.10')).toBe("pnpm --filter ./apps/x add 'kysely@^0.29.10'")
+        }
+    })
+
     it('keeps a pglite prerelease on the release whose numbers it has', () => {
         const { problems, reports } = check({ '@electric-sql/pglite': '0.5.12-beta.1' })
         expect(problems).toEqual([])
@@ -2160,6 +2169,8 @@ describe('pinReport: the workflow and plugin pins against the kit’s release st
         'https://evil.example\\@github.com/safeinsights/sssb',
         'git@evil.example:github.com/safeinsights/sssb',
         'gitlab:safeinsights/sssb',
+        'ssh://-oProxyCommand=x@github.com/safeinsights/sssb',
+        '-oX@github.com:safeinsights/sssb',
         'https://github.com/safeinsights/sssb/tree/main',
         '../sssb',
         './safeinsights',

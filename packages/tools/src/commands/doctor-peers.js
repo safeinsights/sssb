@@ -35,6 +35,9 @@ function declaredSpec(dir, name) {
     return null
 }
 
+/** What npm takes for a package's name, capitals of older names included. */
+const PACKAGE_NAME = /^(?:@[a-z0-9~][\w.~-]*\/)?[a-z0-9~][\w.~-]*$/i
+
 /** A word for a command someone copies, quoted where a shell would read more into it. */
 const word = (/** @type {string} */ value) =>
     /^[\w./@-]+$/.test(value) ? value : `'${printable(value).replaceAll("'", "'\\''")}'`
@@ -65,7 +68,9 @@ export function updateCommand(root, app, name, range) {
     let target = ' -w'
     if (app !== root && shared === null) {
         const manifest = readJson(path.join(app, 'package.json'))
-        target = ` --filter ${word(typeof manifest.name === 'string' ? manifest.name : `./${path.relative(root, app)}`)}`
+        // A name that is no package's would be read as a flag or as filter syntax (`-w`, `*`): the directory then.
+        const named = typeof manifest.name === 'string' && PACKAGE_NAME.test(manifest.name)
+        target = ` --filter ${word(named ? manifest.name : `./${path.relative(root, app)}`)}`
     }
     return `pnpm${target} add ${word(`${name}@${range}`)}${note}`
 }
@@ -150,5 +155,6 @@ export function peerRangeProblems({ root, app, kitVersion, ranges, found }) {
         if (below || (NEVER_ABOVE.has(name) && !inside)) problems.push(`${said}: ${command}${reset}`)
         else reports.push(`${said} (reported, not failed: SSSB has not tested it; to move back: ${command})`)
     }
-    return { problems, reports }
+    // Versions and ranges come out of package.json files.
+    return { problems: problems.map(printable), reports: reports.map(printable) }
 }

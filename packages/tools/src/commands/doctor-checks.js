@@ -1293,7 +1293,7 @@ export const COMMIT = /^[0-9a-f]{40}$/
  * (safeinsights/sssb#1287).
  */
 const GITHUB_URL =
-    /^(?:(?:(?:git\+)?https?|(?:git\+)?ssh|git):\/\/(?:[^/\\?#@\s]*@)?(?:www\.)?github\.com(?::\d*)?\/|(?:[\w.-]+@)?github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
+    /^(?:(?:(?:git\+)?https?|(?:git\+)?ssh|git):\/\/(?:[^-/\\?#@\s][^/\\?#@\s]*@)?(?:www\.)?github\.com(?::\d*)?\/|(?:\w[\w.-]*@)?github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
 
 /** npm's shorthand for a `repository` on GitHub, `github:owner/name` or `owner/name`. */
 const GITHUB_SHORTHAND = /^(?:github:)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:#\S*)?$/
