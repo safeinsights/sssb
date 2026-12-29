@@ -1,5 +1,5 @@
 import { personalData } from '@sssb/app-config/personal-data'
-import { Kysely, type KyselyPlugin, sql, type Transaction } from 'kysely'
+import { Kysely, sql, type Transaction } from 'kysely'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import type { AppPersonalData } from '../core/personal-data'
@@ -8,7 +8,7 @@ import { family } from './family'
 import { migrateRegistryToLatest } from './migrate'
 import { migrations } from './migrations'
 import { newErasureToken, type PersonErasureInput } from './personal-data'
-import { eraseInventoryTables } from './personal-data-inventory'
+import { eraseInventoryTables, type InventoryLocks } from './personal-data-inventory'
 import type { DB } from './schema'
 
 // The executor on pglite, against the fixture's inventory (dockets written by app_user; docket_stamps and
@@ -16,6 +16,8 @@ import type { DB } from './schema'
 // tenant policies hold here as on real Postgres; `ownerPort` below sets the tenant WITHOUT that role, as a superuser
 // connection that skips even FORCED row-level security, so it shows each statement filters `tenant_id` itself.
 let db: Kysely<DB>
+/** Every statement sent since it was last emptied. */
+let statements: string[] = []
 let port: DbPort
 let ownerPort: DbPort
 let harbor: string
@@ -23,7 +25,10 @@ let lakeside: string
 const orgs: Record<string, string> = {}
 
 beforeAll(async () => {
-    db = new Kysely<DB>({ dialect: new PGliteDialect(openPglite()) })
+    db = new Kysely<DB>({
+        dialect: new PGliteDialect(openPglite()),
+        log: (event) => void statements.push(event.query.sql),
+    })
     await migrateRegistryToLatest(db, migrations)
     for (const slug of ['harbor', 'lakeside']) {
         const tenant = await db
@@ -345,7 +350,7 @@ describe('eraseInventoryTables', () => {
         expect(row?.created_by_user_id).toBe(input.userId)
     })
 
-    it("runs the lock hook's locks after the running request is found and before any table is changed", async () => {
+    it("takes the lock hook's locks before any table is changed, and changes none without a running request", async () => {
         const input = person()
         const id = await docket(harbor, input.userId)
         const seen: string[] = []
@@ -359,40 +364,59 @@ describe('eraseInventoryTables', () => {
             const { rows: role } = await sql<{ role: string }>`SELECT current_user AS role`.execute(trx)
             seen.push(rows[0]!.created_by_user_id, role[0]!.role)
         }
-        await expect(eraseInventoryTables(port, harbor, input, undefined, lock)).rejects.toThrow(
+        const taken = vi.fn()
+        await expect(eraseInventoryTables(port, harbor, input, undefined, { take: lock, taken })).rejects.toThrow(
             /no running erase request/,
         )
-        expect(seen).toEqual([])
+        expect(taken).not.toHaveBeenCalled()
         await running(harbor, input)
-        expect(await eraseInventoryTables(port, harbor, input, undefined, lock)).toMatchObject({ dockets: 1 })
-        expect(seen).toEqual([input.userId, 'app_user'])
+        expect(await eraseInventoryTables(port, harbor, input, undefined, { take: lock, taken })).toMatchObject({
+            dockets: 1,
+        })
+        // Still named both times, by the tenant's own role.
+        expect(seen).toEqual([input.userId, 'app_user', input.userId, 'app_user'])
+        expect(taken).toHaveBeenCalledOnce()
     })
 
-    it('without a lock hook, sends what it sent before there was one', async () => {
+    it.each([
+        [
+            'a built query with a raw lock',
+            (trx: Transaction<DB>) => sql`${trx.selectFrom('dockets').select('id')} FOR NO KEY UPDATE`,
+        ],
+        ['one after an empty fragment', () => sql`${sql``}SELECT id FROM dockets FOR NO KEY UPDATE`],
+        ['one in brackets', () => sql`(${sql`SELECT id FROM dockets FOR NO KEY UPDATE`})`],
+        ['an advisory lock', () => sql`SELECT 'l' AS l FROM pg_catalog.pg_advisory_xact_lock(1)`],
+        ['a common table expression', () => sql`WITH mine AS (SELECT id FROM dockets) SELECT * FROM mine`],
+    ])('sends %s from the lock hook', async (_, statement) => {
+        const input = person()
+        await running(harbor, input)
+        const lock = (trx: Transaction<DB>) => statement(trx).execute(trx)
+        await expect(eraseInventoryTables(port, harbor, input, undefined, { take: lock })).resolves.toMatchObject({
+            dockets: 0,
+        })
+    })
+
+    it('without a lock hook, asks for the running request alone; with one, for the role too, in the same statement', async () => {
         const input = person()
         await running(harbor, input)
         const dockets = { ...personalData, tables: personalData.tables.filter((entry) => entry.table === 'dockets') }
-        const sent = async (...lock: [((trx: Transaction<DB>) => Promise<unknown>)?]) => {
-            const kinds: string[] = []
-            const recorder: KyselyPlugin = {
-                transformQuery: ({ node }) => {
-                    kinds.push(node.kind)
-                    return node
-                },
-                transformResult: ({ result }) => Promise.resolve(result),
-            }
-            const watched: DbPort = {
-                ...port,
-                withTenant: (tenant, fn) => port.withTenant(tenant, (trx) => fn(trx.withPlugin(recorder))),
-            }
-            await eraseInventoryTables(watched, harbor, input, dockets, ...lock)
-            return kinds
+        const sent = async (...locks: [InventoryLocks?]) => {
+            statements = []
+            await eraseInventoryTables(port, harbor, input, dockets, ...locks)
+            return statements
         }
-        expect(await sent()).toEqual(['SelectQueryNode', 'UpdateQueryNode'])
-        expect(await sent((trx) => sql`SELECT 1`.execute(trx))).toEqual([
-            'SelectQueryNode',
-            'RawNode',
-            'UpdateQueryNode',
+        const scope = expect.stringMatching(/^SELECT set_config\('role'/)
+        const asks = (columns: string) =>
+            `select ${columns} from "personal_data_requests" where "tenant_id" = $1 and "kind" = $2 and "state" in ($3, $4) and "subject_user_id" = $5 and "pseudonym" = $6 and "unlinked" = $7`
+        const erases = expect.stringMatching(/^update "dockets" set /)
+        expect(await sent()).toEqual(['begin', scope, asks('"subject_emails"'), erases, 'commit'])
+        expect(await sent({ take: (trx) => sql`SELECT 1`.execute(trx) })).toEqual([
+            'begin',
+            scope,
+            'SELECT 1',
+            asks('"subject_emails", current_user = \'app_user\' as "in_role"'),
+            erases,
+            'commit',
         ])
     })
 
@@ -400,7 +424,7 @@ describe('eraseInventoryTables', () => {
         const input = person()
         await running(harbor, input)
         const lock = vi.fn(async () => undefined)
-        await eraseInventoryTables(port, harbor, input, generatedInventory, lock)
+        await eraseInventoryTables(port, harbor, input, generatedInventory, { take: lock })
         expect(lock).not.toHaveBeenCalled()
     })
 
@@ -408,6 +432,10 @@ describe('eraseInventoryTables', () => {
         ['an UPDATE', (trx: Transaction<DB>) => trx.updateTable('dockets').set({ label: 'x' }).execute()],
         ['a raw DELETE', (trx: Transaction<DB>) => sql`DELETE FROM dockets`.execute(trx)],
         ['a role change', (trx: Transaction<DB>) => sql`RESET ROLE`.execute(trx)],
+        [
+            'a built INSERT in a raw statement',
+            (trx: Transaction<DB>) => sql`${trx.insertInto('dockets')} VALUES (DEFAULT)`.execute(trx),
+        ],
         ['a write behind a comment', (trx: Transaction<DB>) => sql`/* tidy */ DELETE FROM dockets`.execute(trx)],
         [
             'an explained write',
@@ -418,7 +446,7 @@ describe('eraseInventoryTables', () => {
         const input = person()
         const id = await docket(harbor, input.userId)
         await running(harbor, input)
-        await expect(eraseInventoryTables(port, harbor, input, undefined, statement)).rejects.toThrow(
+        await expect(eraseInventoryTables(port, harbor, input, undefined, { take: statement })).rejects.toThrow(
             /the `lock` hook ran .*it may only read and lock rows/,
         )
         const row = await db.selectFrom('dockets').selectAll().where('id', '=', id).executeTakeFirstOrThrow()

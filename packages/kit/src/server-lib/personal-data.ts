@@ -1970,8 +1970,8 @@ export async function runPersonalDataRequest(
             tenantId,
             input,
             inventory,
-            inventory.lock &&
-                (async (trx) => {
+            inventory.lock && {
+                take: async (trx) => {
                     step = 'step-4.lock'
                     await inventory.lock?.({
                         subject,
@@ -1980,8 +1980,12 @@ export async function runPersonalDataRequest(
                         now,
                         pass: context.pass,
                     })
+                },
+                // Not when the hook returns: one that broke its transaction, or moved it, fails under its own code too.
+                taken: () => {
                     step = 'step-4.inventory'
-                }),
+                },
+            },
         )
         step = 'step-4.hook'
         if (inventory.erase && (await inventory.erase(context)) === 'pending') {

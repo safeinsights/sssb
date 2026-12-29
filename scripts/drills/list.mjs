@@ -83,10 +83,26 @@ export const DRILLS = [
     {
         id: 'erasure-lock-hook',
         file: `${DB}/personal-data-inventory.ts`,
-        take: 'if (lock) await lock(locksOnly(trx))',
+        take: 'if (locks) await locks.take(locksOnly(trx))',
         leave: '',
         ...overlap,
         fails: 'opposite orders both finish, with the lock hook',
+    },
+    {
+        id: 'erasure-lock-hook-tenant',
+        file: `${DB}/personal-data-inventory.ts`,
+        take: 'if (locks) await locks.take(locksOnly(trx))\n            await requireRunningRequest(trx, tenantId, input, emails, locks !== undefined)',
+        leave: 'await requireRunningRequest(trx, tenantId, input, emails, false)\n            if (locks) await locks.take(locksOnly(trx))',
+        ...overlap,
+        fails: 'to another tenant fails the erasure, which never ends done',
+    },
+    {
+        id: 'erasure-lock-hook-role',
+        file: `${DB}/personal-data-inventory.ts`,
+        take: 'afterLocks && request.in_role !== true',
+        leave: 'false',
+        ...overlap,
+        fails: 'to another role fails the erasure, which never ends done',
     },
     {
         id: 'simulated-world-rewrite-lock',

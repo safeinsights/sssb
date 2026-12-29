@@ -1,4 +1,4 @@
-import type { KyselyPlugin, RootOperationNode, Transaction } from 'kysely'
+import type { KyselyPlugin, RawNode, Transaction } from 'kysely'
 import type { DB } from './schema'
 
 /**
@@ -25,14 +25,31 @@ export class NotAReadError extends Error {
 
 const READS: ReadonlySet<string> = new Set(['select', 'with', 'values', 'table', 'explain', 'show'])
 
-/** The text a raw statement opens with; empty when it opens with something that has none. */
-function openingText(node: RootOperationNode): string {
-    if (node.kind !== 'RawNode') return ''
-    const text = node.sqlFragments[0] ?? ''
-    if (text.trim() !== '') return text
-    // `sql`${first} …``: the statement opens with what is put in.
-    const first = node.parameters[0]
-    return first?.kind === 'RawNode' ? openingText(first as RootOperationNode) : ''
+/** Whether a text has come to more than the space and brackets a statement may open with. */
+const opened = (text: string): boolean => /[^\s(]/.test(text)
+
+/**
+ * The text a raw statement opens with; empty when it has none yet, and null when it opens with a built node that is no
+ * query, whose text is not known here (an `INSERT`, an expression in brackets).
+ */
+function openingText(node: { readonly kind: string }): string | null {
+    // A built query put into a raw statement: `sql`${trx.selectFrom(…)} FOR NO KEY UPDATE``.
+    if (node.kind === 'SelectQueryNode') return 'select'
+    if (node.kind !== 'RawNode') return null
+    const { sqlFragments, parameters } = node as RawNode
+    let text = ''
+    // `sql`${first} …``: the statement opens with what is put in, or, that being empty, with what follows it.
+    for (const [index, fragment] of sqlFragments.entries()) {
+        text += fragment
+        if (opened(text)) return text
+        const put = parameters[index]
+        if (put === undefined) continue
+        const opening = openingText(put)
+        if (opening === null) return null
+        text += opening
+        if (opened(text)) return text
+    }
+    return text
 }
 
 /** Thrown for a statement of a personal-data `lock` hook's that is not a read. */
@@ -50,10 +67,10 @@ const readsPlugin = (refusal: (what: string) => Error, { backed }: { backed: boo
     transformQuery({ node }) {
         if (node.kind === 'SelectQueryNode') return node
         if (node.kind !== 'RawNode') throw refusal(`a ${node.kind.replace(/(?:Query)?Node$/, '')}`)
-        const text = openingText(node)
+        const text = openingText(node) ?? ''
         const keyword = /^[\s(]*([a-z]+)/i.exec(text)?.[1]?.toLowerCase()
         if (keyword !== undefined && !READS.has(keyword)) throw refusal(`\`${keyword.toUpperCase()}\``)
-        if (!backed && keyword === undefined) throw refusal('a statement that opens with no keyword, a comment say')
+        if (!backed && keyword === undefined) throw refusal('a statement whose opening cannot be read (a comment, say)')
         if (!backed && keyword === 'explain') throw refusal('`EXPLAIN`, which may run what it explains')
         // A `SET LOCAL` by another name: a policy that reads it would find it on one engine and not on another.
         if (/^[\s(]*select\s+(?:all\s+)?(?:pg_catalog\.)?set_config\s*\(/i.test(text)) {
@@ -73,7 +90,8 @@ export const readsOnly = (trx: Transaction<DB>): Transaction<DB> => trx.withPlug
 /**
  * `trx` for a personal-data `lock` hook (`PersonalDataLockContext`): refuses the same statements in words of its own. Its
  * transaction is not read-only, since Postgres refuses a row lock in one that is, so nothing stands behind this. So it
- * also refuses an `EXPLAIN` and a statement it cannot read the opening of. A write inside a `WITH`, a `set_config` that
- * does not open its statement, or an already compiled statement still runs.
+ * also refuses an `EXPLAIN` and a statement it cannot read the opening of. It reads only the opening, and what gets past
+ * it runs: a write inside a `WITH`, a `set_config` in any form but the plain `select set_config(`, a second statement in
+ * one text on `pg`, or one sent without this plugin.
  */
 export const locksOnly = (trx: Transaction<DB>): Transaction<DB> => trx.withPlugin(lockHook)

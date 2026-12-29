@@ -187,9 +187,10 @@ export interface AppPersonalData<Tables = AppTables> {
      * Takes the app's row locks, in the app's own order, before the erasure changes a table. Optional, and only for an app
      * whose own change locks two or more rows a person can be named in: the erasure meets those rows in an order of its
      * own, so the two can deadlock, and Postgres aborts one (`40P01`). Lock what that change locks, in its order, and every
-     * row the erasure will write: each that any `match` column of its entry names the person in. No more strongly than the
-     * erasure does: `forNoKeyUpdate()` for `rows: 'keep'`, `forUpdate()` only for `rows: 'delete'`. A `forUpdate()` also
-     * stops every insert that references the row, a wait, and a deadlock, the app did not have before.
+     * row the erasure will write: each that any `match` column of its entry names the person in. As strongly as the erasure
+     * does: `forNoKeyUpdate()` for `rows: 'keep'`, `forUpdate()` for `rows: 'delete'`, or where an `erase` column is a key
+     * column of a unique index a foreign key could use. A `forUpdate()` also makes the inserts that reference the row wait,
+     * and those take their turn in the order too.
      *
      * Called on every run that erases the tables (the settle pass and a replay too), first thing in the one transaction
      * that erases every entry without `eraser: 'generated'`; its locks are held until that commits. Never called when

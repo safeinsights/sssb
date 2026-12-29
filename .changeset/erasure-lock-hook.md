@@ -11,7 +11,7 @@
 **What changed.** The personal-data inventory takes an optional `lock` hook, called first in the transaction that erases
 its tables (all but those with `eraser: 'generated'`). It is for an app whose own change locks two or more rows a person
 can be named in: without it, that change and an erasure can wait on each other, and Postgres aborts one, sometimes the
-person's request. Any other app can skip it. An app without the hook sees no change, and the upgrade does nothing to a
+person's request. Any other app can skip it. An app without the hook erases exactly as before, and the upgrade does nothing to a
 running deployment.
 
 **To adopt.** In `src/app-config/personal-data.ts`, take the locks your change takes, in its order:

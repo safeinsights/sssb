@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { type Kysely, sql, type Transaction } from 'kysely'
+import { type Kysely, type RawBuilder, sql, type Transaction } from 'kysely'
 import { personalData } from '@sssb/app-config/personal-data'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { EMULATED_ARNS } from '../adapters/real/contract-data-api'
@@ -26,7 +26,8 @@ import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn, runDueDe
  * waits until Postgres says both are waiting on a lock, and only then lets go. So each case fails every time, not now
  * and then, when its row lock (`family.lockRow`) or its one-statement claim goes.
  *
- * The last cases are two transactions over two rows, met in opposite orders: an app's change and a person's erasure.
+ * The erasure's cases are its `lock` hook's: an app's change and a person's erasure that want two rows in opposite orders,
+ * and a hook that moves the erasure's own transaction.
  *
  * Through the `pg` driver and through the RDS Data API driver (its emulator), each over a database of its own.
  */
@@ -405,6 +406,37 @@ async function oneIsAbortedWithoutTheHook(world: World): Promise<void> {
     expect(erasure.state).toBe('done')
 }
 
+/**
+ * A `lock` hook whose statement moves its transaction to another tenant, or to another role, in a form the guard on its
+ * statements does not catch. Asked for the request before the hook, an erasure in another tenant would match no row and
+ * still end `done`, and one in another role would erase the rows as that role.
+ */
+async function movedTransactionIsRefused(world: World, moved: RawBuilder<unknown>, why: string): Promise<void> {
+    const { db, observer, tenantId, orgId } = world
+    personSerial += 1
+    const personId = `fixture-mover-${personSerial}`
+    await observer
+        .insertInto('dockets')
+        .values({ tenant_id: tenantId, org_id: orgId, label: 'Rope', body: '', created_by_user_id: personId })
+        .execute()
+    const { policy, tables, noPersonalData, covers } = personalData
+    const erasure = await runErasure(db, {
+        tenantId,
+        orgId,
+        personId,
+        auth: directoryAuth([
+            { account: { id: personId, name: null, emails: [] }, tenantSlug: 'harbor', memberships: [] },
+        ]),
+        storage: memoryStorage(new Map()),
+        inventory: { policy, tables, noPersonalData, covers, lock: ({ trx }) => moved.execute(trx) },
+        appContext: async () => undefined,
+    })
+    expect(erasure).toMatchObject({ state: 'running', hookError: null, databaseError: expect.stringContaining(why) })
+    expect(new Set(erasure.runs)).toEqual(new Set(['failed (step-4.lock)']))
+    const named = await observer.selectFrom('dockets').select('id').where('created_by_user_id', '=', personId).execute()
+    expect(named).toHaveLength(1)
+}
+
 describe.each(['pg', 'data-api'] as const)('two workers on one row, through the %s driver', (driver) => {
     let world: World
 
@@ -433,6 +465,18 @@ describe.each(['pg', 'data-api'] as const)('two workers on one row, through the 
     test('two runs of one personal-data request: one claims it', () => personalDataRunIsClaimedOnce(world))
     test("an app's change and an erasure that want two rows in opposite orders both finish, with the lock hook", () =>
         changeAndErasureBothFinish(world))
+    test('a lock hook that moves its transaction to another tenant fails the erasure, which never ends done', () =>
+        movedTransactionIsRefused(
+            world,
+            sql`SELECT 1 AS one, set_config('app.current_tenant', gen_random_uuid()::text, true) AS moved`,
+            'moved to another tenant by the `lock` hook',
+        ))
+    test('a lock hook that moves its transaction to another role fails the erasure, which never ends done', () =>
+        movedTransactionIsRefused(
+            world,
+            sql`SELECT 1 AS one, set_config('role', 'none', true) AS moved`,
+            'the `lock` hook moved its transaction to another role',
+        ))
     test('without the lock hook, Postgres aborts one of the two for a deadlock', () =>
         oneIsAbortedWithoutTheHook(world))
 })

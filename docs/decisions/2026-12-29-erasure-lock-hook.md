@@ -20,17 +20,26 @@ called in that transaction before the first table.
   An app can still reach a port it put in `appContext`; the simulated database refuses that, and the guide warns of it.
 - **Lock only, held to it as far as costs nothing.** Its `trx` refuses a statement that opens as anything but a read
   (`locksOnly`, the check read-only tenant work already makes, a little stricter), a `RESET ROLE` and a plain
-  `set_config` among them. A read-only transaction cannot hold it, since Postgres refuses `FOR
-UPDATE` in one. A write inside a `WITH`, or a `set_config` further into a statement, gets through. Asking the
-  database after the hook would catch them, at one more call on every run, for a statement nobody writes by accident; an
-  app's SQL is trusted as its own code everywhere else too. A hook that did move the tenant could make the tables' statements match nothing,
-  never another tenant's rows, since each names its tenant.
+  `set_config` among them. A read-only transaction cannot hold it, since Postgres refuses a row lock in one. The check
+  reads only a statement's opening, so a write inside a `WITH` gets through, among other forms. Asking the database whether
+  anything was written would cost a call on every run, for a mistake the contract already names.
+- **The running request is checked after the hook, not before.** A `set_config` that got through could move the
+  transaction to another tenant, where every table's statement matches nothing. Measured with the check first: the
+  erasure ended `done` with the person's rows untouched. The check reads the request under the same policy, so after the
+  hook it finds none and the step fails, at no extra call. The same statement says which role it runs as, and any but
+  `app_user` is refused: a moved role still erased the rows, but as the server's own login. An app without the hook sends
+  the statements it sent before. What it gives up is small: a call with no running request takes the locks before it is
+  refused, and lets go of them. A hook that keeps its `trx` and sends a statement after it has returned can still get past
+  the check; that takes deliberate code.
 - **`forNoKeyUpdate()`, not `forUpdate()`, for a row the erasure keeps.** That is the lock its own `UPDATE` takes. The first
   draft said `forUpdate()`, which conflicts with the lock an insert takes on the row it references. A review found it, and it was measured on
   real Postgres: an insert of two children, and an erasure it had never made wait, deadlocked once the hook locked `FOR UPDATE`. With
-  `FOR NO KEY UPDATE` neither waited, and the app's own change still took its turn.
+  `FOR NO KEY UPDATE` neither waited, and the app's own change still took its turn. The
+  exception is a kept row whose erased column is a key column of a unique index a foreign key could use: its `UPDATE`
+  takes the stronger lock, so a hook that took the weaker one would leave it to wait again with its locks held.
 - **On every run that erases the tables,** the settle pass and a replay after a restore included, since each changes them.
-- **A step code of its own, `step-4.lock`,** so an operator can tell a hook that fails from a table that does.
+- **A step code of its own, `step-4.lock`,** so an operator can tell a hook that fails from a table that does. It
+  covers the check after the hook too, so a hook that swallowed a failed statement is recorded under it.
 - **No limit of its own on the wait.** The hook waits as the erasure's own statements do. A hook that would rather fail
   than wait uses `.noWait()`.
 - **Generated erasers stay outside.** Each runs in a transaction of its own over one table, so none waits while it holds

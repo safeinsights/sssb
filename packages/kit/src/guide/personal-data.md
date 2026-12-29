@@ -39,7 +39,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   (`PersonalDataLockContext`); any other app skips it. The erasure meets those rows in an order of its own, so the two
   can deadlock, and Postgres aborts one of them (`40P01`): the erasure, which is tried again, or the person's request,
   which is not. `lock` runs first in the transaction that erases every entry without `eraser: 'generated'`, on every
-  run, the settle pass included. Take there the locks your change takes, in its order, a parent before its children
+  run that erases them, the settle pass included. Take there the locks your change takes, in its order, a parent before its children
   where that is how it does it:
 
     ```ts
@@ -55,22 +55,25 @@ Read this before adding a table, a column that names a person, storage objects, 
             .execute(),
     ```
 
-    - Lock every row the erasure will write: each that any `match` column of the entry names the person in, an `email`
-      one by `subject.emails` (lower-case: compare `lower(column)`), and what a trigger or a cascade of the entry writes. It
-      meets a row you leave out in its own order. A row that comes to name the person after the hook has looked is not covered.
-    - Lock a row no more strongly than the erasure does: `forNoKeyUpdate()` for an entry with `rows: 'keep'`, and for a
-      parent it does not write; `forUpdate()` only for `rows: 'delete'`.
-      `forUpdate()` also stops every insert that references the row, until the erasure's transaction ends, and can deadlock with one
-      that never did before.
+    - Lock every row the erasure will write: each that any `match` column of the entry names the person in, and what a
+      trigger or a cascade of the entry writes. It meets a row you leave out in its own order. Match an `email` column by
+      `lower(column)` in `subject.emails` (lower-case), and skip that match when the list is empty. A row that comes to name
+      the person after the hook has looked is not covered.
+    - Lock a row exactly as strongly as the erasure does. That is `forNoKeyUpdate()` for an entry with `rows: 'keep'`, and
+      for a parent it does not write; `forUpdate()` for `rows: 'delete'`, and for a kept row where an `erase` column is a key
+      column of a unique index a foreign key could use (not a partial one, nor one on an expression such as `lower(email)`).
+      Too weak leaves the erasure to wait again, holding its locks. `forUpdate()` makes every insert that references the row
+      wait until the erasure's transaction ends, so where it is not needed it can deadlock with one that never did
+      before; where it is, lock in the order those inserts come in too.
     - It locks only. Its `trx` refuses a statement that opens as anything but a read, but not a write inside a `WITH`.
       `app_user` needs an UPDATE on the table (one column's is enough) to lock a row, so a table it may only delete from
       cannot be locked here. It is handed no `db`: a second `withTenant`, through a port of `context.app` say, can wait on a
       row this one locked until the server cuts it off.
-    - Let an error out. The step then fails as `step-4.lock`, nothing is changed, and it is tried again. If you catch one,
-      either the transaction is already aborted, and the first table's statement fails instead (`step-4.inventory`, which
-      says nothing of the cause), or the statement was never sent, and the erasure goes on without your locks.
+    - Let an error out. The step then fails as `step-4.lock`, nothing is changed, and it is tried again. If you catch the
+      database's, the transaction is already aborted, so the step fails the same way and only the cause is lost. If you catch the refusal of a statement that is no read, nothing was sent, and the
+      erasure goes on without your locks. A hook that moves the transaction to another tenant or role fails the step too.
     - Its locks are held until every such table is erased, and it waits for a lock as long as the erasure's own statements
-      would: the server's time limit, or 45 seconds a statement on the RDS Data API. `.noWait()` fails the step at once
+      would: the server's time limit, and on the RDS Data API at most 45 seconds a statement. `.noWait()` fails the step at once
       instead, and counts as any failure does towards the operators' notice of a stuck erasure.
     - It does not reach an entry with a generated eraser, each in a transaction of its own. The static demo never calls
       it. Only a test on real Postgres (`pnpm test:contract`) shows the deadlock, or that your order is right: the

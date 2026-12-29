@@ -1187,12 +1187,12 @@ describe('runPersonalDataRequest', () => {
         expect(await named()).toEqual([])
     })
 
-    it("records the tables' step, nothing changed, when the lock hook swallows a statement the database refused", async () => {
+    it("fails under the hook's own code, nothing changed, when it swallows a statement the database refused", async () => {
         const inventory = withPolicy(
             { holdDays: 0 },
             {
                 lock: async ({ trx }) => {
-                    // The failed statement aborts the transaction: the next one, the first table's, is refused.
+                    // The failed statement aborts the transaction: the next one, the framework's own, is refused.
                     await sql`SELECT 1 / 0`.execute(trx).catch(() => undefined)
                 },
             },
@@ -1200,7 +1200,7 @@ describe('runPersonalDataRequest', () => {
         const { request } = await operatorRequest(person, inventory)
         expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).toMatchObject({
             outcome: 'failed',
-            code: 'step-4.inventory',
+            code: 'step-4.lock',
         })
         expect(
             await db.selectFrom('dockets').select('id').where('created_by_user_id', '=', person).execute(),
