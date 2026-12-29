@@ -19,6 +19,8 @@ every gate passed. It passes under a fixed org source (`params.auth.orgSource: '
 the seed with a person in it. Otherwise set it to your operators' team. Never name a customer's team to make the check
 pass: everyone with standing there would manage everything in its tenant. Check the value
 your deployment runs with too: the operators are the members of the identity provider's organization with that slug.
-An app that wants no operator team opts out with its reason: `optOut: { 'operator-team': '<why>' }`.
+An app that wants no operator team opts out with its reason, `optOut: { 'operator-team': '<why>' }`, **and sets
+`staffOrgSlug` to a value no team's slug can be**, `'(no operator team)'` say. The opt-out alone leaves the slug live: the
+first customer's team that takes it becomes an operator team.
 
 **Now deletable.** A hand-written test that the operator team's slug is one of the seed's teams.
