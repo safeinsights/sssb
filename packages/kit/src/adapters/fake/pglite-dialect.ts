@@ -357,7 +357,9 @@ class PGliteConnection implements DatabaseConnection {
     /**
      * Whether the driver began a transaction on this connection and has sent neither a commit that was answered nor a
      * rollback. Kept here and not asked of pglite, whose `isInTransaction()` cannot say whose transaction it is: the
-     * simulated world has two dialects over one pglite (./db.ts), each with a turn of its own on it.
+     * simulated world has two dialects over one pglite (./db.ts), each with a turn of its own on it. That holds while the
+     * two never run at once, which ./db.ts sees to: everyone's waits for the seeder's to be done, a reset's included. A
+     * rollback here would end whatever transaction the one session has open.
      */
     inTransaction = false
 

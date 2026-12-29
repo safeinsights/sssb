@@ -57,6 +57,8 @@ export function toIso(value: unknown): string {
  * Submits a job: one tenant-scoped transaction persists the `jobs` row and its opening 'queued'
  * timeline entry together, THEN — only once that has committed — hands off to the execution seam
  * so the handler (fake: in-process; real: CodeBuild) can never observe a job that isn't durable yet.
+ * `payload` is a value of JSON's: an object, an array, a number. A string is taken as JSON text already, so the first
+ * attempt's handler is given that string, and a retry's, and a service caller's list, the value it holds.
  * `requestedBy` is the user id of the person submitting it, when a person is: their job's end reaches them when
  * the org has no admin or staff to tell (../server-lib/notify.ts `notifyJobTerminal`).
  * `alongside` runs in that transaction, after the job is written and before it is started: the place for the

@@ -504,7 +504,8 @@ listing that never finishes is a problem doctor names rather than a hang: it say
 tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
 Kysely...), a copy of one below the range the installed kit declares for it (the message says what moves it, a `pnpm add`
-or a catalog entry; pnpm itself only warns), pglite above its range too, while any other peer above its range is only reported, an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
+or a catalog entry; pnpm itself only warns), pglite above its range too, while any other peer above its range is only reported (but where the root declares it and
+the app does not, pnpm can give the kit a copy of its own that is in range, and that second copy fails), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
 have, and an
 `@sssb/*` package out of step with the framework's version, and it reports framework cutover rows your
