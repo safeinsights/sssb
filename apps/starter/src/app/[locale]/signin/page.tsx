@@ -67,8 +67,13 @@ export default async function SignInPage({
                 name: p.name,
                 role: membership.role,
                 tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
-                // Named where the tenant has more than one team, or two of its people could read the same.
-                teamName: teams.length > 1 ? teams.find((o) => o.slug === membership.orgSlug)?.name : undefined,
+                // Named where the tenant has more than one team, or two of its people could read the same: by the name a
+                // rename gave it, else the seed's.
+                teamName:
+                    teams.length > 1
+                        ? (membership.orgName ?? teams.find((o) => o.slug === membership.orgSlug)?.name)
+                        : undefined,
+                moreTeams: p.memberships.length - 1,
             },
         ]
     })

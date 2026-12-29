@@ -4,7 +4,13 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
-import { PeoplePicker, pickerChallenge, type PickerChallenge, type PickerVerifyResult } from './people-picker'
+import {
+    PeoplePicker,
+    pickerChallenge,
+    type PickerChallenge,
+    type PickerPerson,
+    type PickerVerifyResult,
+} from './people-picker'
 
 /** A failed sign-in clears the picked person's spinner, so they can pick again; one that navigates keeps it. */
 
@@ -13,9 +19,9 @@ afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
 })
 
-const people = [{ id: 'p1', name: 'Pat', role: 'owner', tenantName: 'Harbor' }]
+const people: PickerPerson[] = [{ id: 'p1', name: 'Pat', role: 'owner', tenantName: 'Harbor' }]
 
-async function pick(onPick: () => Promise<boolean | void>): Promise<HTMLButtonElement> {
+async function pick(onPick: () => Promise<boolean | void>, shown = people): Promise<HTMLButtonElement> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
@@ -24,7 +30,7 @@ async function pick(onPick: () => Promise<boolean | void>): Promise<HTMLButtonEl
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
                 <MantineProvider>
-                    <PeoplePicker people={people} onPick={onPick} />
+                    <PeoplePicker people={shown} onPick={onPick} />
                 </MantineProvider>
             </NextIntlClientProvider>,
         )
@@ -40,6 +46,19 @@ async function pick(onPick: () => Promise<boolean | void>): Promise<HTMLButtonEl
 const loading = (button: HTMLButtonElement) => button.hasAttribute('data-loading')
 
 describe('PeoplePicker', () => {
+    it.each([
+        [1, '+1 more team'],
+        [2, '+2 more teams'],
+    ])('says a person of %i more teams has them', async (moreTeams, said) => {
+        const button = await pick(async () => {}, [{ ...people[0]!, moreTeams }])
+        expect(button.textContent).toContain(said)
+    })
+
+    it.each([0, -1])('says nothing of other teams where %i are left', async (moreTeams) => {
+        const button = await pick(async () => {}, [{ ...people[0]!, moreTeams }])
+        expect(button.textContent).not.toContain('more team')
+    })
+
     it('clears the spinner when the sign-in is refused', async () => {
         expect(loading(await pick(() => Promise.resolve(false)))).toBe(false)
     })

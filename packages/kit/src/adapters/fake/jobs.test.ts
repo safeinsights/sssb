@@ -297,6 +297,25 @@ describe('produceJobArtifact (artifact-only, no status write)', () => {
         }
     })
 
+    test('a handler that makes no file succeeds with no resultKey (#1277)', async () => {
+        const { fakeDb } = await import('./db')
+        const { fakeJobs, produceJobArtifact, JOBS_HELD_FLAG } = await import('./jobs')
+        const { setFlag } = await import('./analytics')
+        const { submitJob } = await import('../../db/jobs')
+        const { jobHandlers } = await import('@sssb/app-config/jobs')
+        const { tenantId, orgId } = await depotIds()
+
+        setFlag(JOBS_HELD_FLAG, true)
+        const handler = vi.spyOn(jobHandlers, 'export-dockets').mockResolvedValue({})
+        try {
+            const { id } = await submitJob(fakeDb, fakeJobs, { tenantId, orgId, kind: 'export-dockets', payload: {} })
+            expect(await produceJobArtifact(tenantId, id)).toEqual({})
+        } finally {
+            handler.mockRestore()
+            setFlag(JOBS_HELD_FLAG, false)
+        }
+    })
+
     test('unknown kind returns an error string', async () => {
         const { fakeDb } = await import('./db')
         const { fakeJobs, produceJobArtifact, JOBS_HELD_FLAG } = await import('./jobs')

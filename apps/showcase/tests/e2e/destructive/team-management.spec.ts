@@ -88,6 +88,14 @@ test('an admin renames the team, and the name is put back', async ({ page }) => 
     await page.getByTestId('rename-input').fill('Frontline Desk North')
     await page.getByTestId('rename-submit').click()
     await expect(heading).toHaveText('Frontline Desk North')
+
+    // The simulated sign-in picker names the team as the rename left it, and says Dana is in more than one (#1360).
+    await page.context().clearCookies()
+    await page.goto('/en/signin')
+    await expect(page.getByTestId('person-person-admin')).toContainText('Frontline Desk North')
+    await expect(page.getByTestId('person-person-admin')).toContainText(/\+\d more team/)
+
+    await signInAs(page, 'person-admin')
     await page.getByTestId('rename-input').fill(original)
     await page.getByTestId('rename-submit').click()
     await expect(heading).toHaveText(original)
