@@ -22,7 +22,7 @@ reason to slow the others.
   statement a table, as before.
 - If they do not fit, one scan lists their keys, their place in the order and their sizes. Postgres measures each
   value as JSON, escaping included, which is what an answer holds. Naming the rows is bounded too: a listing names
-  about 13,000 and then goes on from the last.
+  about 15,800 and then goes on from the last.
 - The rows are then read by their keys, in pages filled to within a sixteenth of seven eighths of a mebibyte. A page
   is found by the primary key, never by a scan.
 
