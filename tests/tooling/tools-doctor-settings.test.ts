@@ -718,6 +718,37 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
         ])
     })
 
+    // safeinsights/sssb#1292: an install takes the commit this machine already holds the marketplace at.
+    it('adds the marketplace at the pin ahead of a first install, and once', () => {
+        const add = `claude plugin marketplace add 'safeinsights/sssb#${PIN}' --scope project`
+        const install = 'claude plugin install sssb@sssb --scope project'
+        const refused = expect.stringContaining('Where `claude plugin marketplace add` is refused')
+        const report = judge([])
+        expect(report.lines).toEqual([
+            'sssb@sssb: not installed for this workspace: run these, in order',
+            add,
+            install,
+            refused,
+        ])
+        const unrecorded = pluginReport({
+            settings: settings(),
+            installed: null,
+            root,
+            repository: 'safeinsights/sssb',
+        })
+        expect(unrecorded?.lines).toEqual([add, install, refused])
+        // Where this machine reads the marketplace from a local directory, nothing is re-pointed.
+        const local = judge([], settings(), 'safeinsights/sssb', { sssb: { source: { source: 'directory' } } })
+        expect(local.lines).toEqual([`sssb@sssb: not installed for this workspace: ${install}`])
+        // Nor where there is nothing to pin it to: no ref, a branch, another repository's marketplace.
+        for (const given of [
+            settings({ ...SOURCE, ref: undefined }),
+            settings({ ...SOURCE, ref: 'main' }),
+            settings({ ...SOURCE, repo: 'someone/fork' }),
+        ])
+            expect(judge([], given).lines).toEqual([`sssb@sssb: not installed for this workspace: ${install}`])
+    })
+
     it('compares the SHA, not a manifest’s own version number', () => {
         expect(judge([at(PIN, { version: '0.10.1' })]).status).toBe('ok')
         expect(judge([at(OLD, { version: '0.10.1' })]).status).toBe('report')

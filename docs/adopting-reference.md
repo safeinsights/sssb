@@ -341,8 +341,17 @@ These are the parts that take judgement:
   when that is not the installed kit's guide, so after an upgrade `pnpm exec sssb guide` refreshes it and the change
   reaches your diff. The app-author commands arrive as SSSB's Claude Code plugin, which `.claude/settings.json`
   enables from SSSB's marketplace pinned to the workflow's commit: `/sssb:new-slice`, `/sssb:new-entity` and the
-  rest. A commit `ref` needs Claude Code 2.1.324 or later, and enabling it does not install it: each person runs
-  `claude plugin install sssb@sssb --scope project` once per clone, after trusting the folder.
+  rest. A commit `ref` needs Claude Code 2.1.324 or later, and enabling it does not install it: each person runs, once
+  per clone and after trusting the folder:
+
+    ```sh
+    claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project
+    claude plugin install sssb@sssb --scope project
+    ```
+
+    `<commit>` is the `ref` in `.claude/settings.json`. The first command matters on a machine that already holds the
+    `sssb` marketplace: without it Claude Code installs the commit it holds, which another workspace may have set
+    (safeinsights/sssb#1292). `pnpm exec sssb doctor` prints both with the commit filled in.
 
 ### The starter's content is still wired into your UI
 

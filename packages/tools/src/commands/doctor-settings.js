@@ -21,6 +21,7 @@ import path from 'node:path'
 import { githubRepositoryOfUrl, printable, sourceRepository } from './doctor-checks.js'
 import {
     nameWord,
+    marketplaceAddCommand,
     pluginUpdateCommands,
     printsInCommand,
     REFUSED_ADD_NOTE,
@@ -563,7 +564,31 @@ function judgePlugin({ settings, installed, root, repository = null, known = nul
         .map(([key]) => key)
     if (enabled.length === 0) return null
     const names = enabled.join(', ')
-    const install = enabled.map((key) => `claude plugin install ${nameWord(key)} --scope project`)
+    // What the machine has registered only spares a comparison or a step, so one that cannot be read spares none.
+    const registered = known === null ? null : jsonOrNull(known.text)
+    /**
+     * A first install of `key`: where the settings pin its marketplace, one of SSSB's, at a commit, that commit is
+     * added first, unless this machine reads the marketplace from a local directory.
+     */
+    const installCommands = (/** @type {string} */ key) => {
+        const install = `claude plugin install ${nameWord(key)} --scope project`
+        const marketplace = key.slice(key.lastIndexOf('@') + 1)
+        const source = /** @type {any} */ (parsed)?.extraKnownMarketplaces?.[marketplace]?.source
+        const local = ['directory', 'file'].includes(registered?.[marketplace]?.source?.source)
+        const pinned =
+            !local &&
+            repository !== null &&
+            sourceRepository(source) === repository &&
+            printsInCommand(source, repository) &&
+            typeof source.ref === 'string' &&
+            COMMIT.test(source.ref)
+        return pinned ? [marketplaceAddCommand(source, source.ref), install] : [install]
+    }
+    /** The commands for each of `keys`, a marketplace added once, and what a refused `add` means. */
+    const installs = (/** @type {string[]} */ keys) => {
+        const commands = [...new Set(keys.flatMap(installCommands))]
+        return commands.length > keys.length ? [...commands, REFUSED_ADD_NOTE] : commands
+    }
     if (installed === null)
         return {
             status: 'report',
@@ -571,7 +596,7 @@ function judgePlugin({ settings, installed, root, repository = null, known = nul
                 `${what}: ${names} ${enabled.length === 1 ? 'is' : 'are'} enabled by ${settings.file} but not installed: this ` +
                 'machine has no plugin install record (reported, not failed: enabling installs nothing; ' +
                 'ignore it when nobody here uses Claude Code)',
-            lines: install,
+            lines: installs(enabled),
         }
     /** @type {any} */
     let record
@@ -590,8 +615,6 @@ function judgePlugin({ settings, installed, root, repository = null, known = nul
     const stale = []
     /** @type {string[]} */
     const unknown = []
-    // What the machine has registered only spares a comparison, so one that cannot be read spares none.
-    const registered = known === null ? null : jsonOrNull(known.text)
     for (const key of enabled) {
         // An older record keeps one entry, not a list, for a plugin: a user-level install.
         const recorded = plugins[key]
@@ -624,18 +647,19 @@ function judgePlugin({ settings, installed, root, repository = null, known = nul
         const elsewhere = entries
             .map((/** @type {any} */ entry) => entry?.projectPath)
             .filter((/** @type {unknown} */ p) => typeof p === 'string')
-        lines.push(
+        const said =
             `${key}: not installed for this workspace` +
-                (elsewhere.length > 0 ? ` (installed only for ${elsewhere.join(', ')})` : '') +
-                `: claude plugin install ${nameWord(key)} --scope project`,
-        )
+            (elsewhere.length > 0 ? ` (installed only for ${elsewhere.join(', ')})` : '')
+        const commands = installCommands(key)
+        if (commands.length === 1) lines.push(`${said}: ${commands[0]}`)
+        else lines.push(`${said}: run these, in order`, ...commands, REFUSED_ADD_NOTE)
     }
     if (missing.length > 0)
         return {
             status: 'report',
             title:
                 `${what}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} enabled by ${settings.file} but not ` +
-                'installed (reported, not failed: enabling installs nothing, so run the command once per clone, after ' +
+                'installed (reported, not failed: enabling installs nothing, so run what follows once per clone, after ' +
                 'trusting the folder; ignore it when nobody here uses Claude Code)',
             lines,
         }

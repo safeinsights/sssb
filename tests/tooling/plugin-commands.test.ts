@@ -88,3 +88,13 @@ it('leaves no page that gives the update without the add', () => {
     expect(read('docs/adopting.md')).not.toContain('claude plugin marketplace update')
     expect(flat(read('docs/adopting.md'))).toContain('`pnpm exec sssb doctor` prints the commands')
 })
+
+// safeinsights/sssb#1292: a first install takes the commit Claude Code already holds the marketplace at.
+it.each(['docs/adopting.md', 'docs/adopting-reference.md'])(
+    'gives the marketplace step ahead of the install in %s',
+    (file) => {
+        expect(flat(read(file))).toMatch(
+            /claude plugin marketplace add 'safeinsights\/sssb#<commit>' --scope project.{0,80}claude plugin install sssb@sssb/,
+        )
+    },
+)
