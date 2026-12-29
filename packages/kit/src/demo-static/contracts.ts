@@ -111,7 +111,8 @@ export interface DemoCompletedJob {
 /**
  * What `DemoWorldOptions.onJobCompleted` records and tells people with: the world's own, handed over because the callback is
  * written before `useDemoWorld` has answered. `logAudit` asks for its `by` here: a job's change is seldom the signed-in
- * person's, in the team on screen. `notifyAdminsOf` tells the job's own tenant's team of that slug, and no other's.
+ * person's, in the team on screen. `notifyAdminsOf` and `notifyMemberOf` tell the job's own tenant's team of that slug,
+ * not the one on screen (unless the call names a `tenantSlug`).
  * `enqueueWebhook` queues the event for the endpoints of the job's own team, whichever team is on screen, and does
  * nothing for a job with no team.
  */
@@ -325,6 +326,12 @@ export interface NotifyOptions {
      * Mail tab shows the link but cannot follow it, as the demo has no page at that address: it says so when pressed.
      */
     actionUrl?: string | undefined
+    /**
+     * The tenant whose team is told: a slug names one team within a tenant, and another tenant may hold it too. Absent:
+     * the tenant on screen. The world's own calls for a job's team (`onJobCompleted`) and a preset's step (the team it
+     * names) name their team's tenant for you.
+     */
+    tenantSlug?: string | undefined
 }
 
 /**
