@@ -1,5 +1,29 @@
 # @sssb/kit
 
+## 0.43.0
+
+### Minor Changes
+
+- `pnpm dev` and an e2e build refuse a DELETE with a body
+- The static demo sends a job's webhook event to the job's team, and shows deliveries on the team page
+- Queue many webhook events in one call
+- A migration's backfill may have changed no row on your deployment, and the contract tests now fail it
+- The conformance suite checks that the operator team exists
+
+### Patch Changes
+
+- The guide's nightly sweep reads one clock, and `listJobs` can leave out scheduled jobs
+- One endpoint's webhook backlog no longer holds up its tenant's other endpoints
+- The reusable workflow can split an app's browser tests over several runners
+- A long list of audit rows is recorded on the RDS Data API
+- On `pg`, a request no longer waits for ever for a database connection
+- The request-timing line leaves out a freeze, marks RSC requests and places KeyValueStore
+- The simulated sign-in names a person's team where their tenant has more than one
+- Resetting the Simulator's clock brings the schedules back
+- The guide says where tests name seed people, and the raw-db lint message covers tests
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.43.0/docs/releases/v0.43.0.md
+
 ## 0.42.0
 
 ### Minor Changes

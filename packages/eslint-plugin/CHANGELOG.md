@@ -1,5 +1,13 @@
 # @sssb/eslint-plugin
 
+## 0.43.0
+
+### Patch Changes
+
+- The guide says where tests name seed people, and the raw-db lint message covers tests
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.43.0/docs/releases/v0.43.0.md
+
 ## 0.42.0
 
 No changes in this release.

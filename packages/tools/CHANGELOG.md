@@ -1,5 +1,14 @@
 # @sssb/tools
 
+## 0.43.0
+
+### Patch Changes
+
+- The reusable workflow can split an app's browser tests over several runners
+- `sssb pin` and `sssb doctor` read a workflow's YAML, not its lines
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.43.0/docs/releases/v0.43.0.md
+
 ## 0.42.0
 
 ### Patch Changes
