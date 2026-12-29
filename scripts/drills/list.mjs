@@ -459,6 +459,22 @@ export const DRILLS = [
         fails: "a backfill that reaches no row as a deployment's owner",
     },
     {
+        id: 'migration-refusal-caught',
+        file: `${DB}/migration-row-security.ts`,
+        take: 'if (table !== undefined) first ??= { table, error }',
+        leave: '',
+        ...migrating,
+        fails: 'a refusal the migration catches and rolls back to a savepoint',
+    },
+    {
+        id: 'migration-function-filters',
+        file: `${DB}/migration-row-security.ts`,
+        take: 'if (left.length > 0) {',
+        leave: 'if (false) {',
+        ...migrating,
+        fails: 'a function whose own settings turn the policies back on',
+    },
+    {
         id: 'migration-filtered-down',
         file: `${DB}/owner-pass.ts`,
         take: 'await refuseFilteredDowns(ownerDb, registry, exceptions)',

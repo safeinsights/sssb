@@ -1,0 +1,20 @@
+# Three database faults that went unnoticed now say so
+
+2026-12-29 · `fix/db-quiet-faults` · safeinsights/sssb#1366, safeinsights/sssb#1301, safeinsights/sssb#1309
+
+## A migration that catches the refusal itself fails the owner pass (safeinsights/sssb#1366)
+
+The owner pass judged what a migration threw, so one that caught Postgres's refusal and rolled back to a savepoint passed.
+
+- **The refusal is read off the connection.** `packages/kit/src/db/migration-row-security.ts` replaces the connection's
+  `executeQuery` while a migration runs, as Kysely's own driver does to log a query. Kysely's `log` is an option of an
+  instance the pass is handed already made, and a plugin sees results, never errors.
+- **A caught refusal always fails.** No migration is known that may try a filtered statement and carry on. One that must
+  is named in `rlsMigrationExceptions`, as before.
+- **A function that turns `row_security` on in its own settings fails the migration that leaves it,** in this check and not
+  in the RLS coverage check, which reads settings for `role`. The coverage check knows functions and not migrations, so
+  it could not honour `rlsMigrationExceptions`; and the setting is a fault only of the owner pass, being on anyway in a
+  deployment. Each migration answers for the functions it adds, so one named exception does not fail the next migration.
+  A function that turns the setting off passes: its body refuses, here and on a deployment.
+- **Still not seen:** a refusal plpgsql's `EXCEPTION` catches, which never leaves the server, and a migration that turns
+  the setting on and off again, or makes such a function, calls it and drops it. The check is for mistakes.

@@ -223,6 +223,48 @@ describe('the owner pass refuses', () => {
         expectRefused(await passWith({ '1901_void': { up: async () => {}, down } }), 'filters on "dockets"')
     })
 
+    /** An `UPDATE` the policies filter, whose refusal the migration catches, back to a savepoint of its own. */
+    const swallows = async (db: Db) => {
+        await sql`SAVEPOINT mine`.execute(db)
+        await sql`UPDATE dockets SET label = label`.execute(db).catch(() => sql`ROLLBACK TO SAVEPOINT mine`.execute(db))
+    }
+
+    // Both transports: the refusal is read off the connection, and each driver has its own.
+    test.for(['pg', 'data-api'] as const)(
+        'a refusal the migration catches and rolls back to a savepoint, through %s',
+        async (through) => {
+            expectRefused(
+                await passWith({ '1901_swallows': { up: swallows } }, {}, through),
+                'migration 1901_swallows (its up) runs a statement that row-level security filters on "dockets"',
+            )
+            expectRefused(
+                await passWith({ '1901_swallows': { up: async () => {}, down: swallows } }, {}, through),
+                'migration 1901_swallows (its down) runs a statement that row-level security filters on "dockets"',
+            )
+        },
+    )
+
+    test('a refusal the migration catches with no savepoint, by its table and not by what Postgres says next', async () => {
+        const up = async (db: Db) => {
+            await sql`UPDATE dockets SET label = label`.execute(db).catch(() => undefined)
+            await sql`SELECT 1`.execute(db)
+        }
+        expectRefused(await passWith({ '1901_carries_on': { up } }), 'filters on "dockets"')
+    })
+
+    /** A function that runs with the policies applied whatever the migration's setting, called once. */
+    const shields = async (db: Db) => {
+        await sql`CREATE FUNCTION relabel() RETURNS void LANGUAGE sql SET row_security = 'yes'
+            AS 'UPDATE public.dockets SET label = label'`.execute(db)
+        await sql`SELECT relabel()`.execute(db)
+    }
+
+    test('a function whose own settings turn the policies back on, by its signature', async () => {
+        const outcome = await passWith({ '1901_shields': { up: shields } })
+        expectRefused(outcome, 'migration 1901_shields (its up) leaves relabel() with row_security on')
+        expect((outcome as Error).message).toContain('rlsMigrationExceptions')
+    })
+
     test('a foreign key added between tables with FORCE, until it is lifted on both', async () => {
         const up = async (db: Db) => {
             await addKey(db)
@@ -310,12 +352,39 @@ const right: Record<string, Migration> = {
             await sql`DELETE FROM dockets`.execute(db)
         },
     },
+    '1906_shielded': {
+        async up(db) {
+            await sql`CREATE FUNCTION count_dockets() RETURNS bigint LANGUAGE sql SET row_security = on
+                AS 'SELECT count(*) FROM public.dockets'`.execute(db)
+            await sql`REVOKE EXECUTE ON FUNCTION count_dockets() FROM PUBLIC`.execute(db)
+        },
+    },
+    // Judged by what it adds: not by the function the named one above left. Its own refuses, as the migration does.
+    '1907_loud': {
+        async up(db) {
+            await sql`CREATE FUNCTION first_docket() RETURNS uuid LANGUAGE sql SET row_security = off SET search_path = ''
+                AS 'SELECT id FROM public.dockets LIMIT 1'`.execute(db)
+            await sql`REVOKE EXECUTE ON FUNCTION first_docket() FROM PUBLIC`.execute(db)
+        },
+    },
+    // An error of another kind is the migration's to catch.
+    '1908_probes': {
+        async up(db) {
+            await sql`SAVEPOINT mine`.execute(db)
+            await sql`SELECT * FROM never_made`.execute(db).catch(() => sql`ROLLBACK TO SAVEPOINT mine`.execute(db))
+        },
+    },
 }
-const named = { rlsMigrationExceptions: { '1904_one_tenant': 'sets the tenant it changes' } }
+const named = {
+    rlsMigrationExceptions: {
+        '1904_one_tenant': 'sets the tenant it changes',
+        '1906_shielded': 'counts nothing until a tenant is set',
+    },
+}
 
 describe('the owner pass lets by', () => {
     test.for(['pg', 'data-api'] as const)(
-        "a lifted FORCE, a loop over the tenants, a function's body and a named migration, through %s",
+        "a lifted FORCE, a loop over the tenants, a function's body, an error of another kind and named migrations, through %s",
         async (through) => {
             const warned = vi.spyOn(console, 'warn')
             onTestFinished(() => warned.mockRestore())
