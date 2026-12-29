@@ -25,4 +25,4 @@ return <time dateTime={row.at}>{show(row.at, 'dateTime')}</time>
 ```
 
 **Now deletable.** `formatInstant(at, { …, timeZone: useDisplayTimeZone() ?? 'UTC' })`, and a flag that waits for the page
-to mount before it shows a time.
+to mount before it shows a time. The first showed UTC for good; the hook goes on to the reader's own zone.

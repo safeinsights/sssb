@@ -13,8 +13,9 @@
 then makes anyone one, and the `operator-team` check passes with no opt-out. A slug works as it did.
 
 No code of yours stops compiling. SSSB reads the value and hands it back nowhere, so `staffOrgSlug` keeps the type your own
-module gives it. If you set it to `null`, code of yours that needs a string there stops compiling, and that is where to
-look. In a generated app that is one test, `src/app/api/personal-data/personal-data-routes.test.ts`, which now holds
+module gives it. If you set it to `null`, look at every place your code compares it: `null` equals a column or a field
+that is `null`, so `team.slug === staffOrgSlug` is then true for a row with no slug, which in a rule of your own could
+grant what it should not, and it compiles. Code that needs a string there stops compiling. In a generated app that is one test, `src/app/api/personal-data/personal-data-routes.test.ts`, which now holds
 either way: copy SSSB's version.
 
 **To adopt.** Only if your app has no operators:

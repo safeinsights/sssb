@@ -11,7 +11,8 @@ the slug alone, so the first customer's team to take it became an operator team.
   published subpath: an app compares its own constant with a team's slug, a string, which `null` never equals.
 - **An empty slug is refused, not read as "none".** A session in no team names its team `''`. Such a session has the role
   `none`, which wields nothing, so an empty slug made nobody an operator; but nobody who writes one can have meant it.
-  It throws where the auth port is built, so a deployment does not boot, and the conformance check fails. It throws under a fixed
+  It throws where the auth port is built, which a real-mode `next build` does, so the app does not build for a deployment, and the
+  conformance check fails. It throws under a fixed
   org source too, where the slug decides nothing, so that there is one rule. The value is read on each call and not as the
   module loads: an app's seam may import a kit module that reaches this one, and would then find its own constant unset.
 - **The check needs no opt-out for this.** The opt-out still works, and so does a slug no team can have, which 0.43.0's

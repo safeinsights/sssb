@@ -15,4 +15,8 @@ Each is now stored as it was submitted, on every database transport, and so is i
 objects were never affected. A job already stored with `{}` keeps it. A payload that is a string is still taken as JSON
 text: the first attempt's handler gets the string, and a retry's gets the value in it.
 
-**Now deletable.** An object wrapped around a list only so that a job would take it as its payload.
+While servers of 0.43.0 still run beside this release, or after a rollback to it, one that picks up an array stored by this
+release, of a kind that retries, cannot record that job's failure, and it stays `running`.
+
+**Now deletable.** An object wrapped around a list only so that a job would take it as its payload: once every server runs
+this release, and with a handler that takes both shapes until no job with the old one is waiting or due a retry.

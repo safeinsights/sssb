@@ -14,7 +14,8 @@ stops waiting, and Postgres carries on. When the answer to a `begin` was the lat
 and Postgres then opened a transaction nobody would commit, so the next write on it could report success and be lost. When
 it was a `commit`'s, a change was reported as failed and kept.
 
-**To adopt.** Before you upgrade, look at the `DATABASE_URL` of each deployment on `pg`. The one `SssbApp` writes has no
+**To adopt.** Before you upgrade, look at the `DATABASE_URL` of each deployment on `pg`, its server's and, under the
+`codebuild` jobs runner, its job build's, which is refused too. The one `SssbApp` writes has no
 `query_timeout`, so only a URL you wrote yourself can. For a server on Lambda, this prints the parameter if it is there, and
 never the password:
 
@@ -24,6 +25,7 @@ aws lambda get-function-configuration --function-name <server function> \
 ```
 
 If it prints one, take the parameter out, or put `statement_timeout` in its place, in milliseconds
-(`?statement_timeout=30000`): Postgres itself then ends a statement that runs longer. `query_timeout=0` is refused too; an
+(`?statement_timeout=30000`): Postgres itself then ends a statement that runs longer. `pg` sends it as it connects, which a pooler in between may refuse:
+there, set it on the login instead (`ALTER ROLE … SET statement_timeout`). `query_timeout=0` is refused too; an
 empty `query_timeout=`, which `pg` ignores, is not. A deployment on the RDS Data API has no `DATABASE_URL`, and nothing
 to do.
