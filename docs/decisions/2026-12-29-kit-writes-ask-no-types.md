@@ -58,12 +58,14 @@ A cast to another type than the column's may convert a value and say nothing: `d
   instant to the microsecond, JSON holding a JSON-looking string, text that looks like SQL.
 - **An absent job payload is left out of the insert**, never cast: a cast makes it a NULL, where the column has a default.
 
-## An audit batch of over 150 rows is not cast
+## An audit batch of over 140 rows is not cast
 
-A statement holds at most 65,536 characters on the Data API. 200 audit rows are 57,458 of them, and 77,058 cast; 150 cast
-are 57,558. So a lot of up to 150 rows is cast, and a larger one is sent as before, 200 rows to a statement. Refused:
-lots of 150 for all, which would cost a list of 1,000 two more calls every time to save one describe now and then. A
-lot of webhook deliveries stays at 250 rows, 59,504 characters cast.
+A statement holds at most 65,536 characters on the Data API. How many an audit row takes depends on what is bound: a time
+from a port that has a clock, as the simulated one has, is longer than the database's own. At their longest, 200 rows are
+62,658 characters uncast, 140 are 61,358 cast, and 150 are 65,808 cast. So a lot of up to 140 rows is cast, and a larger
+one is sent as before, 200 rows to a statement. Refused: lots of 140 for all, which would cost a list of 1,000 three more
+calls every time to save one describe now and then. A lot of webhook deliveries stays at 250 rows, 59,504 characters
+cast.
 
 ## The reads (safeinsights/sssb#1291)
 

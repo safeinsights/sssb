@@ -466,17 +466,28 @@ describe('what a long list costs (safeinsights/sssb#1350)', () => {
         expect(one).toEqual(cost(4, 1, { begin: 1, scope: 1, commit: 1, work: 1 }))
         expect(await warm(100)).toEqual(one)
         expect(await warm(1_000)).toEqual(cost(8, 1, { begin: 1, scope: 1, commit: 1, work: 5 }))
-        // Up to 150 rows are cast, which a new server asks nothing about; more would be too long a statement cast.
+        // Up to 140 rows are cast, which a new server asks nothing about; more would be too long a statement cast.
         const cold = async (count: number) => (await dataApi.measure(record(count), { cold: true })).cost
-        expect(await cold(150)).toEqual(one)
-        expect(await cold(151)).toEqual(cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 1, describe: 2 }))
+        expect(await cold(140)).toEqual(one)
+        expect(await cold(141)).toEqual(cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 1, describe: 2 }))
         const recorded = await db
             .getDb()
             .selectFrom('audit_events')
             .select((eb) => eb.fn.countAll<string>().as('n'))
             .where('actor_user_id', '=', actor)
             .executeTakeFirstOrThrow()
-        expect(Number(recorded.n)).toBe(2 * 1_101 + 150 + 151)
+        expect(Number(recorded.n)).toBe(2 * 1_101 + 140 + 141)
+    })
+
+    test.each([140, 200])('%i audit rows fit a statement at their longest', async (count) => {
+        // The time bound, as under a world clock, and the detail a bound NULL: each is more text than what it stands for.
+        const clocked = { ...db, now: () => new Date() }
+        const bare = { orgId: team.orgId, actorUserId: 'user_ana', action: 'docket.filed', subjectType: 'Docket' }
+        const rows = Array.from({ length: count }, () => bare as never)
+        const { cost: made } = await dataApi.measure(() =>
+            db.withTenant(team.tenantId, (trx) => recordAuditEventsIn(clocked, trx, rows)),
+        )
+        expect(made.byKind.work).toBe(1)
     })
 
     test('a restore that undid a thousand erasures in a tenant can have its replay started', async () => {

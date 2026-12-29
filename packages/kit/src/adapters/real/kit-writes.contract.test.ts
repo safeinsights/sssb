@@ -285,6 +285,8 @@ describe('the casts of the kit’s writes', () => {
 
     const hash = () => createHash('sha256').update(randomUUID()).digest('hex')
     const soon = () => new Date(Date.now() + 120_000)
+    /** The port with a world clock, whose instant a write then binds where it would have asked the database's. */
+    const clocked = (db: DbPort): DbPort => ({ ...db, now: () => new Date() })
     /** Each write, after what it needs, which is not judged. */
     const WRITES: Record<string, (world: World) => Promise<() => Promise<unknown>>> = {
         'an audit row': async ({ db, tenantId, orgId }) => {
@@ -293,8 +295,7 @@ describe('the casts of the kit’s writes', () => {
         },
         'audit rows at the world clock': async ({ db, tenantId, orgId }) => {
             const event = { orgId, ...ACTOR, action: 'docket.filed', subjectType: 'Docket' } as never
-            const simulated = { ...db, now: () => new Date() }
-            return () => db.withTenant(tenantId, (trx) => recordAuditEventsIn(simulated, trx, [event, event]))
+            return () => db.withTenant(tenantId, (trx) => recordAuditEventsIn(clocked(db), trx, [event, event]))
         },
         'a job, its moves and its retry':
             async ({ db, tenantId, orgId }) =>
@@ -332,17 +333,21 @@ describe('the casts of the kit’s writes', () => {
             }
         },
         'a refused token, for a reason that is capped and one that is not': async ({ db, tenantId, orgId }) => {
-            const refused = (reason: 'revoked' | 'standing') =>
-                recordFailedSignIn(db, { tenantId, orgId, userId: 'user_ana', credentialId: hash(), reason }, soon())
+            const refused = (reason: 'revoked' | 'standing', on = db) =>
+                recordFailedSignIn(on, { tenantId, orgId, userId: 'user_ana', credentialId: hash(), reason }, soon())
             return async () => {
                 expect([await refused('revoked'), await refused('standing')]).toEqual(['written', 'written'])
+                expect(await refused('revoked', clocked(db))).toBe('written')
             }
         },
         'a first sighting':
             async ({ db, tenantId, orgId }) =>
             async () => {
                 const who = { tenantId, orgId, userId: `user_${randomUUID()}` }
-                expect(await recordSessionSignIn(db, { ...who, session: hash().slice(0, 16) }, soon())).toBe('written')
+                for (const on of [db, clocked(db)]) {
+                    const session = hash().slice(0, 16)
+                    expect(await recordSessionSignIn(on, { ...who, session }, soon())).toBe('written')
+                }
                 const sighting = { ...who, providerOrgId: null, name: null, email: null }
                 expect(await recordSighting(db, sighting, soon())).toBe(true)
             },

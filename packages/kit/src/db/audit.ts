@@ -397,10 +397,10 @@ const AUDIT_ROWS_PER_INSERT = 200
 
 /**
  * The most rows whose values are cast (./typed-value.ts), which spares a new server the call that asks for their types: a
- * cast row is about 385 characters, so {@link AUDIT_ROWS_PER_INSERT} of them would be over the same limit. A larger lot
- * goes uncast, and is asked about once: smaller lots would cost a long list more calls than that one, every time.
+ * cast row is at most about 440 characters, so {@link AUDIT_ROWS_PER_INSERT} of them would be over the same limit. A
+ * larger lot goes uncast, and is asked about once: smaller lots would cost a long list more calls than that, every time.
  */
-const AUDIT_ROWS_CAST = 150
+const AUDIT_ROWS_CAST = 140
 
 /**
  * Records an audit event in a transaction of its own: for a change that was NOT made in this database (a provider

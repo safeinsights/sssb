@@ -134,7 +134,7 @@ rows from the cursor on. An empty page carries no total, so the snippet says it 
 - Each number of rows is a statement of its own, so each is described on its own.
 - Many audit rows are one call too, one for each 200: `recordAuditEventsIn` (`@sssb/kit/db/audit`). Each event still
   gets its row.
-- SSSB's own audit rows (up to 150 in one list), webhook events, notices and job submissions cast their values, so a new
+- SSSB's own audit rows (up to 140 in one list), webhook events, notices and job submissions cast their values, so a new
   server asks nothing about them: a change of yours pays for the types of its own statements alone.
 - Many webhook events are three, as one event is: `enqueueWebhookEventsIn` (`@sssb/kit/db/webhooks`), with one more for
   each further 250 deliveries, 3 MiB of payloads or 1,000 teams.
