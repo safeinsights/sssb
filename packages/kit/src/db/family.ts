@@ -175,8 +175,6 @@ export interface DbFamily {
     keyAfter(column: string, type: ExactKeyType, key: string): RawBuilder<SqlBool>
     /** A group's `value`s as one array, in the order of the column `orderBy`. */
     gathered(value: Expression<unknown>, orderBy: string): RawBuilder<string[]>
-    /** The last of a group's `value`s, in the order of the column `orderBy`. */
-    lastOf(value: Expression<unknown>, orderBy: string): RawBuilder<string>
     /** The version of `table`'s row, which every change to the row makes a new one: its `xmin`, in Postgres. */
     rowVersion(table: string): RawBuilder<string>
     /** The name of `value`'s type. */
@@ -415,7 +413,6 @@ const postgresFamily: DbFamily = {
     keyAmong,
     keyAfter: (column, type, key) => sql<SqlBool>`${sql.ref(column)} > ${key}::text::${keyType(type)}`,
     gathered: (value, orderBy) => sql<string[]>`array_agg(${value} ORDER BY ${sql.ref(orderBy)})`,
-    lastOf: (value, orderBy) => sql<string>`(array_agg(${value} ORDER BY ${sql.ref(orderBy)} DESC))[1]`,
     rowVersion: (table) => sql<string>`${sql.ref(`${table}.xmin`)}::text`,
     typeName: (value) => sql<string>`pg_typeof(${value})::text`,
     baseType: async (trx, type) => {

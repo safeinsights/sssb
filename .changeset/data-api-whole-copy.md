@@ -19,8 +19,9 @@ rows, 200 mails and 5,000 rows of an app's table over an emulator of the Data AP
 rows read over `pg`.
 
 - **Your own tables** are read so where their primary key is `id` alone, of a type such as `uuid`, `bigint` or `text`, as
-  the generated app's is. Any other is still read in one statement: past 1 MiB on the Data API no copy is made. What your
-  `export` hook reads is yours to page.
+  the generated app's is, where `app_user` may read the whole table, and where the entry exports at most 150 columns. Any
+  other is still read in one statement: past 1 MiB on the Data API no copy is made. What your `export` hook reads is yours
+  to page.
 - **The server's log** says which table a failed run was reading, or before which it ran out of time, and what the last
   failure was when an export is given up on.
 - **A single value** over about 900 KB that is not text, JSON or bytes, an array say, is in the copy as the text Postgres

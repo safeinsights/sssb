@@ -148,7 +148,7 @@ export interface PersonalDataRunDeps {
     /**
      * How long, in milliseconds, an export's run may take to make the copy, counted from the end of its replay of its
      * tenant's erasure log (from the run's start where it replays none): 10 seconds unless given, and never past
-     * `exportDeadline`. Checked after the sections are read, after the export hook returns, and before the
+     * `exportDeadline`. Checked before each statement that reads a section, after the export hook returns, and before the
      * copy is stored; past it the run stores nothing and fails (`export.timeout`), retried after a backoff, until the
      * export's attempts run out.
      */
@@ -2518,8 +2518,8 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  *    (`personal-data.export-expired`); else (and when that last check throws) the person is told
  *    (`personal-data.export-ready`), best-effort.
  * The run stops as a failed attempt (`export.timeout`, backed off), storing nothing, once it has taken longer than its
- * budget, `exportBudgetMs` or what is left until `exportDeadline` if less (checked after the sections are read, after
- * the hook returns, and before the put). With less than its `exportMinBudgetMs` (a second unless given) left until
+ * budget, `exportBudgetMs` or what is left until `exportDeadline` if less (checked before each statement that reads a
+ * section, after the hook returns, and before the put). With less than its `exportMinBudgetMs` (a second unless given) left until
  * `exportDeadline` it does not start: nothing claimed, no attempt spent, the export still due (`export.deadline`).
  *
  * A step that throws leaves the export where it was, `last_error` the step's code, backed off; a copy it had put is

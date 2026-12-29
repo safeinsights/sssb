@@ -331,6 +331,41 @@ describe('what a copy costs', () => {
     }, 60_000)
 })
 
+describe('rows of every size, mixed, under a small limit', () => {
+    // The limit is the port's to say, so a small one shows in kilobytes what a mebibyte would in hundreds of megabytes: a
+    // row many times larger than an answer, first, last and between, and listings that are cut and go on.
+    test.each([8, 16, 64])(
+        'of %i KB are all read, each once and unchanged, in answers within it',
+        async (kilobytes) => {
+            const limit = kilobytes * 1024
+            const sizes = Array.from(
+                { length: 200 },
+                (_, i) => [0, 40, 300, 900, 4_000, 15_000, 70_000, 400_000][(i * 7 + (i >> 3)) % 8]!,
+            )
+            await run(sql`INSERT INTO dockets (id, tenant_id, org_id, label, body, created_by_user_id)
+            SELECT md5(n::text)::uuid, ${harbor}::uuid, ${depot}::uuid, 'docket ' || n, left(repeat('é"' || n || chr(10), size), size), ${ME}
+            FROM unnest(${sizes}::int[]) WITH ORDINALITY AS sized(size, n)`)
+            const small = { ...db, maxAnswerBytes: limit }
+            const [read, whole] = [await dockets(small), await theirDockets()]
+            expect(read.length).toBe(sizes.length)
+            // Compared by their text, so that a failure says which and not a hundred megabytes of them.
+            expect(
+                read.filter((row, n) => JSON.stringify(row) !== JSON.stringify(whole[n])).map((row) => row['id']),
+            ).toEqual([])
+            for (const { sql: text, answer } of sent) {
+                if (/"dockets"/.test(text)) expect(answer, text.slice(0, 60)).toBeLessThanOrEqual(limit)
+            }
+        },
+        60_000,
+    )
+
+    test('and one row alone, many times the limit, is not taken for the end', async () => {
+        await docket(sql`repeat('1', 3000000)`)
+        const rows = await dockets({ ...db, maxAnswerBytes: 8 * 1024 })
+        expect(rows.map((row) => (row['body'] as string).length)).toEqual([3_000_000])
+    }, 60_000)
+})
+
 describe('a person with a great many medium rows', () => {
     test('has them listed in answers that fit: 5,000 of 60 KB', async () => {
         // Kept small on disk by what they repeat; an answer holds each at its full size.

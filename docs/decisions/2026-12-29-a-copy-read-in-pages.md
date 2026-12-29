@@ -22,9 +22,10 @@ reason to slow the others.
   statement a table, as before.
 - If they do not fit, one scan lists their keys, their place in the order and their sizes. Postgres measures each
   value as JSON, escaping included, which is what an answer holds. Naming the rows is bounded too: a listing names
-  about 15,800 and then goes on from the last.
-- The rows are then read by their keys, in pages filled to within a sixteenth of seven eighths of a mebibyte. A page
-  is found by the primary key, never by a scan.
+  about 15,000 small rows, or 2,500 of 60 KB, and then goes on from the last. It always names at least one, so a
+  listing that names none means that there are none.
+- The rows are then read by their keys, in pages of at most seven eighths of a mebibyte, filled to within a sixteenth
+  of that where the rows are small.
 
 The order is the query's own, worked out in the database, so its collation and microseconds hold.
 
@@ -35,8 +36,8 @@ what has been committed by then. Now two pages of one table do too. What holds, 
 
 - No row is in the copy twice, and every row that was there throughout is in it.
 - Each row is one version of itself. Every statement that reads part of a large row asks for the version the first one
-  saw (`xmin`, which each change makes a new one), and the row is read again from the start if it has another, up to
-  five times. Then the run fails.
+  saw (`xmin`, which each change makes a new one), and the row is read again from the start if it has another. After
+  the fifth reading the run fails.
 - An erasure of the person still wins. Pages after it find nothing, and the run checks for one that is running or
   settling before it reads, after it stores the copy and after it is done, as it did.
 
@@ -57,22 +58,21 @@ Rejected: leaving the column out with a line in the copy. A complete copy cost l
 
 So is one whose `id` is of a type that JavaScript does not hold exactly (a `timestamptz` loses its microseconds), one
 the app's role may read by some columns alone, and an entry that exports more than 150 columns, whose statements could
-pass 65,536 characters. Past 1 MiB on the Data API the copy then fails, and the log names the table. The guide says
-so. Paging by `ctid`, the row's place, is not safe at READ COMMITTED: an update moves a row, so it could be read twice
-or missed.
+pass 65,536 characters. Past 1 MiB on the Data API the copy then fails, and the log names the table. Paging by `ctid`,
+the row's place, is not safe at READ COMMITTED: an update moves a row, so it could be read twice or missed.
 
 ## Time
 
-Over the emulator, a copy of 20,000 audit rows, 200 mails of 30 KB and 5,000 rows of an app's table takes 71
-statements and two transactions on a server that has just started, 75 calls: 3.8 seconds at an assumed 50 ms, of the
+Over the emulator, a copy of 20,000 audit rows, 200 mails of 30 KB and 5,000 rows of an app's table takes about 72
+statements and two transactions on a server that has just started, 76 calls: 3.8 seconds at an assumed 50 ms, of the
 10 a run may take. 22 of them ask for the statements' types, which a warm server does not. A row of a megabyte takes
-about three statements. 100,000 audit rows among a million took 59 statements and 4.3 seconds of the emulator's own
-time.
+three or four statements. 100,000 audit rows among a million took about 60 statements and 4.3 seconds of the
+emulator's own time.
 
-The time is now checked before each statement, so a run stops between two and not past them all. A copy that needs
-more is not made: each run starts again, five in all, and the export then ends `blocked`. The person's profile says
-their copy could not be made, and they can ask again. No setting gives a run more time (safeinsights/sssb#1387), and
-nothing keeps a half-made copy between runs.
+The time is now checked before each statement that reads rows, so a run stops between two and not past them all. A
+copy that needs more is not made: each run starts again, five in all, and the export then ends `blocked`. The person's
+profile says their copy could not be made, and they can ask again. No setting gives a run more time
+(safeinsights/sssb#1387), and nothing keeps a half-made copy between runs.
 
 ## Left as it was
 

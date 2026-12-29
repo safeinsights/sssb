@@ -288,10 +288,10 @@ export interface InventoryExport {
  * THE INVENTORY'S READER for a person's copy of their data: for each entry, its `export.columns` of every row of its
  * table that names the person, matched as the executor matches (an `id` column equal to their id, an `email` column equal
  * to one of their addresses ignoring case), in the inventory's order. Read as `app_user` in ONE `withTenant`, each
- * statement filtering `tenant_id` explicitly as the executor's do. Each table is one statement, but where an answer has a
- * limit (`DbPort.maxAnswerBytes`) one whose primary key is `id` alone is read however much there is
- * (./rows-in-pages.ts). Any other table fails past the limit, and the copy with it. `reading` is told before each
- * statement, with the table.
+ * statement filtering `tenant_id` explicitly as the executor's do. Each table is one statement. Where an answer has a
+ * limit (`DbPort.maxAnswerBytes`), one that `family.exactKeys` can name the rows of, and whose entry exports no more
+ * columns than ./rows-in-pages.ts reads in parts, is read however much there is; any other fails past the limit, and the
+ * copy with it. `reading` is told the table before each statement that reads its rows.
  *
  * It refuses, before it reads, an entry the executor would refuse (`personEraserSpecProblems`), one with no `export`, a
  * section that is not a name (`EXPORT_SECTION`), and an export column that is not a plain identifier, or none.

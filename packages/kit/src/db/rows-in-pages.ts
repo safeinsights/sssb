@@ -12,9 +12,9 @@ import { type ExactKeyType, family } from './family'
  *
  * WHAT IS READ THEN, in one transaction at READ COMMITTED, where each statement sees what has been committed by then: a
  * row is listed once, so none is read twice, and every row that is the query's throughout is read. Each row is one
- * version of itself: each statement that reads part of a large one asks for the version the first saw, and the row is read
- * again from the start when it has another. A row that is no longer the query's when its page is read is left out, and one written after the listing
- * may be. Two pages may see two moments, as two tables' reads always did.
+ * version of itself: each statement that reads part of a large one asks for the version the first saw, and the row is
+ * read again from the start when it has another. A row that is no longer the query's when its page is read is left out,
+ * and one written after the listing may be. Two pages may see two moments, as two tables' reads always did.
  */
 
 // The rows are read by columns named at run time (an app's inventory), over an untyped view of the transaction.
@@ -43,7 +43,7 @@ export interface WholeRead {
     orderBy: readonly string[]
 }
 
-/** Told before each statement of a read, with the read's name: to say where a copy stopped, or to stop it by throwing. */
+/** Told before each statement that reads rows, with the read's name: to say where a copy stopped, or to stop it by throwing. */
 export type Reading = (name: string) => void
 
 /**
@@ -61,7 +61,10 @@ const CHUNK_BYTES = 300
 /** How often a row that keeps changing while it is read in pieces is started again. */
 const LARGE_ROW_TRIES = 5
 
-/** Every row of `read`, in its order, in answers of at most `maxAnswerBytes`. */
+/**
+ * Every row of `read`, in its order, in answers of at most `maxAnswerBytes`: but in one, whatever its size, where the read
+ * has no key or more than `MOST_COLUMNS` columns.
+ */
 export async function readEveryRow(
     read: WholeRead,
     maxAnswerBytes: number | undefined,
@@ -114,8 +117,9 @@ export async function readEveryRow(
             bytes += Number(chunk['bytes'])
         }
         await readPage(page)
+        // An answer with no chunk names none because there are none (`listed`), never because one would not fit.
         if (count === Number(chunks[0]?.['ahead'] ?? 0)) break
-        after = String(chunks.at(-1)!['last'])
+        after = (chunks.at(-1)!['keys'] as string[]).at(-1)!
     }
     // Two listings may give one place to two rows, where rows came or went between them: they then stay as listed.
     return found.sort((a, b) => a.place - b.place).map(({ row }) => row)
@@ -129,7 +133,7 @@ const short = (columns: readonly string[]): string[] => columns.map((_, n) => `c
 const fromShort = (columns: readonly string[], row: Row): Row =>
     Object.fromEntries(columns.map((column, n) => [column, row[`c${n}`]]))
 
-/** The query's rows, their columns by short names, each with its key, its place in the order and the bytes it takes in an answer. */
+/** The query's rows, their columns by short names, each with its key, its place in the order and its bytes in an answer. */
 function sized({ trx, query, columns, orderBy }: WholeRead, key: NonNullable<WholeRead['key']>): Rows {
     const fixed = VALUE_BYTES * (columns.length + 3) + 80
     const placed = query().select((eb) => [
@@ -177,10 +181,10 @@ function allThatFit(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: n
 }
 
 /**
- * The rows after the key `after`, in the key's order, as many as one answer can name, in chunks: each with the text of
- * its rows' `keys`, their `places` in the read's order, the `bytes` they take and its `last` key, and with how many rows
- * are `ahead` in all. A chunk of small rows takes about a `CHUNKS`th of `fits` bytes; a row that would not fit beside
- * one is `large`, a chunk by itself. One scan, whatever it finds: the rows are gathered before anything orders or cuts them.
+ * The rows after the key `after`, in the key's order, as many as one answer can name but always the first, in chunks: each
+ * with the text of its rows' `keys`, their `places` in the read's order and the `bytes` they take, and with how many rows
+ * are `ahead` in all. A chunk of small rows takes about a `CHUNKS`th of `fits` bytes; a row that would not fit beside one
+ * is `large`, a chunk by itself. One scan, whatever it finds: the rows are gathered before anything orders or cuts them.
  */
 function listed(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: number, after: string | null): Rows {
     const chunk = Math.floor(fits / CHUNKS)
@@ -200,6 +204,10 @@ function listed(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: numbe
                     .selectAll()
                     .select((eb) => [
                         eb.fn.countAll().over().as('ahead'),
+                        eb.fn
+                            .agg('row_number')
+                            .over((o) => o.orderBy('sssb_key'))
+                            .as('nth'),
                         // What naming it takes: its key, its place, and its share of what wraps a chunk, or all of it.
                         eb.fn
                             .sum(
@@ -207,9 +215,12 @@ function listed(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: numbe
                                     family.jsonBytes(eb.ref('sssb_key')),
                                     '+',
                                     eb(
-                                        eb.fn<number>('div', [
-                                            eb.ref('sssb_bytes'),
-                                            eb.lit(Math.floor(chunk / CHUNK_BYTES)),
+                                        eb.fn<number>('least', [
+                                            eb.fn<number>('div', [
+                                                eb.ref('sssb_bytes'),
+                                                eb.lit(Math.floor(chunk / CHUNK_BYTES)),
+                                            ]),
+                                            eb.lit(CHUNK_BYTES),
                                         ]),
                                         '+',
                                         eb.lit(NAME_BYTES),
@@ -239,13 +250,13 @@ function listed(read: WholeRead, key: NonNullable<WholeRead['key']>, fits: numbe
                             .end()
                             .as('chunk'),
                     )
-                    .where((eb) => eb('named', '<=', eb.lit(fits))),
+                    // The first whatever it takes to name: an answer that names none says that there are none.
+                    .where((eb) => eb.or([eb('named', '<=', eb.lit(fits)), eb('nth', '=', eb.lit(1))])),
             )
             .selectFrom('paged')
             .select((eb) => [
                 family.gathered(family.keyText(eb.ref('sssb_key')), 'sssb_key').as('keys'),
                 family.gathered(eb.ref('sssb_place'), 'sssb_key').as('places'),
-                family.lastOf(family.keyText(eb.ref('sssb_key')), 'sssb_key').as('last'),
                 eb.fn.sum('sssb_bytes').as('bytes'),
                 eb.fn.max('ahead').as('ahead'),
             ])
