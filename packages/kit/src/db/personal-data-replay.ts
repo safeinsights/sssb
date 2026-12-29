@@ -3,7 +3,7 @@ import type { AnyAppPersonalData, PersonMatch } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
 import type { PersonalDataRequestState } from './personal-data'
 import { family } from './family'
-import { insertLots } from './insert-lots'
+import { IDS_PER_STATEMENT, insertLots, REQUEST_BYTES } from './insert-lots'
 import type { DB } from './schema'
 
 /**
@@ -239,8 +239,8 @@ export async function personCandidates(
 /** The framework's tables the scan reads, each with an `id` primary key. */
 const FRAMEWORK_TABLES: ReadonlySet<string> = new Set(FRAMEWORK_PERSON_COLUMNS.map(({ table }) => table))
 
-/** How many ids one `loggedRequests` call takes. */
-const LOGGED_REQUESTS_CHUNK = 500
+/** How many ids one query of `loggedRequestStates` takes: each held one answers under 90 bytes of the Data API's 1 MiB. */
+const LOGGED_REQUESTS_CHUNK = 5_000
 
 /** What the database says about a request a log entry names. */
 export interface LoggedRequestRow {
@@ -252,7 +252,7 @@ export interface LoggedRequestRow {
 
 /**
  * The tenant's erase requests among `ids`, or holding one of `pseudonyms`, in one query: each value is a parameter of
- * its own, so a caller with many sends them in chunks (`LOGGED_REQUESTS_CHUNK`).
+ * its own, so a caller hands it a few at a time (`REPLAY_BATCH`, ../server-lib/personal-data-replay.ts).
  */
 export async function loggedRequests(
     db: DbPort,
@@ -304,7 +304,7 @@ export async function loggedRequestStates(
                 .select(['id', 'state'])
                 .where('tenant_id', '=', tenantId)
                 .where('kind', '=', 'erase')
-                .where('id', 'in', ids.slice(i, i + LOGGED_REQUESTS_CHUNK))
+                .where(family.idAmong('id', ids.slice(i, i + LOGGED_REQUESTS_CHUNK)))
                 .execute()
             for (const row of rows) states.set(row.id, row.state as PersonalDataRequestState)
         }
@@ -367,14 +367,67 @@ async function scanRow(trx: Transaction<DB>, tenantId: string, lock: boolean): P
     return row ? { plan: row.plan, readIndex: row.read_index, afterSealed: row.after_sealed, done: row.done } : null
 }
 
+/** The most targets one page of `targetRows` reads. */
+const TARGETS_PER_PAGE = 1_000
+/**
+ * The most bytes one page of `targetRows` answers with, but for a page of one target larger than that. The RDS Data API
+ * answers with at most 1 MiB, in which each quote and backslash of an entry is escaped: 400 KiB stays under it with
+ * every byte doubled, beside what wraps a thousand rows.
+ */
+const TARGET_BYTES_PER_PAGE = 400 * 1024
+
+/**
+ * Every target of the tenant, in request id order, a page at a time (safeinsights/sssb#1355): an entry holds a hash for
+ * each address of its person, and what the scan matched grows with them, so a page is bounded by its size and not by a
+ * count alone. The caller holds the lock on the scan's row (`scanRow`), which whoever adds, drops or matches a target
+ * takes first: so no target changes between two pages, and all of them agree with the scan.
+ */
 async function targetRows(trx: Transaction<DB>, tenantId: string): Promise<ReplayTargetRow[]> {
-    const rows = await trx
-        .selectFrom('personal_data_replay_targets')
-        .select(['request_id', 'entry', 'found_sealed'])
-        .where('tenant_id', '=', tenantId)
-        .orderBy('request_id', 'asc')
-        .execute()
-    return rows.map((row) => ({ requestId: row.request_id, entry: row.entry, foundSealed: row.found_sealed }))
+    const targets: ReplayTargetRow[] = []
+    for (let after: string | null = null; ; after = targets.at(-1)!.requestId) {
+        const page = await trx
+            .with('next', (qc) =>
+                qc
+                    .selectFrom('personal_data_replay_targets')
+                    .select(['request_id', 'entry', 'found_sealed'])
+                    .select((eb) =>
+                        eb(
+                            eb.fn<number>('octet_length', [eb.cast('entry', 'text')]),
+                            '+',
+                            eb.fn.coalesce(eb.fn<number>('octet_length', ['found_sealed']), eb.lit(0)),
+                        ).as('bytes'),
+                    )
+                    .where('tenant_id', '=', tenantId)
+                    .$if(after !== null, (qb) => qb.where('request_id', '>', after))
+                    .orderBy('request_id')
+                    .limit(TARGETS_PER_PAGE),
+            )
+            // Each with the bytes up to and with it, and how many there were to take.
+            .with('sized', (qc) =>
+                qc
+                    .selectFrom('next')
+                    .select(['request_id', 'entry', 'found_sealed', 'bytes'])
+                    .select((eb) => [
+                        eb.fn
+                            .sum<number>('bytes')
+                            .over((o) => o.orderBy('request_id'))
+                            .as('up_to'),
+                        eb.fn.countAll<string>().over().as('listed'),
+                    ]),
+            )
+            .selectFrom('sized')
+            .select(['request_id', 'entry', 'found_sealed', 'listed'])
+            // The first whatever its size, so every page moves on.
+            .where((eb) => eb.or([eb('up_to', '<=', eb.lit(TARGET_BYTES_PER_PAGE)), eb('up_to', '=', eb.ref('bytes'))]))
+            .orderBy('request_id')
+            .execute()
+        for (const { request_id, entry, found_sealed } of page) {
+            targets.push({ requestId: request_id, entry, foundSealed: found_sealed })
+        }
+        // The last page: all there was to take, and fewer than a page may hold.
+        const listed = Number(page[0]?.listed ?? 0)
+        if (page.length === listed && listed < TARGETS_PER_PAGE) return targets
+    }
 }
 
 /** The tenant's scan row, created if missing (`plan`), and locked for the rest of the transaction. */
@@ -410,7 +463,10 @@ export async function addReplayTargets(
     return db.withTenant(tenantId, async (trx) => {
         await lockedScan(trx, tenantId, plan)
         let added = 0
-        for (const lot of insertLots(targets, { rows: TARGETS_PER_INSERT })) {
+        const most = { rows: TARGETS_PER_INSERT, bytes: REQUEST_BYTES }
+        // An entry travels as JSON text inside the request's own JSON.
+        const entryBytes = ({ entry }: { entry: unknown }) => Buffer.byteLength(JSON.stringify(JSON.stringify(entry)))
+        for (const lot of insertLots(targets, most, entryBytes)) {
             const inserted = await trx
                 .insertInto('personal_data_replay_targets')
                 .values(
@@ -445,11 +501,13 @@ export async function dropReplayTargets(db: DbPort, tenantId: string, requestIds
     await db.withTenant(tenantId, async (trx) => {
         const scan = await scanRow(trx, tenantId, true)
         if (!scan) return
-        await trx
-            .deleteFrom('personal_data_replay_targets')
-            .where('tenant_id', '=', tenantId)
-            .where('request_id', 'in', [...requestIds])
-            .execute()
+        for (let from = 0; from < requestIds.length; from += IDS_PER_STATEMENT) {
+            await trx
+                .deleteFrom('personal_data_replay_targets')
+                .where('tenant_id', '=', tenantId)
+                .where(family.idAmong('request_id', requestIds.slice(from, from + IDS_PER_STATEMENT)))
+                .execute()
+        }
         const left = await trx
             .selectFrom('personal_data_replay_targets')
             .select('request_id')
@@ -478,11 +536,18 @@ export interface ReplayScanSlice {
     found: ReadonlyMap<string, string>
 }
 
+/** The most targets one statement writes the matches of; `REQUEST_BYTES` bounds their size too. */
+const MATCHES_PER_WRITE = 1_000
+/** What a match adds to a request: its sealed text, which holds nothing JSON escapes, its request id and their quotes. */
+const matchBytes = ({ sealed }: { sealed: string }) => sealed.length + 50
+
 /**
  * One slice of the tenant's scan, in ONE transaction with the scan's row locked, so two replays never advance one scan
  * at once (the second waits, then goes on from where the first left it): `work` is handed the transaction, the scan as
  * stored and the targets as they are now, and returns where the scan is and what changed, which is written before the
- * transaction commits. Null when the tenant has no scan.
+ * transaction commits. Null when the tenant has no scan. The matches are written many to a statement: `work` may
+ * return at its deadline, so a statement for each of a restore's thousands of people would run the server into its time
+ * limit, and the slice would be lost whole, every tick (safeinsights/sssb#1355).
  */
 export async function advanceReplayScan(
     db: DbPort,
@@ -504,13 +569,9 @@ export async function advanceReplayScan(
             })
             .where('tenant_id', '=', tenantId)
             .execute()
-        for (const [requestId, foundSealed] of slice.found) {
-            await trx
-                .updateTable('personal_data_replay_targets')
-                .set({ found_sealed: foundSealed })
-                .where('tenant_id', '=', tenantId)
-                .where('request_id', '=', requestId)
-                .execute()
+        const matches = [...slice.found].map(([requestId, sealed]) => ({ requestId, sealed }))
+        for (const lot of insertLots(matches, { rows: MATCHES_PER_WRITE, bytes: REQUEST_BYTES }, matchBytes)) {
+            await family.writeReplayMatches(trx, tenantId, lot)
         }
         return slice
     })

@@ -51,15 +51,17 @@ export async function stepRestoreGuard(db: DbPort, tenantId: string, stored: num
             .$call(family.lockRow)
             .executeTakeFirstOrThrow()
         const beat = Number(row.beat)
-        const note = () =>
-            trx
+        // How many, never which: the ids of a tenant's every revocation could pass the RDS Data API's 1 MiB answer.
+        const note = async (): Promise<number> => {
+            const noted = await trx
                 .updateTable('personal_tokens')
                 .set({ revocation_noted: true })
                 .where('tenant_id', '=', tenantId)
                 .where('revoked_at', 'is not', null)
                 .where('revocation_noted', '=', false)
-                .returning('id')
-                .execute()
+                .executeTakeFirst()
+            return Number(noted.numUpdatedRows)
+        }
         if (stored !== null && stored > beat) {
             const revoked = await revokeEveryLivePersonalTokenIn(db, trx, tenantId, 'restore', {
                 actorUserId: GUARD_ACTOR,
@@ -69,7 +71,7 @@ export async function stepRestoreGuard(db: DbPort, tenantId: string, stored: num
             await setBeat(next)
             return { kind: 'restored', beat: next, revoked }
         }
-        const noted = (await note()).length
+        const noted = await note()
         if (noted === 0) return { kind: 'clean', beat }
         await setBeat(beat + 1)
         return { kind: 'noted', beat: beat + 1, noted }

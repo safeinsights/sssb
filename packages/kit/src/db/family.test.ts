@@ -121,6 +121,15 @@ describe('the Postgres family sends the SQL its call sites wrote inline', () => 
         expect(sent(endpoint(family.json(kinds))).parameters[4]).toBe(JSON.stringify(kinds))
     })
 
+    it('idAmong is one parameter however many ids it names, cast once and as text on the wire', () => {
+        const among = (ids: string[]) => sent(db.selectFrom('jobs').select('id').where(family.idAmong('id', ids)))
+        expect(among([ID])).toEqual({
+            text: 'select "id" from "jobs" where "id" = ANY (ARRAY(SELECT named::uuid FROM unnest($1::text[]) AS named))',
+            parameters: [[ID]],
+        })
+        expect(among(Array.from({ length: 5_000 }, () => ID)).text).toBe(among([ID]).text)
+    })
+
     describe('keysetSlice is the keyset ordering, window and cursor rendering keyset.ts wrote', () => {
         // ./keyset.ts before the family, verbatim but for the names.
         const inline = (orderColumn: string, after: { at: string; id: string } | null, take: number) => {
