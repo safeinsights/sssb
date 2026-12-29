@@ -2,8 +2,10 @@ import type { ExpressionBuilder, Transaction } from 'kysely'
 import { personalData } from '@sssb/app-config/personal-data'
 import type { AnyAppPersonalData, PersonEraseAction, PersonMatch } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
+import { family } from './family'
 import { personEraserSpecProblems, type PersonEraserSpec } from './person-eraser'
 import { erasePersonFromTable, type PersonErasureInput } from './personal-data'
+import { locksOnly } from './reads-only'
 import type { DB } from './schema'
 
 /**
@@ -34,6 +36,15 @@ import type { DB } from './schema'
  * person, these addresses and these replacements (what the generated erasers check in the database), so a stray call
  * cannot erase anyone.
  *
+ * `locks` is the app's `lock` hook, bound by the request service (safeinsights/sssb#1348): `take` takes the app's row
+ * locks first thing in the `withTenant` of the plain entries, when that transaction holds no row lock yet, and `taken` is
+ * called once they are held and the transaction is known to be where it was. The running request is looked for AFTER the
+ * hook, with the role it is read as: a hook that moved the transaction to another tenant finds no request, where every
+ * table's statement would have matched nothing and the erasure ended done; and one that moved it to another role is refused,
+ * since the tables are erased as `app_user` or not at all. So a call no request is
+ * running for takes the locks before it is refused, which changes nothing and lets go of them. `take` gets a transaction
+ * that sends only reads (`locksOnly`). With no plain entry there is no such transaction, and it is not called.
+ *
  * Idempotent: a second call with the same input matches nothing (every match column of a kept row was replaced) and
  * reports 0 for every table. Returns the rows changed or deleted per table, keyed by table, in the inventory's order.
  * Throws what the database throws.
@@ -43,6 +54,7 @@ export async function eraseInventoryTables(
     tenantId: string,
     input: PersonErasureInput,
     inventory: AnyAppPersonalData = personalData,
+    locks?: InventoryLocks,
 ): Promise<Readonly<Record<string, number>>> {
     const entries = inventory.tables.map(specOf)
     const problems = [...inputProblems(input), ...entryProblems(entries)]
@@ -55,7 +67,9 @@ export async function eraseInventoryTables(
 
     if (plain.length > 0) {
         await db.withTenant(tenantId, async (trx) => {
-            await requireRunningRequest(trx, tenantId, input, emails)
+            if (locks) await locks.take(locksOnly(trx))
+            await requireRunningRequest(trx, tenantId, input, emails, locks !== undefined)
+            locks?.taken?.()
             for (const entry of plain)
                 counts[entry.spec.table] = await eraseFromTable(trx, tenantId, entry.spec, input, emails)
         })
@@ -64,6 +78,12 @@ export async function eraseInventoryTables(
         counts[entry.spec.table] = await erasePersonFromTable(db, tenantId, entry.spec.table, input)
     }
     return Object.fromEntries(entries.map((entry) => [entry.spec.table, counts[entry.spec.table] ?? 0]))
+}
+
+/** The app's `lock` hook, as {@link eraseInventoryTables} takes it. */
+export interface InventoryLocks {
+    take: (trx: Transaction<DB>) => Promise<unknown>
+    taken?: () => void
 }
 
 /** One inventory entry, as the eraser spec it is, and whether the table's migration generated its eraser. */
@@ -125,17 +145,20 @@ function entryProblems(entries: readonly InventoryEntry[]): string[] {
 
 /**
  * Refuses unless an erase request of the tenant in `running` or `settling` names this person, these addresses (a subset
- * of its own, ignoring case) and these replacements: the check every generated eraser makes in the database.
+ * of its own, ignoring case) and these replacements: the check every generated eraser makes in the database. After a
+ * `lock` hook (`afterLocks`), the same statement also says which role it ran as, and any but `app_user` is refused.
  */
 async function requireRunningRequest(
     trx: Transaction<DB>,
     tenantId: string,
     input: PersonErasureInput,
     emails: readonly string[],
+    afterLocks: boolean,
 ): Promise<void> {
     const requests = await trx
         .selectFrom('personal_data_requests')
         .select(['subject_emails'])
+        .$if(afterLocks, (query) => query.select(family.inTenantRole().as('in_role')))
         .where('tenant_id', '=', tenantId)
         .where('kind', '=', 'erase')
         .where('state', 'in', ['running', 'settling'])
@@ -143,13 +166,17 @@ async function requireRunningRequest(
         .where('pseudonym', '=', input.pseudonym)
         .where('unlinked', '=', input.unlinked)
         .execute()
+    if (requests.some((request) => afterLocks && request.in_role !== true)) {
+        throw new Error('SSSB personal data: the `lock` hook moved its transaction to another role')
+    }
     const covers = requests.some((request) => {
         const known = new Set((request.subject_emails ?? []).map((address) => address.toLowerCase()))
         return emails.every((address) => known.has(address))
     })
     if (!covers) {
         throw new Error(
-            'SSSB personal data: no running erase request of this tenant names this person, these addresses and these replacements',
+            'SSSB personal data: no running erase request of this tenant names this person, these addresses and these replacements' +
+                (afterLocks ? '; was the transaction moved to another tenant by the `lock` hook?' : ''),
         )
     }
 }

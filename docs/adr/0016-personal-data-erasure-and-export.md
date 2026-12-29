@@ -600,3 +600,10 @@ time).
 The function skips a row an erasure holds, and the erasure deletes it; a sweep never waits on one. The decisions above
 are unchanged: the eraser still deletes the person's rows, and the sweep is not an erasure (it keeps no log and writes
 no audit row).
+
+## Addendum (2026-12-29): the `lock` hook (safeinsights/sssb#1348)
+
+The inventory gains a fourth optional hook, `lock`. Step 4 calls it first in the transaction that erases the plain entries,
+so an app can take its row locks in the order its own changes take them, and the two cannot deadlock over those rows. It
+locks and never writes. A failure is the step code `step-4.lock`. The entries with a generated eraser stay outside it.
+`docs/decisions/2026-12-29-erasure-lock-hook.md` has the reasons.

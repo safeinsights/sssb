@@ -91,6 +91,9 @@ erase: async (context) => {
 }
 ```
 
+An app whose own change locks several rows a person can be named in may add a `lock` hook too, which takes those locks in
+that change's order before the erasure changes a table (the app guide's `personal-data` topic; safeinsights/sssb#1348).
+
 Anything an app provisioned for a person in an outside system (a workspace, an account, a license) is torn down here too,
 and the hook answers `pending` until the teardown has finished (`docs/recipes/workspace-coder.md`, "Erasure").
 
