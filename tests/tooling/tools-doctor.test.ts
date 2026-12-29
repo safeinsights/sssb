@@ -17,6 +17,7 @@ import {
     aliasRoutes,
     cutoverReport,
     githubRepositoryOf,
+    githubRepositoryOfUrl,
     exportStorage,
     importerSeamProblems,
     isInRepoKit,
@@ -2094,6 +2095,47 @@ describe('pinReport: the workflow and plugin pins against the kit’s release st
         expect(githubRepositoryOf('git@github.com:Org/Repo.git')).toBe('org/repo')
         expect(githubRepositoryOf({ url: 'https://gitlab.com/o/r' })).toBeNull()
         expect(githubRepositoryOf(undefined)).toBeNull()
+    })
+
+    // safeinsights/sssb#1287: the match is anchored on the host.
+    it.each([
+        'https://github.com/safeinsights/sssb',
+        'https://github.com/safeinsights/sssb.git',
+        'https://github.com/safeinsights/sssb/',
+        'https://x-access-token:secret@github.com/safeinsights/sssb.git',
+        'HTTPS://GitHub.com/SafeInsights/SSSB',
+        'git+https://github.com/safeinsights/sssb.git',
+        'git://github.com/safeinsights/sssb.git',
+        'ssh://git@github.com/safeinsights/sssb.git',
+        'git+ssh://git@github.com/safeinsights/sssb.git',
+        'git@github.com:safeinsights/sssb.git',
+        'github:safeinsights/sssb',
+        'safeinsights/sssb',
+    ])('reads %s', (url) => {
+        expect(githubRepositoryOf(url)).toBe('safeinsights/sssb')
+    })
+
+    it.each([
+        'https://notgithub.com/safeinsights/sssb.git',
+        'https://evil.example/github.com/safeinsights/sssb',
+        'https://github.com.evil.example/safeinsights/sssb',
+        'https://github.com@evil.example/safeinsights/sssb',
+        'https://evil.example?@github.com/safeinsights/sssb',
+        'https://evil.example#@github.com/safeinsights/sssb',
+        'https://evil.example\\@github.com/safeinsights/sssb',
+        'git@evil.example:github.com/safeinsights/sssb',
+        'gitlab:safeinsights/sssb',
+        'https://github.com/safeinsights/sssb/tree/main',
+        '../sssb',
+        './safeinsights',
+    ])('takes %s for nobody’s repository', (url) => {
+        expect(githubRepositoryOf(url)).toBeNull()
+    })
+
+    it('takes no shorthand where a URL is asked for, which is a local path there', () => {
+        expect(githubRepositoryOfUrl('safeinsights/sssb')).toBeNull()
+        expect(githubRepositoryOfUrl('github:safeinsights/sssb')).toBeNull()
+        expect(githubRepositoryOfUrl('git@github.com:safeinsights/sssb.git')).toBe('safeinsights/sssb')
     })
 })
 

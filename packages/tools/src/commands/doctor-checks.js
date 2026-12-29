@@ -1287,13 +1287,37 @@ export const printable = (value) => value.replace(/[\p{Cc}\p{Cf}]/gu, '?')
 export const COMMIT = /^[0-9a-f]{40}$/
 
 /**
- * The `owner/name` a package.json's `repository` names on GitHub, lowercased, or null.
+ * A URL of a repository on github.com itself, `https`, `git+https`, `ssh`, `git` or scp-like, anchored on the host:
+ * 1 the owner, 2 the name. A lookalike host, or `github.com` further along the URL, matches nothing
+ * (safeinsights/sssb#1287).
+ */
+const GITHUB_URL =
+    /^(?:(?:(?:git\+)?https?|(?:git\+)?ssh|git):\/\/(?:[^/\\?#@\s]*@)?github\.com(?::\d*)?\/|(?:[\w.-]+@)?github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i
+
+/** npm's shorthand for a `repository` on GitHub, `github:owner/name` or `owner/name`. */
+const GITHUB_SHORTHAND = /^(?:github:)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:#\S*)?$/
+
+/** `owner/name`, lowercased, from a match of one of the two above, or null. */
+function repositoryName(/** @type {RegExpExecArray | null} */ match) {
+    const [, owner, name] = match ?? []
+    // `.` and `..` are no owner or name: a relative path is not a repository.
+    return !owner || !name || /^\.\.?$/.test(owner) || /^\.\.?$/.test(name) ? null : `${owner}/${name}`.toLowerCase()
+}
+
+/**
+ * The `owner/name` a remote or a marketplace's `git` url names on GitHub, lowercased, or null.
+ * @param {unknown} url
+ */
+export const githubRepositoryOfUrl = (url) => (typeof url === 'string' ? repositoryName(GITHUB_URL.exec(url)) : null)
+
+/**
+ * The `owner/name` a package.json's `repository` names on GitHub, lowercased, or null: a URL, or npm's shorthand.
  * @param {unknown} repository the manifest's `repository` field (a string or `{ url }`)
  */
 export function githubRepositoryOf(repository) {
     const url = typeof repository === 'string' ? repository : /** @type {{ url?: unknown }} */ (repository)?.url
-    const match = typeof url === 'string' ? /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i.exec(url) : null
-    return match?.[1] ? match[1].toLowerCase() : null
+    if (typeof url !== 'string') return null
+    return githubRepositoryOfUrl(url) ?? repositoryName(GITHUB_SHORTHAND.exec(url))
 }
 
 /**
@@ -1314,7 +1338,7 @@ export const WORKFLOW_USES =
 export function sourceRepository(source) {
     if (source?.source === 'github' && typeof source.repo === 'string')
         return source.repo.toLowerCase().replace(/\.git$/, '')
-    return source?.source === 'git' ? githubRepositoryOf(source.url) : null
+    return source?.source === 'git' ? githubRepositoryOfUrl(source.url) : null
 }
 
 /**

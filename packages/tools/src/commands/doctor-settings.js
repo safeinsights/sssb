@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { githubRepositoryOf, printable, sourceRepository } from './doctor-checks.js'
+import { githubRepositoryOfUrl, printable, sourceRepository } from './doctor-checks.js'
 import {
     nameWord,
     pluginUpdateCommands,
@@ -137,7 +137,7 @@ export function originRepository(root) {
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: 5000,
     })
-    return result.status === 0 ? githubRepositoryOf(result.stdout.trim()) : null
+    return result.status === 0 ? githubRepositoryOfUrl(result.stdout.trim()) : null
 }
 
 /**

@@ -777,25 +777,25 @@ describe('pluginReport: the installed commit against the marketplace’s pin', (
     })
 
     it('takes a `git` source for SSSB’s only at github.com itself, so no other host’s url reaches a command', () => {
+        // Another host's url, or `github.com` further along one, is nobody's repository (safeinsights/sssb#1287).
         for (const url of [
             'https://evil.example/github.com/safeinsights/sssb',
             'https://notgithub.com/safeinsights/sssb.git',
-        ]) {
-            const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
-            expect(text(report), url).not.toContain('claude plugin marketplace')
-            expect(report.status, url).toBe('ok')
-        }
-        for (const url of [
             'https://github.com:x@evil.example/github.com/safeinsights/sssb',
             'https://github.com/evil/github.com/safeinsights/sssb',
             'https://github.com/evil/x?github.com/safeinsights/sssb',
-            'https://token@github.com/safeinsights/sssb.git',
         ]) {
             const report = judge([at(OLD)], settings({ source: 'git', url, ref: PIN }))
             expect(text(report), url).not.toContain('claude plugin marketplace')
             expect(text(report), url).not.toContain(url)
-            expect(text(report), url).toContain('(not compared:')
+            expect(report.status, url).toBe('ok')
         }
+        // SSSB's repository, by a url that carries a token: compared by nobody, and printed nowhere.
+        const withToken = 'https://token@github.com/safeinsights/sssb.git'
+        const held = judge([at(OLD)], settings({ source: 'git', url: withToken, ref: PIN }))
+        expect(text(held)).not.toContain('claude plugin marketplace')
+        expect(text(held)).not.toContain(withToken)
+        expect(text(held)).toContain('(not compared:')
         for (const url of ['git@github.com:safeinsights/sssb.git', 'ssh://git@github.com/safeinsights/sssb'])
             expect(judge([at(OLD)], settings({ source: 'git', url, ref: PIN })).status, url).toBe('report')
     })
