@@ -124,6 +124,25 @@ export interface DbFamily {
      */
     idKeyedTables(trx: Transaction<DB>, tables: readonly string[]): Promise<Set<string>>
     /**
+     * Whether the uuid column `column` is one of `ids`, which travel as ONE array parameter: the statement's text is as
+     * long for one id as for thousands, where `in` writes a cast parameter for each and the RDS Data API refuses a
+     * statement past 65,536 characters (safeinsights/sssb#1355). A caller bounds the list (`IDS_PER_STATEMENT`,
+     * ./insert-lots.ts). Sent as an array of text and cast in the database: AWS says that the Data API does not support
+     * arrays of UUIDs, and not whether it means the ones it is sent. `ARRAY(SELECT …)` makes the cast once a statement,
+     * whatever its plan: written as a cast of the array, or as `IN (SELECT …)`, Postgres made it again for each row it
+     * looked at, tens of seconds for 12,000 ids of 11,000 rows.
+     */
+    idAmong(column: string, ids: readonly string[]): RawBuilder<SqlBool>
+    /**
+     * Writes what the replay after a backup restore matched to each of `matches`' targets (`found_sealed`) in the tenant,
+     * in one statement of two array parameters, however many there are (./personal-data-replay.ts).
+     */
+    writeReplayMatches(
+        trx: Transaction<DB>,
+        tenantId: string,
+        matches: readonly { requestId: string; sealed: string }[],
+    ): Promise<void>
+    /**
      * Deletes at most `limit` of the tenant's audit rows older than `cutoff`, the oldest first (sparing those of a
      * personal-data request still open or due), and returns, for each org it deleted from, how many rows went and how
      * many of them were not `audit.purged` rows (`AuditPurgeCount`; safeinsights/sssb#982). In Postgres it is the
@@ -292,6 +311,19 @@ const postgresFamily: DbFamily = {
               AND i.indisprimary AND i.indisvalid AND i.indnkeyatts = 1 AND i.indexprs IS NULL AND a.attname = 'id'
         `.execute(trx)
         return new Set(rows.map((row) => row.name))
+    },
+    idAmong: (column, ids) =>
+        sql<SqlBool>`${sql.ref(column)} = ANY (ARRAY(SELECT named::uuid FROM unnest(${[...ids]}::text[]) AS named))`,
+    writeReplayMatches: async (trx, tenantId, matches) => {
+        await sql`
+            UPDATE personal_data_replay_targets AS target
+            SET found_sealed = matched.sealed
+            FROM unnest(
+                ${matches.map(({ requestId }) => requestId)}::text[],
+                ${matches.map(({ sealed }) => sealed)}::text[]
+            ) AS matched(request_id, sealed)
+            WHERE target.tenant_id = ${tenantId}::uuid AND target.request_id = matched.request_id::uuid
+        `.execute(trx)
     },
     purgeAuditEvents: (db, tenantId, { cutoff, limit }, then) =>
         transactionKeepingWorkError(db, async (trx) => {

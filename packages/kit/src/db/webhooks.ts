@@ -27,7 +27,7 @@ import {
     resolveDrainBudget,
 } from './drain-budget'
 import { family } from './family'
-import { insertLots } from './insert-lots'
+import { insertLots, REQUEST_BYTES } from './insert-lots'
 import { keysetPage, type KeysetPage } from './keyset'
 import type { KeysetPosition } from '../core/keyset'
 import type { DB } from './schema'
@@ -133,7 +133,7 @@ export async function enqueueWebhookEventsIn(
             .filter((endpoint) => endpoint.kinds.includes(kind))
             .map((endpoint) => ({ endpointId: endpoint.id, kind, payload })),
     )
-    const most = { rows: DELIVERIES_PER_INSERT, bytes: PAYLOAD_BYTES_PER_INSERT }
+    const most = { rows: DELIVERIES_PER_INSERT, bytes: REQUEST_BYTES }
     for (const lot of insertLots(deliveries, most, payloadBytes)) {
         await trx
             .insertInto('webhook_deliveries')
@@ -171,13 +171,6 @@ const DELIVERIES_PER_INSERT = 250
  * uncast, and is asked about once.
  */
 const DELIVERIES_CAST = 200
-
-/**
- * The most bytes of payload one insert holds, as a request carries them. AWS gives 4 MiB as the size of a request to the
- * Data API, headers and JSON notation included (its `BatchExecuteStatement` reference; `ExecuteStatement`'s names no
- * size), so 3 MiB leaves the rest of the request one. A payload larger than this goes in an insert of its own.
- */
-const PAYLOAD_BYTES_PER_INSERT = 3 * 1024 * 1024
 
 /** A payload's bytes in the request: a `jsonb` parameter is JSON text inside the request's own JSON, escaped once more. */
 const payloadBytes = ({ payload }: { payload: WebhookEventPayload }): number =>
@@ -267,32 +260,37 @@ export async function runDueDeliveries(
         tenants,
         limit,
         (tenantId) =>
-            db.withTenant(tenantId, (trx) =>
-                trx
-                    .selectFrom((due) =>
-                        due
-                            .selectFrom('webhook_deliveries')
-                            .select(['id', 'endpoint_id', 'next_attempt_at'])
-                            // Its place among its own endpoint's due deliveries, oldest first.
-                            .select((eb) =>
-                                eb.fn
-                                    .agg<string>('row_number')
-                                    .over((o) => o.partitionBy('endpoint_id').orderBy('next_attempt_at').orderBy('id'))
-                                    .as('turn'),
-                            )
-                            .where('status', 'in', ['pending', 'failed'])
-                            .where('next_attempt_at', '<=', now)
-                            .as('due'),
-                    )
-                    .select(['id', 'endpoint_id'])
-                    // Bounded, every endpoint's first before any endpoint's second (safeinsights/sssb#1349), so one
-                    // endpoint's backlog cannot fill the listing.
-                    .$if(perTenant !== null, (qb) => qb.orderBy('turn'))
-                    .orderBy('next_attempt_at')
-                    .orderBy('id')
-                    .$if(perTenant !== null, (qb) => qb.limit((eb) => deliveriesListed(eb, perTenant ?? 0)))
-                    .execute(),
-            ),
+            db.withTenant(tenantId, (trx) => {
+                if (perTenant === null) return everyDueDelivery(trx, now)
+                return (
+                    trx
+                        .selectFrom((due) =>
+                            due
+                                .selectFrom('webhook_deliveries')
+                                .select(['id', 'endpoint_id', 'next_attempt_at'])
+                                // Its place among its own endpoint's due deliveries, oldest first.
+                                .select((eb) =>
+                                    eb.fn
+                                        .agg<string>('row_number')
+                                        .over((o) =>
+                                            o.partitionBy('endpoint_id').orderBy('next_attempt_at').orderBy('id'),
+                                        )
+                                        .as('turn'),
+                                )
+                                .where('status', 'in', ['pending', 'failed'])
+                                .where('next_attempt_at', '<=', now)
+                                .as('due'),
+                        )
+                        .select(['id', 'endpoint_id'])
+                        // Every endpoint's first before any endpoint's second (safeinsights/sssb#1349), so one endpoint's
+                        // backlog cannot fill the listing.
+                        .orderBy('turn')
+                        .orderBy('next_attempt_at')
+                        .orderBy('id')
+                        .limit((eb) => deliveriesListed(eb, perTenant))
+                        .execute()
+                )
+            }),
         (row) => row.id,
         async (row, tenantId) => {
             try {
@@ -336,6 +334,33 @@ const deliveriesListed = (eb: ExpressionBuilder<DB, never>, least: number) =>
                 .as('listed'),
         )
 const DELIVERIES_LISTED_MOST = 4_000
+
+/**
+ * Every due delivery of the transaction's tenant, oldest first, for a drain with no bound: read `DELIVERIES_LISTED_MOST`
+ * at a time, since the RDS Data API answers with at most 1 MiB (safeinsights/sssb#1355). Paged by id and sorted here: a
+ * page that went on from a `next_attempt_at` would skip rows, a `Date` having lost its microseconds.
+ */
+async function everyDueDelivery(trx: Transaction<DB>, now: Date): Promise<{ id: string; endpoint_id: string }[]> {
+    const due: { id: string; endpoint_id: string; at: number }[] = []
+    for (let after: string | null = null; ; after = due.at(-1)!.id) {
+        const page = await trx
+            .selectFrom('webhook_deliveries')
+            .select(['id', 'endpoint_id', 'next_attempt_at'])
+            .where('status', 'in', ['pending', 'failed'])
+            .where('next_attempt_at', '<=', now)
+            .$if(after !== null, (qb) => qb.where('id', '>', after))
+            .orderBy('id')
+            .limit(DELIVERIES_LISTED_MOST)
+            .execute()
+        for (const { id, endpoint_id, next_attempt_at } of page) {
+            due.push({ id, endpoint_id, at: new Date(next_attempt_at).getTime() })
+        }
+        // Sorted once all are read: until then the last one's id is where the next page goes on.
+        if (page.length < DELIVERIES_LISTED_MOST) {
+            return due.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+        }
+    }
+}
 
 interface Claim {
     attempt: number

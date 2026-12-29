@@ -132,6 +132,8 @@ rows from the cursor on. An empty page carries no total, so the snippet says it 
 - A multi-row insert, `.values(rows)`, is one call. A statement's text holds at most 65,536 characters, so split a very
   large one, into inserts in the same `withTenant`.
 - Each number of rows is a statement of its own, so each is described on its own.
+- A list of ids, `.where('id', 'in', ids)`, writes a parameter for each, and fails past about 2,500 of them. Take them
+  a few hundred at a time in the same `withTenant`, or refuse a request that names more.
 - Many audit rows are one call too, one for each 200: `recordAuditEventsIn` (`@sssb/kit/db/audit`). Each event still
   gets its row.
 - SSSB's own audit rows (up to 140 in one list), webhook events (up to 200 deliveries), notices and job submissions cast their values, so a new

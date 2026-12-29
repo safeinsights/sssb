@@ -281,8 +281,8 @@ describe('outbound webhooks (contract, real Postgres)', () => {
         ports.push(db)
         await provePass(db, DATABASES.dataApi, world)
 
-        // What each insert of a batch asks of the Data API: under its 65,536 characters of SQL, which the emulator
-        // refuses, and its 4 MiB a request, which the emulator does not know. A payload of quotes is the worst case:
+        // What each insert of a batch asks of the Data API: under its 65,536 characters of SQL and its 4 MiB a request,
+        // both of which the emulator refuses to pass. A payload of quotes is the worst case:
         // each is escaped twice on the wire.
         const inserts = () => sent.filter((c) => /^\s*insert into "webhook_deliveries"/i.test(sqlOf(c)))
         const queue = async (events: ReturnType<typeof filed>[]) => {

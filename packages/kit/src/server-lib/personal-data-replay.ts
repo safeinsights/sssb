@@ -152,7 +152,10 @@ import {
  * table is read in time linear in its rows (`PersonRead`, ../db/personal-data-replay.ts); any other table by value.
  * Among several tenants, preparing one (reading its entries, advancing its scan) takes at most the listing's share of
  * what is left of the window (`LISTING_SHARE`), so a tenant whose scan takes many ticks never keeps the others' entries
- * from running. The deadline is checked between tenants and between entries, within a tenant's listing after the
+ * from running. The scan's slice holds every target of the tenant, read in pages and its matches written many to a
+ * statement (safeinsights/sssb#1355), since a restore may undo thousands of erasures in one tenant and the RDS Data API
+ * bounds each statement and each answer. The deadline is checked between tenants and between entries, within a tenant's
+ * listing after the
  * store's list call and before each query for which entries are current, before each batch of entries read from the
  * store, and within the scan before each page but its first: past it, that tenant's entries do not run (they count as
  * `deferred`), and it is not clean. No query, and no store's call, is cut short (safeinsights/sssb#101, C-H2). A slice
