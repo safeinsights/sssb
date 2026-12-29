@@ -116,6 +116,9 @@ describe('createRealDb refuses a URL that sets its own TLS', () => {
             'postgres://u:p@db.internal:5432/app',
             'postgres://u:p@db.internal:5432/app?application_name=sssb&options=-c%20statement_timeout%3D5000',
             'postgres://u:p@db.internal:5432/app?statement_timeout=5000',
+            // No timeout to `pg`, whose last value of a name wins: a template may leave one empty.
+            'postgres://u:p@db.internal:5432/app?query_timeout=',
+            'postgres://u:p@db.internal:5432/app?query_timeout=5000&query_timeout=',
             '/var/run/postgresql app',
         ]) {
             for (const ssl of [VERIFY, { mode: 'disable' } as const]) {

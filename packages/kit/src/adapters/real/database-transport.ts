@@ -110,7 +110,7 @@ export function databaseSsl(): DatabaseSsl {
  * Any parameter whose name starts with `ssl`, in any case, is refused, which covers names `pg` does not read yet.
  */
 export function refuseTlsInUrl(databaseUrl: string): void {
-    const names = urlParameters(databaseUrl).filter(
+    const names = [...urlParameters(databaseUrl).keys()].filter(
         (name) => /^ssl/i.test(name) || name.toLowerCase() === 'uselibpqcompat',
     )
     if (names.length > 0) {
@@ -128,10 +128,10 @@ export function refuseTlsInUrl(databaseUrl: string): void {
  * connection runs next is in a transaction nobody commits (`leftInTransaction`, ./db.ts, reads the status of the last
  * answer, so it cannot see one still to come). Where it is the `commit`'s, the caller is told that work failed which was
  * kept. `statement_timeout` ends the statement in Postgres, so the two agree. Zero is refused too: from a URL it is the
- * text `0`, which `pg` takes for a timeout of no time at all.
+ * text `0`, which `pg` takes for a timeout of no time at all. An empty one is no timeout to `pg`, and is let by.
  */
 export function refuseQueryTimeoutInUrl(databaseUrl: string): void {
-    if (!urlParameters(databaseUrl).includes('query_timeout')) return
+    if (!urlParameters(databaseUrl).get('query_timeout')) return
     throw new Error(
         'the database URL (DATABASE_URL) sets query_timeout; remove it, or set statement_timeout (milliseconds) in its ' +
             'place, which Postgres applies: with query_timeout pg only stops waiting, so a transaction can stay open on ' +
@@ -140,12 +140,12 @@ export function refuseQueryTimeoutInUrl(databaseUrl: string): void {
 }
 
 /**
- * The names of the parameters in the database URL's query, each once, read as `pg-connection-string` reads it: the same
+ * The parameters in the database URL's query, read as `pg-connection-string` reads it: the last value of a name, the same
  * re-encoding of a URL with a space or a bad escape, the same base, and the same retry for a URL with no host
  * (`postgres://user@/db`). None for a URL `pg` cannot parse either, as it says when it connects.
  */
-function urlParameters(databaseUrl: string): string[] {
-    if (databaseUrl.startsWith('/')) return [] // a socket path with a database name: no query string
+function urlParameters(databaseUrl: string): Map<string, string> {
+    if (databaseUrl.startsWith('/')) return new Map() // a socket path with a database name: no query string
     let str = databaseUrl
     if (/ |%[^a-f0-9]|%[a-f0-9][^a-f0-9]/i.test(str)) str = encodeURI(str).replace(/%25(\d\d)/g, '%$1')
     let url: URL
@@ -155,8 +155,8 @@ function urlParameters(databaseUrl: string): string[] {
         try {
             url = new URL(str.replace('@/', '@___DUMMY___/'), 'postgres://base')
         } catch {
-            return []
+            return new Map()
         }
     }
-    return [...new Set(url.searchParams.keys())]
+    return new Map(url.searchParams)
 }

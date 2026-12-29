@@ -314,12 +314,11 @@ class PGliteDriver implements Driver {
 
     /**
      * Rolls back a transaction still open when its connection comes back (../open-transaction.ts says how one is), before
-     * the next caller, who would otherwise run inside it. Whether one is open is what Postgres said with its last answer.
-     * It never throws: Kysely releases in a `finally`, where an error would replace the work's own.
+     * the next caller, who would otherwise run inside it (`PGliteConnection.leftInTransaction`). It never throws: Kysely releases in a `finally`, where an error would replace the work's own.
      */
     async releaseConnection(connection: DatabaseConnection): Promise<void> {
         try {
-            if (!(connection as PGliteConnection).inTransaction()) return
+            if (!(connection as PGliteConnection).leftInTransaction()) return
             await this.rollbackTransaction(connection)
             warnOpenTransaction('the transaction was rolled back')
         } catch (error) {
@@ -351,13 +350,24 @@ class PGliteDriver implements Driver {
 
 class PGliteConnection implements DatabaseConnection {
     private readonly client: PGlite
+    private readonly foundInTransaction: boolean
 
     constructor(client: PGlite) {
         this.client = client
+        this.foundInTransaction = this.inTransaction()
     }
 
-    inTransaction(): boolean {
-        return this.client.isInTransaction()
+    /**
+     * Whether a transaction is open, by pglite's own account, that was not when this connection was taken. One already
+     * open then is another dialect's over the same pglite (the simulated world has two, ./db.ts), and not this one's to end.
+     */
+    leftInTransaction(): boolean {
+        return !this.foundInTransaction && this.inTransaction()
+    }
+
+    /** None before pglite has started or once it is closing, when it cannot be asked. */
+    private inTransaction(): boolean {
+        return this.client.ready && this.client.isInTransaction()
     }
 
     async executeQuery<R>(compiledQuery: CompiledQuery): Promise<QueryResult<R>> {

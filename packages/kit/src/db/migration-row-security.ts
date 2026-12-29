@@ -1,4 +1,4 @@
-import { type DatabaseConnection, type Kysely, sql } from 'kysely'
+import { type DatabaseConnection, type Kysely, type QueryResult, sql } from 'kysely'
 import type { Migration } from 'kysely/migration'
 import type { RlsMigrationExceptions } from './rls-proofs'
 import type { DB } from './schema'
@@ -21,8 +21,8 @@ import type { DB } from './schema'
  *
  * What a migration does with the refusal changes nothing (safeinsights/sssb#1366): it is read off the connection, where
  * every statement of the migration's fails or not, so one the migration catches, back to a savepoint or not, fails it
- * all the same. And a migration may not leave a function whose own settings turn `row_security` on, since its body then
- * runs with the policies applied whatever the migration's setting is.
+ * all the same. And a migration's `up` may not leave a function whose own settings turn `row_security` on, since its body
+ * then runs with the policies applied whatever the migration's setting is. (A `down` may: it puts back what was there.)
  *
  * What it does not see: a statement the migration never reaches on an empty database (the body of a loop over the
  * tenants, of which there are none, right or wrong; a branch on what a table holds; a trigger or a function that runs
@@ -86,9 +86,9 @@ interface Refusal {
 function watchRefusals(connection: DatabaseConnection): { first: () => Refusal | undefined; stop: () => void } {
     const { executeQuery } = connection
     let first: Refusal | undefined
-    connection.executeQuery = async (query, options) => {
+    connection.executeQuery = async <R>(...query: Parameters<typeof executeQuery>) => {
         try {
-            return await executeQuery.call(connection, query, options)
+            return (await executeQuery.apply(connection, query)) as QueryResult<R>
         } catch (error) {
             const table = REFUSAL.exec(error instanceof Error ? error.message : String(error))?.[1]
             if (table !== undefined) first ??= { table, error }
@@ -150,11 +150,12 @@ async function refusing(
                     `leave the setting alone, and name a migration that needs the policies applied in ${EXCEPTIONS_HOME}.`,
             )
         }
-        const left = [...(await functionsThatFilter(db))].filter(([oid]) => !before.has(oid)).map(([, is]) => is)
+        const now = direction === 'up' ? await functionsThatFilter(db) : before
+        const left = [...now].filter(([oid]) => !before.has(oid)).map(([, signature]) => signature)
         if (left.length > 0) {
             throw new FilteredMigrationError(
                 `migration ${name} (its ${direction}) leaves ${left.join(', ')} with row_security on in its own ` +
-                    'settings, so what its body does was not checked when the migration called it: drop that setting, ' +
+                    'settings, so nothing its body does is checked where a migration calls it: drop that setting, ' +
                     `which is on without it, or name the migration, with its reason, in ${EXCEPTIONS_HOME}.`,
             )
         }

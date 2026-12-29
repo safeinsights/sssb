@@ -22,5 +22,6 @@ aws lambda get-function-configuration --function-name <server function> \
 ```
 
 If it is `true`, take the parameter out, or put `statement_timeout` in its place, in milliseconds
-(`?statement_timeout=30000`): Postgres itself then ends a statement that runs longer. `query_timeout=0` is refused too.
+(`?statement_timeout=30000`): Postgres itself then ends a statement that runs longer. `query_timeout=0` is refused too; an empty
+`query_timeout=`, which `pg` ignores, is not.
 A deployment on the RDS Data API has no `DATABASE_URL`, and nothing to do.

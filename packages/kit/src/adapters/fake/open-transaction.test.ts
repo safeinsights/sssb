@@ -1,8 +1,9 @@
-import { CommittedTransactionError, sql, type Kysely, type Transaction } from 'kysely'
+import { CommittedTransactionError, Kysely, sql, type Transaction } from 'kysely'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DB } from '../../db/schema'
 import type { DbPort } from '../../ports/db'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
+import { openPglite, PGliteDialect } from './pglite-dialect'
 
 /**
  * A transaction whose work throws ANOTHER transaction's end comes back with its own still open: Kysely takes the error
@@ -103,6 +104,22 @@ describe('a transaction that comes back open', () => {
         await sql`SET LOCAL ROLE app_user`.execute(db.getDb())
         expect(await scopeOf(db.getDb())).toEqual(outside)
         expect(warned).toHaveBeenCalledTimes(1)
+    })
+
+    it("is left alone when it is another handle's over the same pglite", async () => {
+        // As the simulated world's is: the handle its seeder is given and the one every caller gets.
+        const client = openPglite()
+        const [seeder, everyone] = [0, 1].map(() => new Kysely<DB>({ dialect: new PGliteDialect(client) }))
+        await everyone!.transaction().execute(async (trx) => {
+            await sql`SET LOCAL app.current_tenant = 'mine'`.execute(trx)
+            await scopeOf(seeder!)
+            expect((await scopeOf(trx))?.tenant).toBe('mine')
+        })
+        expect(warned).not.toHaveBeenCalled()
+        await client.close()
+        // Closed, it has no transaction to end, and the query's own error is the one to see.
+        await expect(scopeOf(everyone!)).rejects.toThrow('PGlite is closed')
+        expect(warned).not.toHaveBeenCalled()
     })
 
     it('says nothing where Kysely ended it', async () => {

@@ -367,6 +367,15 @@ const right: Record<string, Migration> = {
             await sql`REVOKE EXECUTE ON FUNCTION first_docket() FROM PUBLIC`.execute(db)
         },
     },
+    // Mends the named one's, and its down puts that back as it was.
+    '1909_mends': {
+        async up(db) {
+            await sql`ALTER FUNCTION count_dockets() RESET row_security`.execute(db)
+        },
+        async down(db) {
+            await sql`ALTER FUNCTION count_dockets() SET row_security = on`.execute(db)
+        },
+    },
     // An error of another kind is the migration's to catch.
     '1908_probes': {
         async up(db) {

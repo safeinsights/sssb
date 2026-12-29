@@ -15,7 +15,8 @@ The owner pass judged what a migration threw, so one that caught Postgres's refu
   in the RLS coverage check, which reads settings for `role`. The coverage check knows functions and not migrations, so
   it could not honour `rlsMigrationExceptions`; and the setting is a fault only of the owner pass, being on anyway in a
   deployment. Each migration answers for the functions it adds, so one named exception does not fail the next migration.
-  A function that turns the setting off passes: its body refuses, here and on a deployment.
+  A function that turns the setting off passes: its body refuses, here and on a deployment. A `down` is not held to this,
+  since one that undoes a repair puts such a function back.
 - **Still not seen:** a refusal plpgsql's `EXCEPTION` catches, which never leaves the server, and a migration that turns
   the setting on and off again, or makes such a function, calls it and drops it. The check is for mistakes.
 
@@ -24,7 +25,8 @@ The owner pass judged what a migration threw, so one that caught Postgres's refu
 `pg` applies `query_timeout` on its own side: it stops waiting and tells Postgres nothing. Run against PostgreSQL through a
 proxy that held one answer back past the timeout: with the `begin`'s late, the next `INSERT` on that connection
 reported success inside a transaction nobody commits; with the `commit`'s late, the caller got `Query read timeout` and the
-row was kept. `?query_timeout=0` failed every query, since `pg` reads the text `0` as a timeout of no time.
+row was kept. `?query_timeout=0` failed every query, since `pg` reads the text `0` as a timeout of no time. An empty value is
+no timeout to `pg`, so it is let by: a template may leave one, and refusing it would stop a server for nothing.
 
 - **Refused, though it can stop a server that starts today,** as the TLS parameters are, by `createRealDb` and before it by
   `assertRealEnv`, under the cutover row that holds the URL (`cloud-accounts`). The other way was to close a connection
@@ -41,5 +43,6 @@ tenant. `packages/kit/src/adapters/fake/pglite-dialect.ts` now rolls it back whe
 next caller takes it, and warns as both real transports do. The warning moved to
 `packages/kit/src/adapters/open-transaction.ts`, since a fake never imports `adapters/real`.
 
-Whether one is open is what pglite reports from Postgres's last answer (`isInTransaction()`), as the `pg` transport reads
-it, so a `begin` sent as SQL text is seen too. The test runs on both pglite majors the kit takes.
+Whether one is open is what pglite reports (`isInTransaction()`), so a `begin` sent as SQL text is seen too, as on `pg`.
+One that was open when the connection was taken is left alone: the simulated world has two handles over one pglite, the
+seeder's and everyone's, each with its own turn on it. The test runs on both pglite majors the kit takes.
