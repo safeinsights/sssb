@@ -597,9 +597,17 @@ export async function revokeLivePersonalToken(
     })
 }
 
+/** The most tokens one batch of `revokeEveryLivePersonalTokenIn` lists, about 400 KB of the RDS Data API's 1 MiB answer. */
+const TOKENS_PER_BATCH = 2_000
+
 /**
  * Revokes every live token of the tenant, each with its audit row, in the transaction `trx` (the restore guard's,
- * ../server-lib/personal-token-restore-guard.ts), and returns how many.
+ * ../server-lib/personal-token-restore-guard.ts), and returns how many. In batches (safeinsights/sssb#1355), all in the
+ * one transaction, so every token is revoked or none is.
+ *
+ * It ends when a batch finds NO live token. So a token whose mint commits while the batches run is revoked too, where
+ * one statement would not have seen it: the safe side, and its person mints again. Each batch revokes at least one, and
+ * a person mints a bounded number a day, so the batches end.
  */
 export async function revokeEveryLivePersonalTokenIn(
     db: DbPort,
@@ -608,30 +616,47 @@ export async function revokeEveryLivePersonalTokenIn(
     reason: PersonalTokenRevokedReason,
     by: RevokedBy,
 ): Promise<number> {
-    const revoked = await trx
-        .updateTable('personal_tokens')
-        .set({ revoked_at: family.currentTime(), revoked_reason: reason })
-        .where('tenant_id', '=', tenantId)
-        .where('revoked_at', 'is', null)
-        .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
-        .returning(['id', 'org_id', 'user_id'])
-        .execute()
-    // Together, not a statement each: a tenant may hold thousands of live tokens, and a row each would be as many round
-    // trips (an HTTP call each on the RDS Data API) inside the transaction.
-    await recordAuditEventsIn(
-        db,
-        trx,
-        revoked.map((row) => ({
-            orgId: row.org_id,
-            actorUserId: by.actorUserId,
-            credential: by.credential ?? null,
-            action: 'personal-token.revoked',
-            subjectType: 'PersonalToken',
-            subjectId: row.id,
-            detail: { owner: row.user_id, reason },
-        })),
-    )
-    return revoked.length
+    for (let revoked = 0; ;) {
+        // Locked as they are listed, in id order: each is still live, and stays so until it is revoked below.
+        const live = await trx
+            .selectFrom('personal_tokens')
+            .select(['id', 'org_id', 'user_id'])
+            .where('tenant_id', '=', tenantId)
+            .where('revoked_at', 'is', null)
+            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
+            .orderBy('id')
+            .limit(TOKENS_PER_BATCH)
+            .$call(family.lockRow)
+            .execute()
+        if (live.length === 0) return revoked
+        await trx
+            .updateTable('personal_tokens')
+            .set({ revoked_at: family.currentTime(), revoked_reason: reason })
+            .where('tenant_id', '=', tenantId)
+            .where(
+                family.idAmong(
+                    'id',
+                    live.map((row) => row.id),
+                ),
+            )
+            .execute()
+        // Together, not a statement each: a tenant may hold thousands of live tokens, and a row each would be as many
+        // round trips (an HTTP call each on the RDS Data API) inside the transaction.
+        await recordAuditEventsIn(
+            db,
+            trx,
+            live.map((row) => ({
+                orgId: row.org_id,
+                actorUserId: by.actorUserId,
+                credential: by.credential ?? null,
+                action: 'personal-token.revoked',
+                subjectType: 'PersonalToken',
+                subjectId: row.id,
+                detail: { owner: row.user_id, reason },
+            })),
+        )
+        revoked += live.length
+    }
 }
 
 /**

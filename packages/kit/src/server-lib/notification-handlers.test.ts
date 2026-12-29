@@ -100,6 +100,16 @@ describe('markNotificationsReadPOST', () => {
         },
     )
 
+    test('10,000 ids are marked, and one more is a 400 with nothing marked', async () => {
+        const ids = Array.from({ length: 10_001 }, () => ID)
+        expect((await post(JSON.stringify({ ids: ids.slice(1) }))).status).toBe(200)
+        expect(h.markRead.mock.calls[0]?.[4]).toHaveLength(10_000)
+        h.markRead.mockClear()
+        const refused = await post(JSON.stringify({ ids }))
+        expect([refused.status, await refused.json()]).toEqual([400, { error: 'invalid-payload' }])
+        expect(h.markRead).not.toHaveBeenCalled()
+    })
+
     test('a page on another site is refused before anything runs (the cross-site guard)', async () => {
         const response = await markNotificationsReadPOST(
             new Request('http://localhost/api/notifications/read', {

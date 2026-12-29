@@ -786,6 +786,14 @@ describe('SSSB on the RDS Data API driver (contract, through the emulator)', () 
         expect(rows).toEqual([{ name: 'kept' }])
     })
 
+    test('a request over 4 MiB is refused, and one just under it is not', async () => {
+        const length = (bytes: number) =>
+            sql<{ n: number }>`select length(${'x'.repeat(bytes)}::text) as n`.execute(db())
+        const most = 4 * 1024 * 1024
+        await expect(length(most)).rejects.toThrow('4 MiB')
+        expect((await length(most - 1_024)).rows).toEqual([{ n: most - 1_024 }])
+    })
+
     test('a parameter after a colon (an array slice) reads as it does on pg', async () => {
         const slice = (port: DbPort) => sql<{ s: number[] }>`select (array[1, 2, 3])[1:${2}] as s`.execute(port.getDb())
         expect((await slice(dataApi)).rows).toEqual((await slice(viaPg)).rows)

@@ -73,6 +73,16 @@ export const DRILLS = [
         fails: 'one device login are judged in turn',
     },
     {
+        id: 'replay-scan-lock',
+        file: `${DB}/personal-data-replay.ts`,
+        take: 'scan: await scanRow(trx, tenantId, true),',
+        leave: 'scan: await scanRow(trx, tenantId, false),',
+        suite: 'contract',
+        project: 'kit',
+        test: `${DB}/whole-lists.contract.test.ts`,
+        fails: 'a target added between two pages of a read waits for its end',
+    },
+    {
         id: 'personal-data-claim',
         file: `${DB}/personal-data.ts`,
         take: ".where((eb) => eb.or([eb('next_run_at', 'is', null), eb('next_run_at', '<=', claim.now)]))\n            .returningAll()",
