@@ -88,6 +88,37 @@ describe('a webhook endpoint URL', () => {
         }
     })
 
+    it('has its kinds changed as the route changes them: audited by kind, refused alike, and its secret kept', async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-lead'))
+        act(() => world.current.setActiveOrgSlug('depot'))
+        act(() =>
+            world.current.createEndpoint({
+                url: 'https://hooks.example.test/in',
+                eventKinds: ['job.status_changed'],
+            }),
+        )
+        const { id, secret } = world.current.endpoints[0]!
+        const change = (eventKinds: string[]) => act(() => world.current.changeEndpointKinds(id, eventKinds))
+        const recorded = () =>
+            world.current.auditEntries
+                .filter((entry) => entry.action === 'webhook-endpoint.kinds-changed')
+                .map((entry) => entry.detail)
+
+        change(['docket.filed'])
+        expect(world.current.endpoints[0]).toMatchObject({ id, secret, eventKinds: ['docket.filed'] })
+        expect(recorded()).toEqual([{ added: ['docket.filed'], removed: ['job.status_changed'] }])
+        change(['docket.filed'])
+        expect(recorded()).toHaveLength(1)
+
+        for (const eventKinds of [[], ['no.such-kind']]) {
+            expect(() => world.current.changeEndpointKinds(id, eventKinds)).toThrow(
+                expect.objectContaining({ code: 'invalid-event-kinds' }),
+            )
+        }
+        expect(world.current.endpoints[0]!.eventKinds).toEqual(['docket.filed'])
+    })
+
     it('is refused with invalid-event-kinds for no kind or one the registry does not hold, as the route answers', async () => {
         const world = await renderWorld()
         act(() => world.current.signIn('fixture-lead'))

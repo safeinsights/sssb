@@ -214,7 +214,7 @@ export class RdsDataEmulator implements RdsDataClientLike {
             const records = (result.rows as (string | null)[][]).map((row) =>
                 row.map((raw, i) => encodeField(raw, columns[i]!.typeName!, longAsString)),
             )
-            if (Buffer.byteLength(JSON.stringify(records)) > RESPONSE_LIMIT_BYTES) {
+            if (answerBytes(records) > RESPONSE_LIMIT_BYTES) {
                 throw awsError('DatabaseErrorException', 'Database returned more than the allowed response size limit')
             }
             const dml = ['INSERT', 'UPDATE', 'DELETE', 'MERGE'].includes(result.command)
@@ -259,6 +259,16 @@ export class RdsDataEmulator implements RdsDataClientLike {
         }
         return this.#typeNames
     }
+}
+
+/** What `records` take in an answer: bytes travel as base64, not as the array of numbers a `Buffer` is in JSON. */
+function answerBytes(records: readonly (readonly Field[])[]): number {
+    const sent = records.map((row) =>
+        row.map((field) =>
+            field.blobValue === undefined ? field : { blobValue: Buffer.from(field.blobValue).toString('base64') },
+        ),
+    )
+    return Buffer.byteLength(JSON.stringify(sent))
 }
 
 function awsError(name: string, message: string, cause?: unknown): Error {

@@ -47,7 +47,7 @@ test('static shell walkthrough from file://', async ({ page }) => {
     // panel is already open from the mail flow above); SegmentedControl hides the radio, so click
     // the 'es' label inside it
     await page.getByTestId('nav-dashboard').click()
-    await page.getByTestId('simulator-locale').getByText('es', { exact: true }).click()
+    await page.getByTestId('simulator-locale-es').click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(appMessage('es', 'dashboard.title'))
 })
 

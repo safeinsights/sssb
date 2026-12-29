@@ -211,12 +211,14 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   by a path or an alias) is named instead, since it may load its own data: load the data in the page,
   authorize there, and hand the component the rows. A person the page's `authorize` refuses gets its `ForbiddenError`
   instead of the page, so a page a person without standing may open checks `canInActiveOrg` first and sends them
-  where they have something to see.
+  where they have something to see. The page of one record answers that person `notFound()` instead, as it answers a
+  record that is not there, so nobody it refuses learns which it was.
 - In `appAbilityRules`, grant org-scoped access through the `sameOrg` you are handed, never by a role alone: `sameOrg` is
   false for a person without standing, and a rule that grants because a role is not some other role would grant
   `none` too. A rule that turns on a role asks the role, `!actor.restricted` and `sameOrg`:
   `canManageOrg(actor.role) && !actor.restricted && sameOrg(subject)` (`canManageOrg`, `@sssb/kit/core/roles`), under the
-  action the route authorizes. The actions are a closed set, so an act with no verb of its own that only a team's admins
+  action the route authorizes. That lets the team's staff in with its admins; for the admins alone the rule is
+  `actor.role === 'admin' && !actor.restricted && sameOrg(subject)`. The actions are a closed set, so an act with no verb of its own that only a team's admins
   and staff may do to a record (assigning it, say) is `manage` on its subject.
 - Under a fixed org source (`params.auth.orgSource` `'fixed'`) everyone has the role `none` or `restricted`, and both
   are restricted (`AuthUser.restricted` and the actor's `restricted`), so `restricted` cannot tell your own admins from

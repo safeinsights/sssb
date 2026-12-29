@@ -7,7 +7,8 @@
  * THE EVENT PICKER. The card's `webhook-event-kinds` test id lands on Mantine's hidden `role="combobox"` input, which
  * a non-searchable MultiSelect collapses under its pills box, so a plain click is taken by the box on top and the list
  * never opens. A forced click reaches the input and opens the list; each kind is then its `option` by name, and Escape
- * closes the list. Registering is disabled until a kind is chosen, so a click that registers also proves the choice.
+ * closes the list. Before React hydrates the page a click reaches no handler, so it is made again while the list stays
+ * closed. Registering is disabled until a kind is chosen, so a click that registers also proves the choice.
  */
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- structural stand-ins for Playwright's types, which this file may not import */
@@ -27,13 +28,24 @@ export interface WebhookCardPage {
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+/** How long the list may take to open before it is pressed again, and how often it is pressed: half a minute in all. */
+const OPENS_WITHIN_MS = 3_000
+const PRESSES = 10
+
 /** Chooses `kinds` in the card's event picker, each by its option's name, and closes the list. */
 async function pickWebhookEventKinds(page: WebhookCardPage, kinds: readonly string[]): Promise<void> {
     for (const kind of kinds) {
-        // Escape closed the list after the last choice, so a forced click opens it again.
-        await page.getByTestId('webhook-event-kinds').click({ force: true })
         const option = page.getByRole('option', { name: kind, exact: true })
-        await option.waitFor({ state: 'visible' })
+        // Escape closed the list after the last choice, so a forced click opens it again.
+        for (let press = 1; ; press += 1) {
+            await page.getByTestId('webhook-event-kinds').click({ force: true })
+            try {
+                await option.waitFor({ state: 'visible', timeout: OPENS_WITHIN_MS })
+                break
+            } catch (error) {
+                if (press === PRESSES) throw error
+            }
+        }
         await option.click()
         await page.keyboard.press('Escape')
     }

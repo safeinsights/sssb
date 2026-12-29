@@ -11,6 +11,7 @@
   viewpoint has looked at, and hands the Mail tab `unread` on each mail.
 - **The tenant.** A call that names no `tenantSlug` means the tenant on screen, or, when it has no team of that slug,
   the one tenant that does: an app's inbound twin and a preset's step reach another tenant's team by its slug alone, and
-  dropping those without a word was worse than the slug they share being none. A job's end names the job's own. The digest's recipient and an erasure's hold notice had the same lookup by slug alone, and keep to
+  dropping those without a word was worse than the slug they share being none. A job's end and a preset's
+  `notifyMemberOf` name their team's own. The digest's recipient and an erasure's hold notice had the same lookup by slug alone, and keep to
   their tenant too. The member lists and the duplicate-invitation check still look a team up by slug (safeinsights/sssb#1396):
   the guide asks a seed to keep slugs unique across tenants.

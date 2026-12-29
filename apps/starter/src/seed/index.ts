@@ -1,7 +1,7 @@
 import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } from '@sssb/kit/seed/contracts'
 
 /**
- * This app's seed world — two tenants, three teams, five people.
+ * This app's seed world: the tenants, teams and people a simulated world starts from, and that every sign-in picker lists.
  *
  * WHY IT LIVES INSIDE THE APP (and not in a `packages/*-seed` workspace like SSSB's reference
  * app's `@app/seed`): the seed IS app content. The framework never imports it directly — it reads
@@ -10,11 +10,8 @@ import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } 
  * proves `@sssb/kit/seed/contracts` is a real published surface rather than a private arrangement with one
  * package: this world fills the same contracts with no `@app/seed` anywhere in sight.
  *
- * Deliberately smaller than SSSB's reference app's: two tenants (the minimum that makes tenant isolation
- * observable), a customer team in each, an operator team in the first, and the roles the framework's own screens need to
- * stay interesting — an admin who can invite, a staff member who manages the team beside them (SSSB's
- * `notifyAdmins` tells both) and a plain member in one tenant's team, an admin in the other, and an operator.
- * `preAcceptedByAllInTenant` is unused because this app seeds no agreements.
+ * WHAT A WORLD NEEDS, whoever is in it: two tenants, the fewest that show their isolation; a team in each with an admin,
+ * who can invite; in one of the teams, a staff member and a plain member too, so the screens show what each may do.
  *
  * This content came with the generated app, and every sign-in picker lists all of it. Replace it with
  * your own world rather than adding yours beside it (SSSB's adoption guide says what else the generated
@@ -42,11 +39,9 @@ export const tenants: SeedTenant[] = [
 ]
 
 /**
- * A customer team in each tenant, and one operator team, `platform`, apart from them (`staffOrgSlug` in
- * ../app-config/abilities.ts names it: the two slugs must agree, and this is the whole of that agreement). A member of
- * the operator team with standing may manage everything in its tenant, past the per-subject rules, so it is never a
- * customer's team; a customer placed in it would be an operator, and no rule's denial could be seen from there. Its
- * powers stop at its tenant: here `platform` is Northwind's, and nobody in it acts in Westgate.
+ * The teams. The operator team is the one `staffOrgSlug` in ../app-config/abilities.ts names: the two slugs must agree. A
+ * member of it with standing may manage everything in its tenant, and in no other, past the per-subject rules, so it is
+ * never a customer's team; a customer placed in it would be an operator, and no rule's denial could be seen from there.
  */
 export const organizations: SeedOrg[] = [
     { slug: 'ops', name: 'Operations', tenantSlug: 'northwind' },
@@ -65,7 +60,7 @@ export const people: SeedPerson[] = [
         restricted: false,
     },
     {
-        // The role `staff`: a rank that manages this team, below its admin. It is not membership of the operator team.
+        // The role `staff` manages the team, below its admin. It is not membership of the operator team.
         id: 'person-staff',
         name: 'Lena Staff',
         email: 'lena.staff@example.test',
@@ -84,7 +79,7 @@ export const people: SeedPerson[] = [
         restricted: false,
     },
     {
-        // The one operator: a member of `platform` alone, so acting there they may manage all of Northwind's data.
+        // An operator: a member of the operator team alone.
         id: 'person-operator',
         name: 'Priya Operator',
         email: 'priya.operator@example.test',
@@ -94,7 +89,7 @@ export const people: SeedPerson[] = [
         restricted: false,
     },
     {
-        // The other tenant, and the star of the tenancy e2e: whatever Nadia writes, Wes cannot see.
+        // The other tenant's admin, who must see nothing the first tenant writes.
         id: 'person-other-tenant',
         name: 'Wes Westgate',
         email: 'wes.westgate@example.test',

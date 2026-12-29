@@ -58,7 +58,7 @@ function labels(locale: string): string[] {
 async function start(page: Page, locale: string, speed: 'normal' | 'fast') {
     await page.goto(indexUrl)
     await page.getByTestId('simulator-pill').click()
-    if (locale !== 'en') await page.getByTestId('simulator-locale').getByText(locale, { exact: true }).click()
+    if (locale !== 'en') await page.getByTestId(`simulator-locale-${locale}`).click()
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId(speed === 'fast' ? 'tour-fast' : 'tour-speed-normal').click()
     // A miss is named on the bar, so a failing check says what was missed (the shield keeps the panel out of reach later).

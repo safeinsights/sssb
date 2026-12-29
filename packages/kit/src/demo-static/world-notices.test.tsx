@@ -19,6 +19,7 @@ const TWINS = vi.hoisted(() =>
     [
         { id: 'fixture-twin', name: 'Tess Twin', email: 'tess.twin@example.test', orgSlug: 'depot' },
         { id: 'fixture-twin-steward', name: 'Uma Twin', email: 'uma.twin@example.test', orgSlug: 'steward' },
+        { id: 'fixture-twin-loft', name: 'Lee Twin', email: 'lee.twin@example.test', orgSlug: 'loft' },
     ].map(({ orgSlug, ...person }) => ({
         ...person,
         locale: 'en',
@@ -33,7 +34,14 @@ vi.mock('@sssb/app-config/seed', async (importOriginal) => {
     return {
         ...seed,
         people: [...seed.people, ...TWINS],
-        organizations: [...seed.organizations, { slug: 'depot', name: 'Lakeside Depot', tenantSlug: 'lakeside' }],
+        organizations: [
+            ...seed.organizations,
+            { slug: 'depot', name: 'Lakeside Depot', tenantSlug: 'lakeside' },
+            { slug: 'loft', name: 'Lakeside Loft', tenantSlug: 'lakeside' },
+            { slug: 'loft', name: 'Harbor Loft', tenantSlug: 'harbor' },
+        ],
+        findOrg: (slug: string) =>
+            slug === 'loft' ? { slug, name: 'Lakeside Loft', tenantSlug: 'lakeside' } : seed.findOrg(slug),
         jobSchedules: [
             {
                 tenantSlug: 'lakeside',
@@ -86,7 +94,9 @@ const told = (world: DemoWorld, kind: NotificationKind) =>
         .map((n) => n.recipientPersonId)
         .sort()
 
-const PAYLOAD = { jobId: 'job-1', jobKind: 'sweep-dockets', status: 'completed' }
+const PAYLOAD = { jobId: 'job-1', jobKind: 'sweep-dockets', status: 'completed' as const }
+const INVITED = { email: 'new.hand@example.test', role: 'member' as const, orgName: 'Depot' }
+const READY = { requestId: 'request-1', expiresAt: '2026-12-27T12:00:00.000Z' }
 
 describe('a notice stays in its tenant', () => {
     it('tells the admins of the team on screen, and of another tenant only when the call names it', async () => {
@@ -95,7 +105,7 @@ describe('a notice stays in its tenant', () => {
         act(() => world.current.notifyAdminsOf('depot', 'job.completed', PAYLOAD))
         expect(told(world.current, 'job.completed')).toEqual(['fixture-hand', 'fixture-lead'])
 
-        act(() => world.current.notifyAdminsOf('depot', 'org.invited', {}, undefined, { tenantSlug: 'lakeside' }))
+        act(() => world.current.notifyAdminsOf('depot', 'org.invited', INVITED, undefined, { tenantSlug: 'lakeside' }))
         expect(told(world.current, 'org.invited')).toEqual(['fixture-twin'])
     })
 
@@ -112,12 +122,24 @@ describe('a notice stays in its tenant', () => {
         expect(told(world.current, 'job.completed')).toEqual(['fixture-twin'])
     })
 
+    it("tells an invitation to the inviter's own tenant's team", async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-twin'))
+        await act(async () => world.current.sendInvite({ email: 'new.twin@example.test', role: 'member' }))
+        // The inviter is lakeside's only depot admin and is not told of their own; harbor's are not either.
+        expect(told(world.current, 'org.invited')).toEqual([])
+
+        act(() => world.current.signIn('fixture-lead'))
+        await act(async () => world.current.sendInvite({ email: 'new.hand@example.test', role: 'member' }))
+        expect(told(world.current, 'org.invited')).toEqual(['fixture-hand'])
+    })
+
     it('tells a team only another tenant has by its slug alone, signed in or not', async () => {
         const world = await renderWorld()
         act(() => world.current.notifyMemberOf('wharf', 'fixture-limited', 'job.completed', PAYLOAD))
         expect(told(world.current, 'job.completed')).toEqual(['fixture-limited'])
         act(() => world.current.signIn('fixture-lead'))
-        act(() => world.current.notifyMemberOf('wharf', 'fixture-limited', 'org.invited', {}))
+        act(() => world.current.notifyMemberOf('wharf', 'fixture-limited', 'org.invited', INVITED))
         expect(told(world.current, 'org.invited')).toEqual(['fixture-limited'])
     })
 
@@ -136,8 +158,8 @@ describe('a notice stays in its tenant', () => {
     it("tells the job's tenant from onJobCompleted, whichever tenant is on screen", async () => {
         const world = await renderWorld({
             onJobCompleted: (job, { notifyMemberOf, notifyAdminsOf }) => {
-                notifyMemberOf(job.orgSlug!, 'fixture-hand', 'org.invited', {})
-                notifyAdminsOf(job.orgSlug!, 'personal-data.export-ready', {})
+                notifyMemberOf(job.orgSlug!, 'fixture-hand', 'org.invited', INVITED)
+                notifyAdminsOf(job.orgSlug!, 'personal-data.export-ready', READY)
             },
         })
         act(() => world.current.setFeatureFlag('jobs-held', true))
@@ -156,7 +178,7 @@ describe('a notice stays in its tenant', () => {
             },
             presetOperations: {
                 'docket.flag': (_args, ctx) => {
-                    ctx.notifyMemberOf('wharf', 'fixture-limited', 'org.invited', {})
+                    ctx.notifyMemberOf('loft', 'fixture-twin-loft', 'org.invited', INVITED)
                     return {}
                 },
             },
@@ -170,7 +192,7 @@ describe('a notice stays in its tenant', () => {
                 await new Promise((resolve) => setTimeout(resolve, 0))
             })
         }
-        expect(told(world.current, 'org.invited')).toContain('fixture-limited')
+        expect(told(world.current, 'org.invited')).toContain('fixture-twin-loft')
     })
 
     it("tells a held erasure's own tenant's team admins and operators, and no other's", async () => {
@@ -206,7 +228,7 @@ describe("a notice is dated by the world's clock", () => {
         const later = new Date(NOW.getTime() + 30 * DAY_MS).toISOString()
         expect(swept.createdAt).toBe(later)
 
-        act(() => world.current.notifyMemberOf('depot', 'fixture-lead', 'org.invited', {}))
+        act(() => world.current.notifyMemberOf('depot', 'fixture-lead', 'org.invited', INVITED))
         expect(world.current.notifications.find((n) => n.kind === 'org.invited')?.createdAt).toBe(later)
         act(() => world.current.markNotificationsRead())
         expect(world.current.notifications.find((n) => n.kind === 'org.invited')?.readAt).toBe(later)
@@ -214,7 +236,7 @@ describe("a notice is dated by the world's clock", () => {
         expect(world.current.smsMessages[0]?.at).toBe(later)
 
         act(() => world.current.clock.reset())
-        act(() => world.current.notifyMemberOf('depot', 'fixture-lead', 'org.invited', {}))
+        act(() => world.current.notifyMemberOf('depot', 'fixture-lead', 'org.invited', INVITED))
         expect(world.current.smsMessages[0]?.at).toBe(NOW.toISOString())
     })
 
@@ -223,7 +245,7 @@ describe("a notice is dated by the world's clock", () => {
         const world = await renderWorld()
         act(() => world.current.signIn('fixture-lead'))
         const unread = () => world.current.people.find((p) => p.key === 'person:fixture-lead')!.unreadMail
-        const notify = () => act(() => world.current.notifyMemberOf('depot', 'fixture-lead', 'org.invited', {}))
+        const notify = () => act(() => world.current.notifyMemberOf('depot', 'fixture-lead', 'org.invited', INVITED))
 
         act(() => world.current.clock.advance(30 * DAY_MS))
         notify()

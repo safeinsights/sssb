@@ -4,7 +4,13 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
-import { PeoplePicker, pickerChallenge, type PickerChallenge, type PickerVerifyResult } from './people-picker'
+import {
+    PeoplePicker,
+    pickerChallenge,
+    type PickerChallenge,
+    type PickerPerson,
+    type PickerVerifyResult,
+} from './people-picker'
 
 /** A failed sign-in clears the picked person's spinner, so they can pick again; one that navigates keeps it. */
 
@@ -13,7 +19,7 @@ afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
 })
 
-const people = [{ id: 'p1', name: 'Pat', role: 'owner', tenantName: 'Harbor' }]
+const people: PickerPerson[] = [{ id: 'p1', name: 'Pat', role: 'owner', tenantName: 'Harbor' }]
 
 async function pick(onPick: () => Promise<boolean | void>, shown = people): Promise<HTMLButtonElement> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

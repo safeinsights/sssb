@@ -49,6 +49,14 @@ export const DRILLS = [
         fails: 'post a due webhook delivery once',
     },
     {
+        id: 'webhook-kinds-lock',
+        file: `${DB}/webhooks.ts`,
+        take: ".where('id', '=', endpointId)\n                .$call(family.lockRow)",
+        leave: ".where('id', '=', endpointId)",
+        ...overlap,
+        fails: "two changes of one endpoint's kinds are judged in turn",
+    },
+    {
         id: 'schedule-spawn-lock',
         file: `${DB}/schedules.ts`,
         take: "'next_run_at'])\n            .where('id', '=', schedule.id)\n            .$call(family.lockRow)",
@@ -367,6 +375,14 @@ export const DRILLS = [
         leave: 'if (hasSecondFactor(user)) return',
         ...unit(`${SERVER}/second-factor.test.ts`),
         fails: 'refuses an older one, with the age it asks for',
+    },
+    {
+        id: 'webhook-kinds-second-factor',
+        file: `${SERVER}/webhook-endpoint-handlers.ts`,
+        take: 'if (covered && kinds && kinds.added.length > 0)',
+        leave: 'if (false as boolean)',
+        ...unit(`${SERVER}/webhook-endpoint-handlers.test.ts`),
+        fails: 'adding a kind asks for a recent one and changes nothing',
     },
     // ---- what the Data API driver asks about a statement ----
     {

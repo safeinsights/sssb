@@ -42,13 +42,13 @@ are the framework's). You register the app side, and never edit a framework unio
     ```
 
     `ctx.notify?.admins(...)`, without `recipientUserId`, tells everyone who manages the team, its admins and its staff;
-    for the admins alone, pass `members: members.filter((m) => m.role === 'admin')`. The kind is one the app registers
+    for the admins alone, add `role: 'admin'`. The kind is one the app registers
     (`/sssb:new-notification-kind`).
 
     **A sweep a schedule starts** (over a team's records, telling its admins and staff) has no `requestedBy`, so the
     snippet above would return early. Copy the handler the guide's `jobs` topic prints instead, whole,
-    `closeIdleTicketsHandler`, and keep what the topic says of it: the team's day (never `Date.now()`), the batches with
-    their audit rows, `SCHEDULER_AUDIT_ACTOR` as the actor, and who is told. The reference app runs it:
+    `closeIdleTicketsHandler`, and keep what the topic says of it: the team's day (never `Date.now()`), the clock (every write
+    of the column the sweep compares takes `db.now?.() ?? new Date()`, a route's too), the batches with their audit rows, `SCHEDULER_AUDIT_ACTOR` as the actor, and who is told. The reference app runs it:
     `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/close-idle-tickets.ts`.
 
 2. **Register** in `src/app-config/jobs.ts`: add the kind to `appJobKinds` and the handler to `appJobHandlers`. The

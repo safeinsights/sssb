@@ -16,7 +16,7 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
 1. **Who may do it** is a rule on the entity's subject in `src/app-config/abilities.ts`, granted through the `sameOrg`
    you are handed, never by a role alone. A rule for the team's admins and staff is
    `canManageOrg(actor.role) && !actor.restricted && sameOrg(subject)` (`canManageOrg`, `@sssb/kit/core/roles`), under
-   the action the route authorizes: `create`, `update` or `delete` where it is one, `manage` for an act with no verb of its
+   the action the route authorizes; for its admins alone, `actor.role === 'admin' && !actor.restricted && sameOrg(subject)`: `create`, `update` or `delete` where it is one, `manage` for an act with no verb of its
    own (assigning). The actions are a fixed set, so you add none. A newly allowed action or a new kind of person is a rule
    and a case in its test (create
    `src/app-config/abilities.test.ts` if the app has none); everything is denied unless a rule allows it.
@@ -47,7 +47,7 @@ your project's Claude Code settings pin the `sssb` marketplace to). A new entity
       in the app's `authz-exemptions.mjs`.
 3. **The page**, if any: `src/app/[locale]/(protected)/<name>/page.tsx`, or for one record
    `src/app/[locale]/(protected)/<name>/[id]/page.tsx`. It is a thin wrapper that sends a person
-   `canInActiveOrg` refuses elsewhere, authorizes before it reads anything (a page is a read; a rule that needs the row is below), renders a
+   `canInActiveOrg` refuses elsewhere (from one record's page, `notFound()`, the answer for a record that is not there), authorizes before it reads anything (a page is a read; a rule that needs the row is below), renders a
    router-agnostic screen from `src/components/`, and hands it the data.
 
     A record that is not there, and an `[id]` that is not a UUID, are Next's `notFound()`. A page turns no thrown

@@ -67,6 +67,7 @@ export const FRAMEWORK_AUDIT_GROUPS = {
     jobs: ['job.submitted', 'schedule.fired', 'schedule.disabled'],
     integrations: [
         'webhook-endpoint.created',
+        'webhook-endpoint.kinds-changed',
         'webhook-endpoint.enabled',
         'webhook-endpoint.disabled',
         'webhook-endpoint.deleted',

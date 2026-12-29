@@ -28,6 +28,9 @@ export function hasStanding(role: Role): boolean {
  */
 const ORG_MANAGER_ROLES: readonly Role[] = ['admin', 'staff']
 
+/** A role that manages a team (`canManageOrg`), as a notice to one of the two names it. */
+export type ManagerRole = Extract<Role, 'admin' | 'staff'>
+
 /**
  * Roles EVERY org manager may grant, staff included. Excludes admin, which only an admin grants (`grantableRoles`):
  * a manager must never mint a role above their own, and the API never accepts a role the caller cannot grant.

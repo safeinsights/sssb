@@ -83,7 +83,7 @@ import {
     type WebhookEventKind,
     type WebhookEventPayload,
 } from '../core/webhook-events'
-import { isWebhookEventKind } from '../core/webhook-events'
+import { isWebhookEventKind, webhookKindsChange } from '../core/webhook-events'
 import { webhookSignatureHeader } from '../core/webhook-signing'
 import { webhookUrlRefusal } from '../core/webhook-url'
 import { createDemoBuilderDriver, createDemoServiceDriver, type DemoServiceScope } from './actor-drivers'
@@ -93,6 +93,7 @@ import type {
     DemoPersonalTokens,
     DemoWorld,
     DemoWorldOptions,
+    NotifyAdminsOptions,
     NotifyOptions,
     StaticPresetOperationContext,
     StaticPresetOperationHandler,
@@ -344,8 +345,8 @@ function seededMail(initial: DemoWorldOptions['initialMail']): MailItem[] {
 }
 
 /**
- * A webhook endpoint the demo will not register, with the code the server's route answers its 400 with: `invalid-url`,
- * `no-public-address` or `invalid-event-kinds`. The card says the endpoint was not created, as it does for a 400.
+ * A webhook endpoint, or a change of its kinds, that the demo refuses, with the code the server's route answers its 400
+ * with: `invalid-url`, `no-public-address` or `invalid-event-kinds`. The card says it was not done, as it does for a 400.
  */
 export class DemoWebhookEndpointRefused extends Error {
     readonly code: 'invalid-url' | 'no-public-address' | 'invalid-event-kinds'
@@ -354,6 +355,12 @@ export class DemoWebhookEndpointRefused extends Error {
         this.name = 'DemoWebhookEndpointRefused'
         this.code = code
     }
+}
+
+/** Refused as the route refuses a list that is empty or names a kind nobody registered. */
+function refuseBadKinds(eventKinds: readonly string[]): void {
+    if (eventKinds.length === 0 || !eventKinds.every(isWebhookEventKind))
+        throw new DemoWebhookEndpointRefused('invalid-event-kinds')
 }
 
 /** Runs a callback of the app's from an effect: what it throws is the page's uncaught error, never React's, which would
@@ -906,14 +913,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     /** Twin of notifyAdmins: fan a notification to every admin and staff member of `orgSlug` (a role that passes
-     *  canManageOrg), optionally excluding the acting person (org.invited
+     *  canManageOrg), or to those with `options.role`, optionally excluding the acting person (org.invited
      *  addresses the inviter's peers, not the inviter). */
     function notifyAdminsOf(
         orgSlug: string,
         kind: NotificationKind,
         payload: NotificationPayload,
         excludePersonId?: string,
-        options?: NotifyOptions,
+        options?: NotifyAdminsOptions,
     ) {
         const tenantSlug = options?.tenantSlug ?? teamTenant(orgSlug)
         for (const p of allPeople) {
@@ -921,7 +928,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             // Another tenant's team may have the slug too.
             if (p.tenantSlug !== tenantSlug) continue
             if (!p.memberships.some((m) => m.orgSlug === orgSlug)) continue
-            if (!canManageOrg(roleInOrg(p, orgSlug))) continue
+            const role = roleInOrg(p, orgSlug)
+            if (!canManageOrg(role) || (options?.role !== undefined && role !== options.role)) continue
             notifyPerson(p, orgSlug, kind, payload, options)
         }
     }
@@ -2026,7 +2034,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * loads one catalog at a time. Same keys, same placeholders — only the language can differ.
      */
     function inviteInto(inviter: SeedPerson, orgSlug: string, email: string, role: string): boolean {
-        const target = findOrg(orgSlug)
+        // The inviter's tenant's team of that slug: another tenant may hold the slug too.
+        const target =
+            organizations.find((o) => o.tenantSlug === inviter.tenantSlug && o.slug === orgSlug) ?? findOrg(orgSlug)
         // Never fall back to the ambient team: an invite always names the one it is for.
         if (!target) return false
         // The team's name as a rename left it, as the server's invitation reads the team's row.
@@ -2659,7 +2669,17 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             },
             findPerson: (personId) => allPeople.find((p) => p.id === personId),
             recordAudit: (entry, scope) => appendAudit(entry, scope.tenantSlug, scope.orgSlug),
-            notifyMemberOf,
+            // A step acts on the team it names, which may not be on screen: the tenant of the team `findOrg` answers,
+            // the one its half changes and audits.
+            notifyMemberOf: (orgSlug, recipientPersonId, kind, payload, excludePersonId, options) =>
+                notifyMemberOf(
+                    orgSlug,
+                    recipientPersonId,
+                    kind,
+                    payload,
+                    excludePersonId,
+                    inTenant(findOrg(orgSlug)?.tenantSlug ?? tenant.slug, options),
+                ),
             framework: frameworkPresetOperationHalves,
         }
         let result: { ref?: string | undefined } | false
@@ -2827,9 +2847,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             // accepts it), then the kinds, a non-empty set of registered ones.
             const refused = webhookUrlRefusal(url)
             if (refused) throw new DemoWebhookEndpointRefused(refused)
-            if (eventKinds.length === 0 || !eventKinds.every(isWebhookEventKind)) {
-                throw new DemoWebhookEndpointRefused('invalid-event-kinds')
-            }
+            refuseBadKinds(eventKinds)
             const id = crypto.randomUUID()
             const secret = makeWebhookSecret()
             setEndpoints((prev) => [
@@ -2842,6 +2860,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         toggleEndpoint: (id, enabled) => {
             setEndpoints((prev) => prev.map((e) => (e.id === id ? { ...e, enabled } : e)))
             logAudit(enabled ? 'webhook-endpoint.enabled' : 'webhook-endpoint.disabled', 'WebhookEndpoint', id)
+        },
+        changeEndpointKinds: (id, eventKinds) => {
+            refuseBadKinds(eventKinds)
+            const change = webhookKindsChange(endpoints.find((e) => e.id === id)?.eventKinds ?? eventKinds, eventKinds)
+            if (!change) return
+            setEndpoints((prev) => prev.map((e) => (e.id === id ? { ...e, eventKinds } : e)))
+            logAudit('webhook-endpoint.kinds-changed', 'WebhookEndpoint', id, { ...change })
         },
         deleteEndpoint: (id) => {
             setEndpoints((prev) => prev.filter((e) => e.id !== id))

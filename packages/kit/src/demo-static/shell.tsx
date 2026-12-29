@@ -895,6 +895,13 @@ export function DemoShell({
                                     newSecret={world.newWebhookSecret}
                                     onDismissSecret={world.dismissNewWebhookSecret}
                                     onCreate={(input) => granting(() => world.createEndpoint(input))}
+                                    onChangeEventKinds={async (id, eventKinds) => {
+                                        const now = world.endpoints.find((e) => e.id === id)?.eventKinds ?? []
+                                        const change = () => world.changeEndpointKinds(id, eventKinds)
+                                        // As the server's route: a kind it did not take is asked for a second factor.
+                                        if (eventKinds.some((kind) => !now.includes(kind))) await granting(change)
+                                        else change()
+                                    }}
                                     onToggle={async (id, enabled) => world.toggleEndpoint(id, enabled)}
                                     onDelete={async (id) => world.deleteEndpoint(id)}
                                 />

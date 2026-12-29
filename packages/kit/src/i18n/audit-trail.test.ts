@@ -135,6 +135,13 @@ describe('which: auditWhich', () => {
         ['schedule.disabled', { reason: 'spec does not parse', jobKind: 'fixture-digest' }, 'fixture-digest'],
         ['webhook.delivered', { eventKind: 'docket.filed', endpointId: 'e1', attempts: 1 }, 'docket.filed'],
         ['webhook.dead', { eventKind: 'docket.filed', reason: 'endpoint-disabled' }, 'docket.filed'],
+        [
+            'webhook-endpoint.kinds-changed',
+            { added: ['docket.filed', 'docket.closed'], removed: ['job.status_changed', 7] },
+            '+docket.filed, +docket.closed, -job.status_changed',
+        ],
+        ['webhook-endpoint.kinds-changed', null, null],
+        ['webhook-endpoint.kinds-changed', { added: 'docket.filed' }, null],
         ['membership.invited', { role: 'admin' }, 'admin'],
         ['job.submitted', { jobKind: 'fixture-export' }, 'fixture-export'],
         ['agreement.accepted', { version: 3 }, '3'],

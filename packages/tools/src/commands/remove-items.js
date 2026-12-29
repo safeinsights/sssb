@@ -213,6 +213,10 @@ export async function run(args) {
             ...(leftover === null
                 ? []
                 : [`Delete ${leftover} (a dev server's generated types, which name the route).`, '']),
+            "The browser test that one tenant cannot see another's rows went with it (tests/e2e/items.spec.ts), and nothing else",
+            "in tests/e2e proves it. Write one for your first entity: create a record as one tenant's admin, then sign in as",
+            "the other's and expect not to see it. (tests/people.ts names both.)",
+            '',
             'Then run `pnpm verify`.',
         ].join('\n'),
     )

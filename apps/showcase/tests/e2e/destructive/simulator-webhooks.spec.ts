@@ -181,3 +181,31 @@ test('an endpoint turned off is sent nothing, and a removed one is gone', async 
     await expect(page.getByTestId('webhook-endpoints-list')).toContainText(other)
     await expect(page.getByTestId('webhook-endpoints-list')).not.toContainText(url)
 })
+
+test('an endpoint takes another event once it is added on its card, and its secret is not shown again', async ({
+    page,
+}) => {
+    await signInAs(page, 'person-admin')
+    await page.goto('/en/org')
+    // Its own, so a retry in the same world finds one row and not two.
+    const url = `https://hook-kinds-${Date.now()}.example.test/webhook`
+    await registerEndpoint(page, url)
+    const row = page.getByTestId('webhook-endpoints-list').locator(':scope > div').filter({ hasText: url })
+    await expect(row.locator('[data-testid^="webhook-endpoint-missing-"]')).toContainText('escalation.created')
+
+    await row.locator('[data-testid^="webhook-endpoint-kinds-"]').first().click()
+    // The test id sits on Mantine's hidden combobox input, which the pills box covers: a forced click opens it.
+    await row.locator('[data-testid^="webhook-endpoint-kinds-picker-"]').click({ force: true })
+    await page.getByRole('option', { name: 'escalation.created', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await row.locator('[data-testid^="webhook-endpoint-kinds-save-"]').click()
+
+    // The row's own badges, once the list has been read again.
+    await expect(row.locator('.mantine-Badge-root').filter({ hasText: 'escalation.created' })).toBeVisible()
+    await expect(row.locator('[data-testid^="webhook-endpoint-missing-"]')).not.toContainText('escalation.created')
+    await expect(page.getByTestId('webhook-new-secret')).toHaveCount(0)
+
+    // It is the server's: a reload shows the same.
+    await page.reload()
+    await expect(row.locator('.mantine-Badge-root').filter({ hasText: 'escalation.created' })).toBeVisible()
+})
