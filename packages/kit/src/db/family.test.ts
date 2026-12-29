@@ -130,6 +130,13 @@ describe('the Postgres family sends the SQL its call sites wrote inline', () => 
         expect(among(Array.from({ length: 5_000 }, () => ID)).text).toBe(among([ID]).text)
     })
 
+    it('fromText is the value the transports give for its text, and the text itself where it knows no better', () => {
+        expect(family.fromText('jsonb', '{"a": [1, null]}')).toEqual({ a: [1, null] })
+        expect(family.fromText('bytea', '\\x00ff')).toEqual(Buffer.from([0, 255]))
+        expect(family.fromText('text', '{"a": 1}')).toBe('{"a": 1}')
+        expect(family.fromText('text[]', '{a,b}')).toBe('{a,b}')
+    })
+
     describe('keysetSlice is the keyset ordering, window and cursor rendering keyset.ts wrote', () => {
         // ./keyset.ts before the family, verbatim but for the names.
         const inline = (orderColumn: string, after: { at: string; id: string } | null, take: number) => {

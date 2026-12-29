@@ -81,6 +81,10 @@ Read this before adding a table, a column that names a person, storage objects, 
   `personalDataSections` namespace (`personalDataSections.<section>.title`); the copy's `README.html` shows them in the
   person's language where the deployment knows it, else in the default locale (a real deployment does not know it). A
   copy is built only where the app uses storage.
+- A copy is complete however much the person has: SSSB reads each listed table in pages by its `id`, and a row too large
+  for one answer in pieces. A table whose primary key is anything but `id` alone is read in one statement, which the RDS
+  Data API refuses past 1 MiB: no copy is then made, and the server's log names the table. What your `export` hook reads
+  from the database meets the same limit there, so read a list that can grow in pages of your own.
 - A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId })`,
   `ownerId` being the person whose copy it is: `user.id` for the person's own (`by: 'self'`), anyone's for an operator
   (`by: 'operator'`). It hands out a copy with `downloadExport` only after

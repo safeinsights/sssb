@@ -1,12 +1,17 @@
+import type { SelectQueryBuilder } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { exportRow, type FrameworkExportSection } from '../core/personal-data-copy'
 import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestKind } from './personal-data'
+import { tenantTeamsIn } from './personal-data-lookups'
+import { type Reading, readEveryRow } from './rows-in-pages'
+import type { DB } from './schema'
 
 /**
  * The FRAMEWORK's part of a person's copy of their data (safeinsights/sssb#101, ADR-0016 decision 6): what the
- * framework's own tables hold about them, read as `app_user` inside ONE `withTenant` (every table read at one moment),
- * each statement filtering `tenant_id` explicitly as well as through the policies. Internal: the request service
- * (`@sssb/kit/server-lib/personal-data`) is the only caller.
+ * framework's own tables hold about them, read as `app_user` inside ONE `withTenant`, each statement filtering
+ * `tenant_id` explicitly as well as through the policies. Every table is read in pages, so the copy is complete however
+ * much the person has (./rows-in-pages.ts says what the pages guarantee; no two tables are read at one moment). Internal:
+ * the request service (`@sssb/kit/server-lib/personal-data`) is the only caller.
  *
  * EXPLICIT COLUMNS ONLY, and never a secret: no webhook endpoint's `secret`, no service key, no credential's id, no
  * token. What is left out, and why:
@@ -38,6 +43,8 @@ export interface FrameworkExport {
     teams: Map<string, { slug: string; name: string }>
 }
 
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
 /** An instant as an ISO-8601 string (pglite and `pg` give a Date; the Data API driver a string). */
 const iso = (value: unknown): string | null =>
     value === null || value === undefined ? null : value instanceof Date ? value.toISOString() : String(value)
@@ -65,123 +72,176 @@ function endpointUrl(value: string): string | null {
  * the webhook endpoints they created, the inbound mail sent from one of `emails` (matched ignoring case), what the
  * people directory recorded of them in each team (migration 0028): every row of theirs, whether or not its team's
  * binding still matches, and their personal API tokens (migration 0039), revoked ones included, without their hashes.
+ * `reading` is told before each statement, with the table it reads.
  */
 export async function readFrameworkExport(
     db: DbPort,
     tenantId: string,
     person: { userId: string; emails: readonly string[] },
+    reading: Reading = () => undefined,
 ): Promise<FrameworkExport> {
     const { userId } = person
     const emails = [...new Set(person.emails.map((address) => address.toLowerCase()))]
     return db.withTenant(tenantId, async (trx) => {
-        const orgs = await trx
-            .selectFrom('organizations')
-            .select(['id', 'slug', 'name'])
-            .where('tenant_id', '=', tenantId)
-            .orderBy('slug', 'asc')
-            .execute()
-        const notifications = await trx
-            .selectFrom('notifications')
-            // Never `payload`: a notice's values name other people (who invited them, whose ticket), and the person has the
-            // notice itself. Nor its id, which tells them nothing.
-            .select(['org_id', 'kind', 'read_at', 'created_at'])
-            .where('tenant_id', '=', tenantId)
-            .where('recipient_user_id', '=', userId)
-            .orderBy('created_at', 'asc')
-            .orderBy('id', 'asc')
-            .execute()
-        const prefs = await trx
-            .selectFrom('notification_prefs')
-            .select(['org_id', 'kind', 'channel', 'enabled', 'updated_at'])
-            .where('tenant_id', '=', tenantId)
-            .where('user_id', '=', userId)
-            .orderBy('kind', 'asc')
-            .orderBy('channel', 'asc')
-            .execute()
-        const acceptances = await trx
-            .selectFrom('agreement_acceptances')
-            .innerJoin('agreements', 'agreements.id', 'agreement_acceptances.agreement_id')
-            .select([
-                'agreements.kind as kind',
-                'agreements.title as title',
-                'agreement_acceptances.agreement_version as version',
-                'agreement_acceptances.accepted_at as accepted_at',
-                'agreement_acceptances.metadata as metadata',
-            ])
-            .where('agreement_acceptances.tenant_id', '=', tenantId)
-            .where('agreement_acceptances.user_id', '=', userId)
-            .orderBy('agreement_acceptances.accepted_at', 'asc')
-            .execute()
-        const activity = await trx
-            .selectFrom('audit_events')
-            // Never `subject_id`: the id of what they acted on, often another person (an invitee, a member removed).
-            .select(['org_id', 'action', 'subject_type', 'credential_kind', 'at'])
-            .where('tenant_id', '=', tenantId)
-            .where('actor_user_id', '=', userId)
-            .orderBy('at', 'asc')
-            .orderBy('id', 'asc')
-            .execute()
-        const jobs = await trx
-            .selectFrom('jobs')
-            .select(['id', 'org_id', 'kind', 'status', 'attempt', 'created_at', 'updated_at'])
-            .where('tenant_id', '=', tenantId)
-            .where('requested_by', '=', userId)
-            .orderBy('created_at', 'asc')
-            .orderBy('id', 'asc')
-            .execute()
-        const schedules = await trx
-            .selectFrom('job_schedules')
-            .select(['id', 'org_id', 'kind', 'enabled', 'next_run_at', 'created_at'])
-            .where('tenant_id', '=', tenantId)
-            .where('created_by', '=', userId)
-            .orderBy('created_at', 'asc')
-            .orderBy('id', 'asc')
-            .execute()
+        /** Every row of `query`, a query of `table`'s that selects `columns`, the oldest first by `orderBy`, then by id. */
+        const every = <TB extends keyof DB, O>(
+            table: string,
+            columns: readonly (keyof O & string)[],
+            query: () => SelectQueryBuilder<DB, TB, O>,
+            orderBy?: string,
+        ) =>
+            readEveryRow(
+                {
+                    name: table,
+                    trx,
+                    query,
+                    columns,
+                    key: `${table}.id`,
+                    ...(orderBy && { orderBy: `${table}.${orderBy}` }),
+                },
+                reading,
+            ) as Promise<O[]>
+
+        const orgs = await tenantTeamsIn(trx, tenantId, reading)
+        // Never `payload`: a notice's values name other people (who invited them, whose ticket), and the person has the
+        // notice itself. Nor its id, which tells them nothing.
+        const notifications = await every(
+            'notifications',
+            ['org_id', 'kind', 'read_at', 'created_at'],
+            () =>
+                trx
+                    .selectFrom('notifications')
+                    .select(['org_id', 'kind', 'read_at', 'created_at'])
+                    .where('tenant_id', '=', tenantId)
+                    .where('recipient_user_id', '=', userId),
+            'created_at',
+        )
+        const prefs = (
+            await every('notification_prefs', ['org_id', 'kind', 'channel', 'enabled', 'updated_at'], () =>
+                trx
+                    .selectFrom('notification_prefs')
+                    .select(['org_id', 'kind', 'channel', 'enabled', 'updated_at'])
+                    .where('tenant_id', '=', tenantId)
+                    .where('user_id', '=', userId),
+            )
+        ).sort((a, b) => byText(a.kind, b.kind) || byText(a.channel, b.channel))
+        const acceptances = await every(
+            'agreement_acceptances',
+            ['kind', 'title', 'version', 'accepted_at', 'metadata'],
+            () =>
+                trx
+                    .selectFrom('agreement_acceptances')
+                    .innerJoin('agreements', 'agreements.id', 'agreement_acceptances.agreement_id')
+                    .select([
+                        'agreements.kind as kind',
+                        'agreements.title as title',
+                        'agreement_acceptances.agreement_version as version',
+                        'agreement_acceptances.accepted_at as accepted_at',
+                        'agreement_acceptances.metadata as metadata',
+                    ])
+                    .where('agreement_acceptances.tenant_id', '=', tenantId)
+                    .where('agreement_acceptances.user_id', '=', userId),
+            'accepted_at',
+        )
+        // Never `subject_id`: the id of what they acted on, often another person (an invitee, a member removed).
+        const activity = await every(
+            'audit_events',
+            ['org_id', 'action', 'subject_type', 'credential_kind', 'at'],
+            () =>
+                trx
+                    .selectFrom('audit_events')
+                    .select(['org_id', 'action', 'subject_type', 'credential_kind', 'at'])
+                    .where('tenant_id', '=', tenantId)
+                    .where('actor_user_id', '=', userId),
+            'at',
+        )
+        const jobs = await every(
+            'jobs',
+            ['id', 'org_id', 'kind', 'status', 'attempt', 'created_at', 'updated_at'],
+            () =>
+                trx
+                    .selectFrom('jobs')
+                    .select(['id', 'org_id', 'kind', 'status', 'attempt', 'created_at', 'updated_at'])
+                    .where('tenant_id', '=', tenantId)
+                    .where('requested_by', '=', userId),
+            'created_at',
+        )
+        const schedules = await every(
+            'job_schedules',
+            ['id', 'org_id', 'kind', 'enabled', 'next_run_at', 'created_at'],
+            () =>
+                trx
+                    .selectFrom('job_schedules')
+                    .select(['id', 'org_id', 'kind', 'enabled', 'next_run_at', 'created_at'])
+                    .where('tenant_id', '=', tenantId)
+                    .where('created_by', '=', userId),
+            'created_at',
+        )
         // Never `secret`: the column is not selected.
-        const endpoints = await trx
-            .selectFrom('webhook_endpoints')
-            .select(['id', 'org_id', 'url', 'event_kinds', 'enabled', 'created_at'])
-            .where('tenant_id', '=', tenantId)
-            .where('created_by', '=', userId)
-            .orderBy('created_at', 'asc')
-            .orderBy('id', 'asc')
-            .execute()
+        const endpoints = await every(
+            'webhook_endpoints',
+            ['id', 'org_id', 'url', 'event_kinds', 'enabled', 'created_at'],
+            () =>
+                trx
+                    .selectFrom('webhook_endpoints')
+                    .select(['id', 'org_id', 'url', 'event_kinds', 'enabled', 'created_at'])
+                    .where('tenant_id', '=', tenantId)
+                    .where('created_by', '=', userId),
+            'created_at',
+        )
         const mail =
             emails.length === 0
                 ? []
-                : await trx
-                      .selectFrom('inbound_emails')
-                      .select([
-                          'id',
-                          'org_id',
-                          'from_email',
-                          'subject',
-                          'body_text',
-                          'body_html',
-                          'status',
-                          'created_at',
-                      ])
-                      .where('tenant_id', '=', tenantId)
-                      .where((eb) => eb(eb.fn('lower', ['from_email']), 'in', emails))
-                      .orderBy('created_at', 'asc')
-                      .orderBy('id', 'asc')
-                      .execute()
-        const directory = await trx
-            .selectFrom('people_directory')
-            .select(['org_id', 'name', 'email', 'first_seen_at', 'last_seen_at'])
-            .where('tenant_id', '=', tenantId)
-            .where('user_id', '=', userId)
-            .orderBy('first_seen_at', 'asc')
-            .orderBy('id', 'asc')
-            .execute()
-        const tokens = await trx
-            .selectFrom('personal_tokens')
-            .select(['org_id', 'label', 'created_at', 'expires_at', 'last_used_at', 'revoked_at', 'revoked_reason'])
-            .where('tenant_id', '=', tenantId)
-            .where('user_id', '=', userId)
-            .orderBy('created_at', 'asc')
-            .orderBy('id', 'asc')
-            .execute()
+                : await every(
+                      'inbound_emails',
+                      ['id', 'org_id', 'from_email', 'subject', 'body_text', 'body_html', 'status', 'created_at'],
+                      () =>
+                          trx
+                              .selectFrom('inbound_emails')
+                              .select([
+                                  'id',
+                                  'org_id',
+                                  'from_email',
+                                  'subject',
+                                  'body_text',
+                                  'body_html',
+                                  'status',
+                                  'created_at',
+                              ])
+                              .where('tenant_id', '=', tenantId)
+                              .where((eb) => eb(eb.fn('lower', ['from_email']), 'in', emails)),
+                      'created_at',
+                  )
+        const directory = await every(
+            'people_directory',
+            ['org_id', 'name', 'email', 'first_seen_at', 'last_seen_at'],
+            () =>
+                trx
+                    .selectFrom('people_directory')
+                    .select(['org_id', 'name', 'email', 'first_seen_at', 'last_seen_at'])
+                    .where('tenant_id', '=', tenantId)
+                    .where('user_id', '=', userId),
+            'first_seen_at',
+        )
+        const tokens = await every(
+            'personal_tokens',
+            ['org_id', 'label', 'created_at', 'expires_at', 'last_used_at', 'revoked_at', 'revoked_reason'],
+            () =>
+                trx
+                    .selectFrom('personal_tokens')
+                    .select([
+                        'org_id',
+                        'label',
+                        'created_at',
+                        'expires_at',
+                        'last_used_at',
+                        'revoked_at',
+                        'revoked_reason',
+                    ])
+                    .where('tenant_id', '=', tenantId)
+                    .where('user_id', '=', userId),
+            'created_at',
+        )
         return {
             teams: new Map(orgs.map((org) => [org.id, { slug: org.slug, name: org.name }])),
             sections: {

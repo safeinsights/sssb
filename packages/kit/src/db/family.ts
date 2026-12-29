@@ -1,4 +1,12 @@
-import { type Kysely, type RawBuilder, type SelectQueryBuilder, sql, type SqlBool, type Transaction } from 'kysely'
+import {
+    type Expression,
+    type Kysely,
+    type RawBuilder,
+    type SelectQueryBuilder,
+    sql,
+    type SqlBool,
+    type Transaction,
+} from 'kysely'
 import type { KeysetPosition } from '../core/keyset'
 import type { DbIsolation, TenantWork } from '../ports/db'
 import { jsonb } from './jsonb'
@@ -143,6 +151,27 @@ export interface DbFamily {
         matches: readonly { requestId: string; sealed: string }[],
     ): Promise<void>
     /**
+     * The most bytes `value` takes in JSON, as its text in a string or as itself (an array's elements are strings of
+     * their own there), quotes and what is escaped included; 0 for a NULL.
+     */
+    jsonBytes(value: Expression<unknown>): RawBuilder<number>
+    /** The instant in the `timestamptz` column `column`, to the microsecond, as text that sorts as the instants do. */
+    instantText(column: string): RawBuilder<string>
+    /** A digest of `values` together: the same while none of them changes (./rows-in-pages.ts). */
+    fingerprint(values: readonly Expression<unknown>[]): RawBuilder<string>
+    /**
+     * At most `length` bytes of `value`'s text in UTF-8, from the byte `from`, the first being 1, in base64: bytes and
+     * not characters, so a piece's size is known and none is cut from the middle of a character that must then be read.
+     */
+    textBytes(value: Expression<unknown>, from: number, length: number): RawBuilder<string>
+    /** The name of `value`'s type, which `fromText` reads. */
+    typeName(value: Expression<unknown>): RawBuilder<string>
+    /**
+     * The value of type `typeName` whose text is `text`, as the transports give it: JSON parsed, bytes a `Buffer`, a
+     * text itself. A value of any other type stays the text Postgres writes it as.
+     */
+    fromText(typeName: string, text: string): unknown
+    /**
      * Deletes at most `limit` of the tenant's audit rows older than `cutoff`, the oldest first (sparing those of a
      * personal-data request still open or due), and returns, for each org it deleted from, how many rows went and how
      * many of them were not `audit.purged` rows (`AuditPurgeCount`; safeinsights/sssb#982). In Postgres it is the
@@ -225,6 +254,10 @@ export function currentInstant(): Date {
     return worldClock?.() ?? new Date()
 }
 
+/** The instant in a `timestamptz` column, as ISO-8601 text in UTC to the microsecond. */
+const instantText = (column: string): RawBuilder<string> =>
+    sql<string>`to_char(${sql.ref(column)} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`
+
 const postgresFamily: DbFamily = {
     name: 'postgres',
     // Row-level security: every tenant table's policy compares `tenant_id` with the transaction's tenant setting,
@@ -282,9 +315,7 @@ const postgresFamily: DbFamily = {
             ? query.where(sql<SqlBool>`(${orderRef}, id) < (${after.at}::timestamptz, ${after.id}::uuid)`)
             : query
         return windowed
-            .select(
-                sql<string>`to_char(${orderRef} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`.as('keyset_at'),
-            )
+            .select(instantText(orderColumn).as('keyset_at'))
             .orderBy(orderRef, 'desc')
             .orderBy(sql`id`, 'desc')
             .limit(take)
@@ -324,6 +355,18 @@ const postgresFamily: DbFamily = {
             ) AS matched(request_id, sealed)
             WHERE target.tenant_id = ${tenantId}::uuid AND target.request_id = matched.request_id::uuid
         `.execute(trx)
+    },
+    jsonBytes: (value) =>
+        sql<number>`coalesce(greatest(octet_length(to_json(${value}::text)::text), octet_length(to_json(${value})::text)), 0)`,
+    instantText,
+    fingerprint: (values) => sql<string>`encode(sha256(convert_to(ROW(${sql.join(values)})::text, 'UTF8')), 'hex')`,
+    textBytes: (value, from, length) =>
+        sql<string>`encode(substr(convert_to(${value}::text, 'UTF8'), ${from}::int, ${length}::int), 'base64')`,
+    typeName: (value) => sql<string>`pg_typeof(${value})::text`,
+    fromText: (typeName, text) => {
+        if (typeName === 'json' || typeName === 'jsonb') return JSON.parse(text) as unknown
+        if (typeName === 'bytea') return Buffer.from(text.slice(2), 'hex')
+        return text
     },
     purgeAuditEvents: (db, tenantId, { cutoff, limit }, then) =>
         transactionKeepingWorkError(db, async (trx) => {

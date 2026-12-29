@@ -2720,6 +2720,8 @@ async function runExportRequest(
         await clearBlocked()
         return { outcome: 'blocked', reason }
     }
+    // What a failed run says it was doing, beside its step: the table being read, say. Never a value.
+    let doing: string | null = null
     // The build's time runs from here, or from the end of the replay of the tenant's log: the replay's is not the build's.
     let buildStarted = started
     const withinBudget = () => {
@@ -2801,6 +2803,9 @@ async function runExportRequest(
 
         if (claimed.attempts > PERSONAL_DATA_EXPORT_MAX_ATTEMPTS) {
             step = 'export.timeout'
+            console.warn(
+                `SSSB personal data: export ${request.id} in tenant ${tenantId} is blocked (export.timeout) after ${PERSONAL_DATA_EXPORT_MAX_ATTEMPTS} runs that made no copy; the last step one recorded as failing: ${request.lastError ?? 'none'}`,
+            )
             return await block('export.timeout')
         }
 
@@ -2832,10 +2837,16 @@ async function runExportRequest(
 
         step = 'export.read'
         const inventory = inventoryOf(deps)
-        const framework = await readFrameworkExport(db, tenantId, { userId, emails })
-        const app = await readInventoryExport(db, tenantId, { userId, emails }, inventory)
+        // Before each statement: a person with a great deal is read in many, and the time can run out between two.
+        const reading = (table: string) => {
+            doing = `reading \`${table}\``
+            withinBudget()
+        }
+        const framework = await readFrameworkExport(db, tenantId, { userId, emails }, reading)
+        const app = await readInventoryExport(db, tenantId, { userId, emails }, inventory, reading)
         withinBudget()
         step = 'export.hook'
+        doing = "in the app's export hook"
         const subject: PersonalDataSubject = {
             tenantId,
             tenantSlug,
@@ -2860,6 +2871,7 @@ async function runExportRequest(
         withinBudget()
 
         step = 'export.build'
+        doing = 'building the copy'
         const max = exportMaxBytesOf(deps)
         const notifyDeps = await notifyDepsOf(deps)
         const locale = servedLocale(notifyDeps?.resolveLocale?.(userId))
@@ -2876,6 +2888,7 @@ async function runExportRequest(
         withinBudget()
 
         step = 'export.store'
+        doing = null
         // An earlier attempt's copy goes; this run's key is on the row before its copy is stored, so whatever happens
         // to this run from here, the copy is found by the export's row (or under its prefix) and deleted with it.
         if (request.artifactKey !== null) await deleteCopy(storage, request.artifactKey)
@@ -2955,6 +2968,12 @@ async function runExportRequest(
                 }
             }
             throw error
+        }
+        if (doing !== null) {
+            // The error's name, never its message, which may quote a value of the person's.
+            console.warn(
+                `SSSB personal data: export ${request.id} in tenant ${tenantId} failed at ${step}, ${doing} (${error instanceof Error ? error.name : 'error'}); run ${claimed.attempts} of ${PERSONAL_DATA_EXPORT_MAX_ATTEMPTS}`,
+            )
         }
         if (!settled) {
             try {

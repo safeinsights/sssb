@@ -1,6 +1,7 @@
 import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestState } from './personal-data'
+import { type Reading, readEveryRow } from './rows-in-pages'
 import type { DB } from './schema'
 
 /**
@@ -27,12 +28,27 @@ export async function tenantOrgs(db: DbPort, tenantId: string): Promise<{ id: st
 
 /** {@link tenantOrgs}, read through the tenant transaction the caller already has open. */
 export async function tenantOrgsIn(trx: Transaction<DB>, tenantId: string): Promise<{ id: string; slug: string }[]> {
-    return trx
-        .selectFrom('organizations')
-        .select(['id', 'slug'])
-        .where('tenant_id', '=', tenantId)
-        .orderBy('slug', 'asc')
-        .execute()
+    return (await tenantTeamsIn(trx, tenantId)).map(({ id, slug }) => ({ id, slug }))
+}
+
+/** The tenant's teams with their names, in slug order, however many (./rows-in-pages.ts): a slug is unique in a tenant. */
+export async function tenantTeamsIn(
+    trx: Transaction<DB>,
+    tenantId: string,
+    reading?: Reading,
+): Promise<{ id: string; slug: string; name: string }[]> {
+    const teams = await readEveryRow(
+        {
+            name: 'organizations',
+            trx,
+            query: () =>
+                trx.selectFrom('organizations').select(['id', 'slug', 'name']).where('tenant_id', '=', tenantId),
+            columns: ['id', 'slug', 'name'],
+            key: 'organizations.slug',
+        },
+        reading,
+    )
+    return teams as { id: string; slug: string; name: string }[]
 }
 
 /**

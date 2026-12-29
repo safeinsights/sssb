@@ -1561,6 +1561,63 @@ describe('an export that cannot finish in a tick ends', () => {
         }
     })
 
+    it('says in the log which table a read failed on, or ran out of time before, and how a blocked one last failed (#1378)', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const said = () => warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('export '))
+        try {
+            const person = newPerson()
+            const { request } = await ask(person)
+            const missing = {
+                ...personalData,
+                tables: [
+                    ...personalData.tables,
+                    {
+                        table: 'no_such_table',
+                        match: { owner: 'id' },
+                        rows: 'delete',
+                        export: { section: 'x', columns: ['id'] },
+                    },
+                ],
+            } as unknown as AppPersonalData
+            const broken = await runPersonalDataRequest(port, harbor, request.id, deps({ inventory: missing }), T0)
+            expect(broken).toMatchObject({ outcome: 'failed', code: 'export.read' })
+            expect(said()).toEqual([
+                expect.stringMatching(
+                    new RegExp(
+                        `^SSSB personal data: export ${request.id} in tenant ${harbor} failed at export\\.read, reading \`no_such_table\` \\(\\w+\\); run 1 of 5$`,
+                    ),
+                ),
+            ])
+
+            // Out of time: it stops between two tables, not at the end of them all.
+            warn.mockClear()
+            const again = new Date(Date.parse((await getPersonalDataRequest(port, harbor, request.id))!.nextRunAt!))
+            let clock = Date.now()
+            const now = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 100))
+            const late = await runPersonalDataRequest(port, harbor, request.id, deps({ exportBudgetMs: 400 }), again)
+            now.mockRestore()
+            expect(late).toMatchObject({ outcome: 'failed', code: 'export.timeout' })
+            expect(said()).toEqual([
+                expect.stringMatching(/ failed at export\.timeout, reading `[a-z_]+` \(Error\); run 2 of 5$/),
+            ])
+
+            warn.mockClear()
+            await db
+                .updateTable('personal_data_requests')
+                .set({ attempts: 5, next_run_at: again })
+                .where('id', '=', request.id)
+                .execute()
+            expect(await runPersonalDataRequest(port, harbor, request.id, deps(), again)).toMatchObject({
+                outcome: 'blocked',
+            })
+            expect(said()).toEqual([
+                expect.stringMatching(/is blocked \(export\.timeout\) after 5 runs .* failing: export\.timeout$/),
+            ])
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
     it('stops a build past its time budget before it stores anything: a failed attempt, export.timeout, backed off', async () => {
         const person = newPerson()
         const slow: AppPersonalData = {
