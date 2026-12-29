@@ -185,7 +185,7 @@ const jsxLiterals = {
 const rawDbHandle = {
     meta: {
         type: 'problem',
-        docs: { description: "App code and SSSB's screens reach the database through db.withTenant()." },
+        docs: { description: "App code, SSSB's screens and their tests reach the database through db.withTenant()." },
         schema: [],
         messages: {
             member: getDbSelector.message,

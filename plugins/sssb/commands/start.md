@@ -25,11 +25,12 @@ the workspace's `CLAUDE.md` and the app guide it imports first.
    generated; without it the migrations and the table stay, registered.
 3. **Replace the seed world** in `src/seed/index.ts` with the product's own, rather than adding to it (every sign-in
    picker lists all of it): its tenants (at least two, the least that shows tenant isolation, each with its own theme),
-   its teams, and its people with their roles. Keep every team's slug unique across all tenants: SSSB names a team by its
-   slug alone in places. `staffOrgSlug` in `src/app-config/abilities.ts` must name one of your new teams, your
-   operators': give them a team of their own, apart from the customers', since every member of it with standing may
-   manage everything in its tenant, past the per-subject rules (a customer there would be an operator, and no rule's
-   denial could be seen from that team). Its powers stop at that tenant. Where every tenant is a customer's, which
+   its teams, and its people with their roles. Keep every team's slug unique across all tenants: a slug names one team
+   within a tenant and another tenant may hold it, but the simulated sign-in and `findOrg` look a team up by it alone. `staffOrgSlug` in `src/app-config/abilities.ts` must name one of your new teams, your
+   operators', with someone in it (the conformance suite's `operator-team` check fails otherwise): give them a team
+   of their own, apart from the customers', since every member of it with standing may manage everything in its tenant,
+   past the per-subject rules (a customer there would be an operator, and no rule's denial could be seen from that
+   team). Its powers stop at that tenant. Where every tenant is a customer's, which
    tenant your operators sit in is a product decision: ask its owner before you pick (the guide's `teams-and-audit`
    topic).
 4. **Name your people in the tests**: edit the ids in `tests/people.ts` to people of your seed who fit each role it

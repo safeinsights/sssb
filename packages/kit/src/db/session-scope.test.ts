@@ -9,7 +9,7 @@ import { ForbiddenError } from '../ports/errors'
 import { forgetSessionOrgFacts } from '../testing/session-org'
 import { orgIdForSlug } from './org-lookup'
 import { setOrgName } from './org-name'
-import { isSessionOrg, noteOrgWrite } from './session-org'
+import { isSessionOrg, noteOrgWrite, noteTenantRow } from './session-org'
 import { setOrgTimeZone } from './org-time-zone'
 import { sessionOrgOf, sessionTenantOf } from './session-scope'
 import { tenantIdForSlug } from './tenant-lookup'
@@ -174,6 +174,44 @@ test('a person in no team has no org, and no read is made for one; their tenant 
     const user = { ...(await requireUser()), orgSlug: '', role: 'none' as const }
     expect(await counted(() => sessionOrgOf(db, user))).toEqual({ answer: null, reads: 0 })
     expect(await counted(() => sessionTenantOf(db, user))).toEqual({ answer: harbor, reads: 1 })
+})
+
+describe('a tenant whose slug names no row any more (safeinsights/sssb#1331)', () => {
+    /** An operator's write, as `setSlug` is. */
+    const setTenantSlug = (id: string, slug: string) =>
+        db.getDb().updateTable('tenants').set({ slug }).where('id', '=', id).execute()
+
+    test("no team of its counts as the session's once a lookup has found no tenant, until one finds it again", async () => {
+        const user = await requireUser()
+        expect(abilityActorFromUser(user, depot).activeOrgId).toBe(depot)
+        await setTenantSlug(harbor, 'harbor-was')
+        try {
+            // A route that asks for the team, and one that asks for the tenant alone, each drop it.
+            for (const lookUp of [() => sessionOrgOf(db, { ...user }), () => sessionTenantOf(db, { ...user })]) {
+                noteTenantRow({ id: harbor, slug: 'harbor' })
+                expect(isSessionOrg(user, depot)).toBe(true)
+                expect(await lookUp()).toBeNull()
+                expect(() => abilityActorFromUser(user, depot)).toThrow(ForbiddenError)
+            }
+        } finally {
+            await setTenantSlug(harbor, 'harbor')
+        }
+        // As a fixed org source's route reads it, and as the auth port does.
+        expect((await sessionOrgOf(db, { ...user }))!.id).toBe(depot)
+        expect(abilityActorFromUser(user, depot).activeOrgId).toBe(depot)
+    })
+
+    test('a session whose tenant has its row is refused by no lookup of another slug, however its team was read', async () => {
+        forgetSessionOrgFacts()
+        // The auth port reads the team itself, and a copy of the user is read as a fixed org source's is.
+        const byPort = await requireUser()
+        for (const user of [byPort, { ...byPort }]) {
+            const org = (await sessionOrgOf(db, user))!
+            expect(await tenantIdForSlug(db, 'no-such-tenant')).toBeNull()
+            expect(await tenantIdForSlug(db, '')).toBeNull()
+            expect(abilityActorFromUser(user, org.id).activeOrgId).toBe(depot)
+        }
+    })
 })
 
 describe('an org renamed between the binding read and authorize, in one request', () => {

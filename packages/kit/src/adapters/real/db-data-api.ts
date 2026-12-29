@@ -57,17 +57,25 @@ export function createRealDataApiDb(config: DataApiDbConfig): DbPort {
                 ? fn(tenantReads(db, dialect, tenantId))
                 : port.withTenant(tenantId, fn, work)
         },
-        // ONE explicit transaction for the whole run, opened with a transaction-scoped lock and handed to the
-        // Migrator. Left to itself the Migrator locks on db.connection() — a separate Data API call whose
-        // session-level lock the connection reset drops at once — and creates its bookkeeping tables before
-        // locking at all (ADR-0002, addendum 2026-11-16). A second migrator waits on the lock, for at most
-        // the Data API's 45-second call timeout, then fails loudly.
-        async migrateToLatest() {
-            // A migration that fails is the error the deploy must show, whatever the rollback after it does.
-            await transactionKeepingWorkError(db, async (trx) => {
-                await lockMigrations(trx)
-                await migrateToLatest(trx)
-            })
-        },
+        migrateToLatest: () => migrateInOneTransaction(db, migrateToLatest),
     }
+}
+
+/**
+ * Runs `migrate` as the Data API has to: ONE explicit transaction for the whole run, opened with a transaction-scoped
+ * lock and handed to the Migrator. Left to itself the Migrator locks on db.connection() — a separate Data API call whose
+ * session-level lock the connection reset drops at once — and creates its bookkeeping tables before locking at all
+ * (ADR-0002, addendum 2026-11-16). A second migrator waits on the lock, for at most the Data API's 45-second call
+ * timeout, then fails loudly. The port's `migrateToLatest` is this; the contract suite's owner pass, which runs a
+ * registry of its own (../../db/owner-pass.ts), calls it too.
+ */
+export async function migrateInOneTransaction(
+    db: Kysely<DB>,
+    migrate: (trx: Kysely<DB>) => Promise<void>,
+): Promise<void> {
+    // A migration that fails is the error the deploy must show, whatever the rollback after it does.
+    await transactionKeepingWorkError(db, async (trx) => {
+        await lockMigrations(trx)
+        await migrate(trx)
+    })
 }

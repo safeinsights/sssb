@@ -30,6 +30,10 @@ vi.mock('./session-org', async (importOriginal) => {
             noted.push(`no org ${slug} in ${tenantId}`)
             real.noteNoOrgForSlug(tenantId, slug)
         },
+        noteNoTenantForSlug: (slug: string) => {
+            noted.push(`no tenant ${slug}`)
+            real.noteNoTenantForSlug(slug)
+        },
     }
 })
 
@@ -85,8 +89,8 @@ describe('sessionOrgOf, where no row was kept, answers and notes what the two lo
         { path: 'a team two tenants name alike', tenantSlug: 'lakeside', orgSlug: 'depot', reads: 1, facts: 2 },
         { path: "a team only another tenant's", tenantSlug: 'harbor', orgSlug: 'wharf', reads: 3, facts: 2 },
         { path: 'a tenant with no such team', tenantSlug: 'harbor', orgSlug: 'no-such-org', reads: 3, facts: 2 },
-        { path: 'no tenant at all', tenantSlug: 'no-such-tenant', orgSlug: 'depot', reads: 2, facts: 0 },
-        { path: 'a person in no tenant', tenantSlug: '', orgSlug: 'depot', reads: 2, facts: 0 },
+        { path: 'no tenant at all', tenantSlug: 'no-such-tenant', orgSlug: 'depot', reads: 2, facts: 1 },
+        { path: 'a person in no tenant', tenantSlug: '', orgSlug: 'depot', reads: 2, facts: 1 },
     ])('$path', async ({ tenantSlug, orgSlug, reads, facts }) => {
         const before = await observed(() => twoLookups(tenantSlug, orgSlug))
         const after = await observed(() => sessionOrgOf(db, person(tenantSlug, orgSlug)))

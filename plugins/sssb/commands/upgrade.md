@@ -57,8 +57,8 @@ each one changed. This command is the release you are on; where it and the new r
     claude plugin update sssb@sssb --scope project
     ```
 
-    Where `claude plugin list` shows the install at user scope, end the last command with `--scope user`: a user-scope
-    install is one copy for every workspace on this machine. Where `claude plugin marketplace add` is refused, your user
+    End the last command with the scope `claude plugin list` shows for the install, such as `--scope user` (a user-scope
+    install is one copy for every workspace on this machine). Where `claude plugin marketplace add` is refused, your user
     or managed settings declare that marketplace differently: change that entry, then run it again.
 
 6. **Apply each required entry's To adopt**, and the optional ones the person chose, in the order the notes give, and

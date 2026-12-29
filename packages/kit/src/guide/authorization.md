@@ -107,6 +107,11 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   signature or shared-secret wrapper (Mailgun posts a form), under `service/` `withServiceCaller`; their wrappers map
   errors without the guard. A Server Action is not asked: Next aborts one whose `Origin` names another host, unless
   `serverActions.allowedOrigins` lists it.
+- A `DELETE` names what it deletes in its path or its query string, never in a body, whoever calls it; where a body is
+  needed, make the route a `POST` or a `PATCH`. Behind `SssbApp`'s distribution one with a body has been seen to answer
+  403 before the app was reached. So `pnpm dev` and an e2e build refuse it, in `withAuthProxy`: 400
+  `{ error: 'delete-with-body' }`, with the fix in its `message` and in the server's log. A real-mode server and a hosted
+  demo do not, and neither does a unit test that calls the handler itself.
 - A person who may not act gets the same answer, status and body, whether or not a thing the request names exists:
   a row by its id in the path, an org by a slug in the body, anything a lookup keyed by request input finds. So no such
   lookup answers before `authorize` when the session alone can decide: authorize on the active org the session

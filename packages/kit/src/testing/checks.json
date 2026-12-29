@@ -229,6 +229,15 @@
             ]
         },
         {
+            "id": "operator-team",
+            "runner": "unit",
+            "title": "the operator team staffOrgSlug names is in the seed, with someone in it",
+            "tests": [
+                "staffOrgSlug names a team of the seed",
+                "the operator team has a seed person with standing in it"
+            ]
+        },
+        {
             "id": "contract-owner-pass",
             "runner": "contract",
             "title": "a non-superuser owner on real Postgres",

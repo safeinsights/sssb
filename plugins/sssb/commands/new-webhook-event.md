@@ -37,7 +37,8 @@ registered, so the steps below end at an event that is delivered, not one that i
    `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`) inside the route's
    `withTenant`, beside its `recordAuditEventIn`, or in the `alongside` of a data function that takes one. The change,
    its audit row and its event then commit together: a failed enqueue rolls the change back, so a client's retry
-   cannot make the record twice. Never `enqueueWebhookEvent` after the commit for a change of your own; it opens a
+   cannot make the record twice. Where one transaction changes many records (a job's sweep), queue their events in one
+   call, `await enqueueWebhookEventsIn(db, trx, events)`, never one call each in a loop. Never `enqueueWebhookEvent` after the commit for a change of your own; it opens a
    transaction of its own. The reference app's escalations routes (`escalation.created`, `escalation.decided`) are the
    worked examples: `https://github.com/safeinsights/sssb/tree/<ref>/apps/showcase/src/app/api/escalations`.
    Delivery is at-least-once; the scheduled tick's drain does the network effect (in `pnpm dev`, `pnpm tick` or the
@@ -49,5 +50,7 @@ registered, so the steps below end at an event that is delivered, not one that i
    `job.status_changed` (copy it, with your kind and payload); and the route that emits, that it queues on its own
    transaction. A Playwright spec registers an endpoint through the card with `registerWebhookEndpoint` from
    `@sssb/kit/testing/e2e`, which picks the kinds for it: the picker's input sits under Mantine's pills, so a plain
-   click never opens it. If the static demo emits your kind, mirror the emit in `src/demo-static/app.tsx` with
-   `world.enqueueWebhook(kind, payload)` and inspect it in the panel's Hooks tab. Finish with `pnpm verify`.
+   click never opens it. If the static demo emits your kind, mirror the emit in `src/demo-static/app.tsx`: for a change
+   the person on screen makes, `world.enqueueWebhook(kind, payload)`; for what a job does, the `enqueueWebhook` that
+   `useDemoWorld`'s `onJobCompleted` is handed, which sends to the job's own team, where `world.enqueueWebhook` would send
+   to the team on screen. See the deliveries on the team page or in the panel's Hooks tab. Finish with `pnpm verify`.

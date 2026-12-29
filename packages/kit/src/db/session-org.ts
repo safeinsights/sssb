@@ -34,8 +34,8 @@ const orgs = new Map<string, { tenantId: string; slug: string }>()
  * authorizes. This is what an id is checked against.
  */
 const current = new Map<string, string>()
-/** Each tenant row read: its id, by its slug. */
-const tenants = new Map<string, string>()
+/** Each tenant row read: its id, by its slug. Null once a lookup of a slug noted here found no row. */
+const tenants = new Map<string, string | null>()
 
 const slugKey = (tenantId: string, slug: string) => `${tenantId}\u0000${slug}`
 
@@ -73,13 +73,23 @@ export function noteTenantRow(row: { id: string; slug: string }): void {
 }
 
 /**
+ * Notes that a kit lookup found no tenant with this slug: the last id read for it no longer counts, nor does any org of
+ * a session that carries it (safeinsights/sssb#1331). A slug never noted is left out, since it may be anything a
+ * request named.
+ */
+export function noteNoTenantForSlug(slug: string): void {
+    if (tenants.has(slug)) tenants.set(slug, null)
+}
+
+/**
  * Whether `org` names the session's active org: its slug (`user.orgSlug`, the anchor `canInActiveOrg` uses), or the id
  * the latest kit lookup of that slug, in the tenant `user.tenantSlug` names, read for it. False for anything else:
- * another org's slug or id, an id no kit lookup has read, an id read for an org of the same slug in another tenant, and
- * the id of an org that the slug named before a later read gave it another (or none). The slug itself is refused when
- * it is also the id of a row of another org that a lookup has read (a slug is free text); one this process has not read
- * is not known to be another org's, and is accepted as the slug. A person in no org (`orgSlug` '') is matched only by
- * ''. `abilityActorFromUser` asks this only of a person with standing.
+ * another org's slug or id, an id no kit lookup has read, an id read for an org of the same slug in another tenant,
+ * the id of an org that the slug named before a later read gave it another (or none), and any id once the latest
+ * read of the tenant's slug found no tenant. The slug itself is refused when it is also the id of a row of another
+ * org that a lookup has read (a slug is free text); one this process has not read is not known to be another org's,
+ * and is accepted as the slug. A person in no org (`orgSlug` '') is matched only by ''. `abilityActorFromUser` asks
+ * this only of a person with standing.
  */
 export function isSessionOrg(user: { orgSlug: string; tenantSlug: string }, org: string): boolean {
     // The slug itself, unless it is also the id of a row of another org (a slug is free text).
@@ -89,7 +99,7 @@ export function isSessionOrg(user: { orgSlug: string; tenantSlug: string }, org:
     }
     if (user.orgSlug === '') return false
     const tenantId = tenants.get(user.tenantSlug)
-    return tenantId !== undefined && current.get(slugKey(tenantId, user.orgSlug)) === org
+    return typeof tenantId === 'string' && current.get(slugKey(tenantId, user.orgSlug)) === org
 }
 
 /**

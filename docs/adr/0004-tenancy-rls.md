@@ -367,3 +367,13 @@ An app with one tenant per deployment keeps `tenant_id`, row-level security and 
 offers no fork, flag or mode that skips them; it makes their overhead small instead (safeinsights/sssb#1230,
 safeinsights/sssb#1232, safeinsights/sssb#1233). The measured costs and what each alternative would give up are in
 `docs/decisions/2026-12-27-tenancy-stays-single-tenant.md`.
+
+## Addendum — 2026-12-28: FORCE holds the migrations too
+
+`FORCE ROW LEVEL SECURITY` binds the tables' owner, which is who migrates a deployment, and a migration sets no tenant.
+So a migration's `UPDATE` or `DELETE` on a tenant table reached no row there and reported no error, and a foreign key added to
+one was marked valid without its rows being checked (safeinsights/sssb#1334). `FORCE` stays: a migration lifts it around such a
+statement, inside its own transaction. The non-superuser owner pass runs every migration with `row_security` off, under
+which Postgres refuses what it would otherwise filter, on empty tables too, and the app's `down`s as well; an app names a migration
+it must let by in `rlsMigrationExceptions`. The migrator a deployment runs is unchanged.
+`docs/decisions/2026-12-28-migration-filtered-statements.md` has the measurements and the reasons.

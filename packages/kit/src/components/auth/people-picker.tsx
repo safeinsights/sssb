@@ -5,11 +5,27 @@ import { useTranslations } from 'next-intl'
 import { useRef, useState } from 'react'
 import { type SecondFactor, type SecondFactorKind, SecondFactorStep } from './second-factor-step'
 
+/** On a phone a role, a team and a tenant take two lines: the row grows for them, and they never cut the name short. */
+const PERSON_ROW = {
+    root: { height: 'auto', minHeight: 'var(--button-height)', paddingBlock: 4 },
+    label: {
+        flexShrink: 0,
+        maxWidth: '60%',
+        whiteSpace: 'normal',
+        textAlign: 'left',
+        lineHeight: 1.4,
+        overflowWrap: 'anywhere',
+    },
+    section: { minWidth: 0, overflowWrap: 'anywhere' },
+} as const
+
 export interface PickerPerson {
     id: string
     name: string
     role: string
     tenantName: string
+    /** Their team's name, given where their tenant has more than one, so that two people of it can be told apart. */
+    teamName?: string | undefined
 }
 
 /** What `onPick` may answer: the person has a second factor, and the sign-in needs a code from one of these. */
@@ -123,9 +139,16 @@ export function PeoplePicker({
                     // One pick at a time: a second one would race the first's sign-in, which may still land.
                     disabled={busy !== null && busy !== person.id}
                     data-testid={`person-${person.id}`}
+                    styles={PERSON_ROW}
                     rightSection={
-                        <Text size="xs" c="gray.7">
-                            {t('personMeta', { role: person.role, tenant: person.tenantName })}
+                        <Text size="xs" c="gray.7" ta="right">
+                            {person.teamName
+                                ? t('personMetaTeam', {
+                                      role: person.role,
+                                      team: person.teamName,
+                                      tenant: person.tenantName,
+                                  })
+                                : t('personMeta', { role: person.role, tenant: person.tenantName })}
                         </Text>
                     }
                     onClick={() => {

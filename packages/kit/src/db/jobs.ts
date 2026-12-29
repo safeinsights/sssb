@@ -339,14 +339,15 @@ async function startRetry(
 
 /**
  * Lists a team's jobs newest-first, each with its full timeline embedded (two queries, one
- * transaction). Org-filtered — the team collaboration boundary, an app-level WHERE on top of the
+ * transaction). `requestedOnly` keeps the jobs a person asked for (submitted with `requestedBy`, and their retries),
+ * filtered before `limit` counts, so a schedule's runs never push them out. Org-filtered — the team collaboration boundary, an app-level WHERE on top of the
  * tenant RLS scope (the same shape an app’s own list route has).
  */
 export async function listJobs(
     db: DbPort,
     tenantId: string,
     orgId: string,
-    opts?: { kind?: string; limit?: number },
+    opts?: { kind?: string; requestedOnly?: boolean; limit?: number },
 ): Promise<JobView[]> {
     const limit = opts?.limit ?? 20
     return db.withTenant(tenantId, async (trx) => {
@@ -355,6 +356,7 @@ export async function listJobs(
             .select(['id', 'kind', 'status', 'result_key', 'error', 'attempt', 'retry_of', 'created_at'])
             .where('org_id', '=', orgId)
             .$if(opts?.kind !== undefined, (qb) => qb.where('kind', '=', opts!.kind!))
+            .$if(opts?.requestedOnly === true, (qb) => qb.where('requested_by', 'is not', null))
             .orderBy('created_at', 'desc')
             .limit(limit)
             .execute()

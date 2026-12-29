@@ -53,8 +53,8 @@ instructions in SSSB's `plugins/sssb/commands/`.
   each tenant's rows invisible to every other tenant, and your queries run inside `db.withTenant()`, which sets the
   tenant for them.
 - An **organization**, which the product calls a **team**, is a group of people inside one tenant who work together.
-  Keep each team's slug unique across the whole app: the database allows one slug in two tenants, but `staffOrgSlug` and
-  an inbound email address name a team by its slug alone. Data that belongs to a team carries an `org_id`, and your
+  A slug names one team within a tenant, and the database lets another tenant hold it too. Keep your seed's slugs unique
+  all the same: the simulated sign-in and `findOrg` look a team up by slug alone, as `staffOrgSlug` does. Data that belongs to a team carries an `org_id`, and your
   queries filter on it inside `withTenant`. It is not a security boundary: row-level security stays per tenant.
 - A **person** belongs to one tenant and has a role in each of their teams: `admin`, `staff`, `member`, `guest` or
   `restricted`. A person marked `restricted` sees a reduced set of features. (The `staff` role is a rank that manages
@@ -79,7 +79,8 @@ generated. The removed files stay readable in SSSB's repository at the commit yo
 the `uses:` line in `.github/workflows/checks.yml`), under `apps/starter/`.
 
 Then replace the seed world in `apps/<app>/src/seed/index.ts` with your own, rather than adding yours beside it: every
-sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams.
+sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams,
+with someone in it.
 The tests name the seed's people in one file, `apps/<app>/tests/people.ts`: edit its ids to name your people by the
 roles it lists (an admin of a team, a member of the same team, an admin of another tenant).
 `apps/<app>/src/seed/people.test.ts`, which `pnpm test:unit` runs, fails at a role your seed cannot fill and at a test

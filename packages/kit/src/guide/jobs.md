@@ -21,7 +21,6 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   a ticket waiting on its customer for 30 days is closed):
 
     ```ts
-    import { sql } from 'kysely'
     import { SCHEDULER_AUDIT_ACTOR } from '@sssb/kit/core/audit'
     import { zonedDayStart } from '@sssb/kit/core/time-zone'
     import { recordAuditEventsIn } from '@sssb/kit/db/audit'
@@ -74,7 +73,8 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
                     if (found.length === 0) return found
                     await trx
                         .updateTable('tickets')
-                        .set({ status: 'resolved', updated_at: sql`now()` })
+                        // The clock `idleBefore` was read from. SQL's `now()` stays on real time, wherever the world's is.
+                        .set({ status: 'resolved', updated_at: now.toISOString() })
                         .where('id', 'in', found)
                         .execute()
                     const rows = found.map((id) => ({
@@ -108,9 +108,11 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
     ```
 
     - **The day** is the team's: `orgTimeZone`, else the deployment's zone, which a handler reads through `ctx.app`
-      (`export const appContext = { timeZone: params.ui.timeZone }` in `src/app-config/server.ts`), else UTC. The instant
-      is `db.now?.() ?? new Date()`, which the Simulator's clock moves. `Date.now()`'s day in UTC passes every gate, and
-      for some hours of every day it is not the team's, wherever their clock is not UTC's.
+      (`export const appContext = { timeZone: params.ui.timeZone }` in `src/app-config/server.ts`), else UTC. The
+      instant is `db.now?.() ?? new Date()`, which the Simulator's clock moves. Write the column the sweep compares from
+      that clock too, in every write, the insert included: SQL's `now()`, and a column's default, stay on real time, so
+      once the clock has moved past the idle window, a record touched just now already reads as idle. `Date.now()`'s day
+      in UTC passes every gate, and for some hours of every day it is not the team's, wherever their clock is not UTC's.
     - **The actor** of a change a scheduled run makes is `SCHEDULER_AUDIT_ACTOR`: the audit list shows "The scheduler",
       filters by it and finds it in a search, and an erasure never touches it. A `system:` name of your own reads as
       "System" there and is in neither the filter nor the search. A kind a person starts records that person, from the
@@ -119,7 +121,11 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
       caller, and the CodeBuild runner puts it in the build's environment as plain text. So it carries ids, never a
       name, an address or a secret.
     - **The change** and its audit rows commit together, a batch a transaction, the rows in one statement
-      (`recordAuditEventsIn`), and nobody is told before they have. Read whom to tell first, and tell them in a
+      (`recordAuditEventsIn`), and nobody is told before they have. A webhook event for each record is queued there too,
+      the batch's in one call: `await enqueueWebhookEventsIn(db, trx, found.map((id) => ({ orgId, kind, payload: { … } })))`
+      (`@sssb/kit/db/webhooks`), whose statements do not grow with the batch until it makes more than 250 deliveries. The
+      tick starts at most 100 deliveries, a tenant's endpoints in turn: 2,000 events to one endpoint take 20 ticks or
+      more, and an event for another endpoint goes out beside them. Read whom to tell first, and tell them in a
       `finally`: a run that closed some records and then failed would otherwise tell nobody, and the next finds nothing
       left to count. Bound the run, which under the in-process runner shares the tick's time. What it leaves, or a night
       with no run, the next run finds, so select records by their state, never as "yesterday's".
@@ -201,7 +207,7 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   own rows in `useDemoWorld`'s `onJobCompleted`, called once for each job that ends completed, whoever started it:
 
     ```ts
-    onJobCompleted: ({ kind, tenantSlug, orgSlug, at }, { logAudit, notifyAdminsOf }) => {
+    onJobCompleted: ({ kind, tenantSlug, orgSlug, at }, { logAudit, notifyAdminsOf, enqueueWebhook }) => {
         if (kind !== 'sweep-items' || orgSlug === null) return
         const late = items.filter((i) => i.tenantSlug === tenantSlug && i.orgSlug === orgSlug && isLate(i, at))
         if (late.length === 0) return
@@ -209,6 +215,8 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
         const by = { actorUserId: SCHEDULER_AUDIT_ACTOR, tenantSlug, orgSlug } // @sssb/kit/core/audit
         for (const item of late) logAudit('item.updated', 'Item', item.id, by)
         notifyAdminsOf(orgSlug, 'items.overdue', { count: late.length })
+        // To the job's team's endpoints: `world.enqueueWebhook` would send to the team on screen.
+        enqueueWebhook('items.overdue', { orgId: orgSlug, count: late.length })
     },
     ```
 

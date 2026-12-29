@@ -164,6 +164,25 @@ describe('listJobs', () => {
         expect(views.every((v) => v.timeline.length >= 1)).toBe(true)
         expect(views.find((v) => v.id === first.id)!.timeline.map((t) => t.status)).toEqual(['queued'])
     })
+
+    test('requestedOnly leaves out what no person asked for, before the limit counts', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { submitJob, listJobs } = await import('./jobs')
+        const { tenantId, orgId } = await ids('harbor', 'annex')
+        const submit = async (requestedBy?: string) => {
+            const input = { tenantId, orgId, kind: 'export-dockets', payload: {}, requestedBy: requestedBy ?? null }
+            const { id } = await submitJob(fakeDb, stubJobs().port, input)
+            await new Promise((r) => setTimeout(r, 5))
+            return id
+        }
+        const asked = await submit('person-asking')
+        const scheduled = [await submit(), await submit()]
+
+        const listed = async (requestedOnly: boolean) =>
+            (await listJobs(fakeDb, tenantId, orgId, { requestedOnly, limit: 2 })).map((v) => v.id)
+        expect(await listed(true)).toEqual([asked])
+        expect(await listed(false)).toEqual([...scheduled].reverse())
+    })
 })
 
 describe('listServiceJobs', () => {

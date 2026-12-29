@@ -29,6 +29,12 @@ const reading = /** @type {const} */ ({
     project: 'kit',
     test: 'packages/kit/src/adapters/real/tenant-read.contract.test.ts',
 })
+/** The owner pass's check on migrations, on real Postgres. */
+const migrating = /** @type {const} */ ({
+    suite: 'contract',
+    project: 'kit',
+    test: 'packages/kit/src/adapters/real/migration-row-security.contract.test.ts',
+})
 const unit = (/** @type {string} */ test) => /** @type {const} */ ({ suite: 'unit', project: 'kit', test })
 
 /** @type {Drill[]} */
@@ -102,6 +108,30 @@ export const DRILLS = [
         fails: 'a connection released with its transaction open is closed',
     },
     {
+        id: 'pg-pool-wait-limited',
+        file: 'packages/kit/src/adapters/real/pool-wait.ts',
+        take: 'reject(poolStopped(use.inUse, waitMs))',
+        leave: '',
+        ...unit('packages/kit/src/adapters/real/pool-wait.test.ts'),
+        fails: 'refuses a caller once no connection has changed hands for the limit',
+    },
+    {
+        id: 'pg-pool-wait-spares-a-handshake',
+        file: 'packages/kit/src/adapters/real/pool-wait.ts',
+        take: 'if (beingMade > 0) return lookIn(waitMs)',
+        leave: '',
+        ...unit('packages/kit/src/adapters/real/pool-wait.test.ts'),
+        fails: 'refuses nobody while a connection is being made',
+    },
+    {
+        id: 'pg-pool-wait-spares-a-moving-queue',
+        file: 'packages/kit/src/adapters/real/pool-wait.ts',
+        take: 'Math.max(asked, use.movedAt)',
+        leave: 'asked',
+        ...unit('packages/kit/src/adapters/real/pool-wait.test.ts'),
+        fails: 'refuses nobody while connections change hands',
+    },
+    {
         id: 'data-api-open-transaction-ended',
         file: 'packages/kit/src/adapters/real/rds-data-dialect.ts',
         take: 'if (!asConnection(connection).transactionId) return',
@@ -142,6 +172,14 @@ export const DRILLS = [
         leave: '',
         ...unit(`${DB}/session-scope.test.ts`),
         fails: 'from another database than the one its row was read from',
+    },
+    {
+        id: 'session-org-tenant-gone',
+        file: `${DB}/tenant-lookup.ts`,
+        take: 'else noteNoTenantForSlug(slug)',
+        leave: '',
+        ...unit(`${DB}/session-scope.test.ts`),
+        fails: 'once a lookup has found no tenant',
     },
     {
         id: 'session-org-write',
@@ -359,6 +397,22 @@ export const DRILLS = [
         leave: 'if (false) {',
         ...reading,
         fails: 'refuses a one-call read on a connection with a transaction open',
+    },
+    {
+        id: 'migration-filtered-statement',
+        file: `${DB}/migration-row-security.ts`,
+        take: 'await refusing(db, name,',
+        leave: 'await ((_db, _name, _direction, run) => run())(db, name,',
+        ...migrating,
+        fails: "a backfill that reaches no row as a deployment's owner",
+    },
+    {
+        id: 'migration-filtered-down',
+        file: `${DB}/owner-pass.ts`,
+        take: 'await refuseFilteredDowns(ownerDb, registry, exceptions)',
+        leave: '',
+        ...migrating,
+        fails: 'a DELETE in a down',
     },
     {
         id: 'read-only-work-writes-nothing',

@@ -13,7 +13,8 @@ Read this before writing a query, a migration, a table, a database role or funct
   audit row as its last argument, `(trx, row) => recordAuditEventIn(db, trx, {...})`. A change a provider makes (a
   role at the identity provider) has no transaction to share: record it with `recordAuditEvent(db, {...})` once the
   call has returned. An outbound webhook event for the change is queued the same way, in its transaction:
-  `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`), never after the commit.
+  `await enqueueWebhookEventIn(db, trx, { orgId, kind, payload })` (`@sssb/kit/db/webhooks`), never after the commit; for
+  a batch of changes, `enqueueWebhookEventsIn` takes a list, as `recordAuditEventsIn` does.
 - A read that must be on the audit trail (revealing a secret, say) writes its row before it answers: after `authorize`,
   do the read, any count its rate limit needs and `recordAuditEventIn` in one `withTenant`, and return what was read
   only once that has resolved, so only after the commit. A refusal that is counted or recorded has to commit too: return
@@ -23,7 +24,9 @@ Read this before writing a query, a migration, a table, a database role or funct
   timer), and never carry on past its failure.
 - Inside `withTenant`, use only the `trx` you are handed. A second `withTenant`, a `recordAuditEvent`, or any function
   that takes `db` and opens a transaction commits apart from yours on real Postgres; the simulated database, which has
-  one connection, throws.
+  one connection, throws. On `pg` it takes a second of the server's five connections while yours holds the first: with
+  all five held so, each waits for the others until SSSB refuses it, once no connection has been given back for 18
+  seconds (`DatabaseUnavailableError`, a 503), with a line in the server's log that names the likely cause.
 - Don't open one `withTenant` after another for database work that one would hold: each costs a begin, a scope and a
   commit of its own, and on the RDS Data API each of those is an HTTPS call. Two are right where something else comes
   between them (a provider, a model, storage, an HTTP call, slow computation: hold no transaction open over it), where
@@ -109,6 +112,37 @@ Read this before writing a query, a migration, a table, a database role or funct
         await db.schema.dropTable('items').execute()
     }
     ```
+
+- A migration's own `UPDATE`, `DELETE` or `SELECT` on a table that already has `FORCE` reaches no row on a deployment,
+  and reports no error: `FORCE` holds the table's owner, which is who migrates there, and a migration has no tenant. So
+  lift it around the statement. The whole migration is one transaction, and the lift locks the table, so nobody reads it
+  unprotected; requests that use it wait, or are refused, until the migration ends:
+
+    ```ts
+    await sql`ALTER TABLE items ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now()`.execute(db)
+    await sql`ALTER TABLE items NO FORCE ROW LEVEL SECURITY`.execute(db)
+    await sql`UPDATE items SET updated_at = created_at`.execute(db)
+    await sql`ALTER TABLE items FORCE ROW LEVEL SECURITY`.execute(db)
+    ```
+
+    A foreign key added to an existing column, or validated, is the same: Postgres reads the rows as the owner, finds
+    none, and marks the key valid over rows that break it (or, from a table without `FORCE`, refuses good ones). Lift
+    `FORCE` on both tables around it, whether or not the column holds anything yet. An `INSERT` into a table with
+    `FORCE` fails there instead; rows a new table starts with go in before its `ENABLE`. Adding a column (with a
+    default, or with a reference, but not both), a `NOT NULL`, a `CHECK` or an index needs no lift.
+
+    `pnpm dev` and the unit tests migrate as a superuser, which reaches every row, so only the contract tests' owner
+    pass fails such a statement, in an `up` or a `down`, on empty tables too, naming the migration and the table. It
+    cannot see one the migration does not reach on an empty database: the body of a loop over the tenants, or a
+    branch on what a table holds. Nor does it see one whose error the migration itself catches and rolls back to a
+    savepoint. A migration that has run on a deployment is never edited: if it is right, since it
+    sets each tenant itself, or a later migration repairs the rows it missed, name it with that reason in
+    `rlsMigrationExceptions` beside `rlsPolicyExceptions` (`RlsMigrationExceptions`, `@sssb/kit/db/rls-proofs`).
+    The exception repairs nothing. Before you write the repair, look at every deployment's rows: the owner's own
+    `SELECT` answers none, so lift `FORCE` to look, in one transaction that you roll back. A default of `now()` left each
+    deployment an instant of its own: take it as text (`updated_at::text`), since a JavaScript `Date` drops the
+    microseconds and matches no row. Check it against
+    `kysely_migration`'s time for the migration, since the app's own bulk edit shares an instant too.
 
 - A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
   PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;

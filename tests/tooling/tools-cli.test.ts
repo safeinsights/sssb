@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import {
     appendFileSync,
     chmodSync,
+    cpSync,
     existsSync,
     mkdirSync,
     readdirSync,
@@ -88,6 +89,19 @@ describe('sssb (the dispatcher)', () => {
         const result = sssb(root, ['constructor'])
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('unknown command "constructor"')
+    })
+
+    // From the unpacked tarball, before any install: `check-gitleaks` in a generated secret-scan job, and `add-app` in
+    // pack-and-consume, which a pull request into an integration branch does not run.
+    it('starts the commands that run uninstalled with no package beside them', () => {
+        const dir = realpathSync(makeTestTmpDir('sssb-cli-bare-'))
+        for (const part of ['bin', 'src', 'package.json'])
+            cpSync(path.join(ROOT, 'packages/tools', part), path.join(dir, part), { recursive: true })
+        const says = (name: string) =>
+            spawnSync(process.execPath, [path.join(dir, 'bin/sssb.js'), name], { cwd: root, encoding: 'utf8' }).stderr
+        expect(says('add-app')).toMatch(/^sssb add-app: name the app/)
+        expect(says('check-gitleaks')).toMatch(/^sssb check-gitleaks: usage: /)
+        expect(says('ci')).toMatch(/^usage: sssb ci /)
     })
 })
 
@@ -533,6 +547,7 @@ picked.forEach(add)
 const listing = {
     projects: projects.map((p) => ({ name: p.name, dependencies: p.dependencies ?? [], teardown: p.teardown ?? null })),
     reached: [...seen],
+    runnable: [...seen],
 }
 process.stdout.write('[dotenv] injecting env from .env\\n')
 if (process.env.SSSB_PLAYWRIGHT_LISTING) fs.writeFileSync(process.env.SSSB_PLAYWRIGHT_LISTING, JSON.stringify(listing))
@@ -718,6 +733,357 @@ process.exit(run.status ?? 1)
                 ['exec', 'playwright', 'test', '--project=destructive', '--workers=1', '--no-deps'],
             ])
         })
+    })
+
+    // safeinsights/sssb#1314: `e2e-shards` splits each app's browser tests over runners of their own.
+    describe('`--e2e-shards`: an app’s browser tests over several runners', () => {
+        type Shard = { name: string; app: string; project?: string; part?: string; run: string }
+        const matrix = (root: string, args: string[] = []) => {
+            const result = sssb(root, ['ci', 'e2e-shards', ...args])
+            const line = result.stdout.split('\n').find((l) => l.startsWith('computed matrix: '))
+            return { result, shards: line ? (JSON.parse(line.slice('computed matrix: '.length)) as Shard[]) : [] }
+        }
+        const twoApps = (label: string, beta: Record<string, unknown> = {}) => {
+            const root = workspace(label)
+            app(root, 'apps/alpha', { name: 'alpha' })
+            write(
+                path.join(root, 'apps/alpha/playwright.config.ts'),
+                "export default { projects: [{ name: 'chromium' }, { name: 'destructive' }] }\n",
+            )
+            app(root, 'apps/beta', { name: 'beta', ...beta })
+            write(path.join(root, 'apps/beta/playwright.config.ts'), 'export default {}\n')
+            return root
+        }
+
+        it('splits every app’s ordinary projects into n, and leaves the destructive one whole', () => {
+            const { result, shards } = matrix(twoApps('ci-shards'), ['--e2e-shards', '2'])
+            expect(result.status, result.stderr).toBe(0)
+            const alpha = "pnpm exec sssb ci e2e --app apps/alpha --project '!destructive' --shard"
+            expect(shards).toEqual([
+                { name: 'alpha-1-of-2', app: 'apps/alpha', project: '!destructive', part: '1/2', run: `${alpha} 1/2` },
+                { name: 'alpha-2-of-2', app: 'apps/alpha', project: '!destructive', part: '2/2', run: `${alpha} 2/2` },
+                {
+                    name: 'alpha-destructive',
+                    app: 'apps/alpha',
+                    project: 'destructive',
+                    run: 'pnpm exec sssb ci e2e --app apps/alpha --project destructive',
+                },
+                {
+                    name: 'beta-1-of-2',
+                    app: 'apps/beta',
+                    part: '1/2',
+                    run: 'pnpm exec sssb ci e2e --app apps/beta --shard 1/2',
+                },
+                {
+                    name: 'beta-2-of-2',
+                    app: 'apps/beta',
+                    part: '2/2',
+                    run: 'pnpm exec sssb ci e2e --app apps/beta --shard 2/2',
+                },
+            ])
+        })
+
+        it('changes nothing at 1, given or left out or empty', () => {
+            const root = twoApps('ci-shards-one')
+            const plain = matrix(root).shards
+            expect(plain.map((shard) => shard.name)).toEqual(['alpha', 'alpha-destructive', 'beta'])
+            expect(plain.every((shard) => shard.part === undefined)).toBe(true)
+            expect(matrix(root, ['--e2e-shards', '1']).shards).toEqual(plain)
+            expect(matrix(root, ['--e2e-shards', '']).shards).toEqual(plain)
+        })
+
+        it('takes an app’s own `sssb.e2eShards` over the flag, with or without it', () => {
+            const root = twoApps('ci-shards-own', { sssb: { e2eShards: 3 } })
+            const names = (args: string[]) => matrix(root, args).shards.map((shard) => shard.name)
+            expect(names([])).toEqual(['alpha', 'alpha-destructive', 'beta-1-of-3', 'beta-2-of-3', 'beta-3-of-3'])
+            expect(names(['--e2e-shards', '2'])).toEqual([
+                'alpha-1-of-2',
+                'alpha-2-of-2',
+                'alpha-destructive',
+                'beta-1-of-3',
+                'beta-2-of-3',
+                'beta-3-of-3',
+            ])
+        })
+
+        it.each(['0', '9', '-1', '1.5', 'two'])('refuses `--e2e-shards %s`', (value) => {
+            const { result } = matrix(twoApps('ci-shards-bad'), ['--e2e-shards', value])
+            expect(result.status).not.toBe(0)
+            expect(result.stderr).toContain(`--e2e-shards must be a whole number from 1 to 8, not ${value}`)
+        })
+
+        it.each([0, 9, 1.5, '2', null])('refuses an app’s `sssb.e2eShards` of %j', (value) => {
+            const { result } = matrix(twoApps('ci-shards-bad-own', { sssb: { e2eShards: value } }))
+            expect(result.status).not.toBe(0)
+            expect(result.stderr).toContain("apps/beta/package.json's `sssb.e2eShards` must be a whole number")
+        })
+
+        it.each<[string[], RegExp]>([
+            [['--project', 'destructive', '--shard', '1/2'], /a shard of its own, never split/],
+            [['--shard', '3/2'], /names no shard/],
+            [['--shard', 'half'], /--shard takes <i>\/<n>/],
+        ])('refuses `ci e2e %j`', (args, reason) => {
+            const dir = app(workspace('ci-shard-args'), 'apps/alpha', { name: 'alpha' })
+            const result = sssb(dir, ['ci', 'e2e', '--app', dir, ...args])
+            expect(result.status).not.toBe(0)
+            expect(result.stderr).toMatch(reason)
+        })
+
+        // The real Playwright, running the tests (none needs a browser): each shard the matrix names is run as the
+        // workflow runs it, and each test writes its name. `pnpm` here runs Playwright's CLI in the app.
+        const playwright = path.dirname(
+            createRequire(path.join(ROOT, 'apps/starter/package.json')).resolve('@playwright/test/package.json'),
+        )
+        function realApp(label: string, config: string[], specs: Record<string, string[]>) {
+            const root = workspace(label)
+            const dir = app(root, 'apps/alpha', { name: 'alpha', scripts: { 'test:e2e': 'playwright test' } })
+            mkdirSync(path.join(dir, 'node_modules/@playwright'), { recursive: true })
+            symlinkSync(playwright, path.join(dir, 'node_modules/@playwright/test'))
+            const ran = path.join(dir, 'ran.log')
+            for (const [file, titles] of Object.entries(specs)) {
+                write(
+                    path.join(dir, 't', `${file}.spec.cjs`),
+                    [
+                        "const { test } = require('@playwright/test')",
+                        "const { appendFileSync } = require('node:fs')",
+                        // `ran`, which the spec finds from its own directory.
+                        "const ran = require('node:path').join(__dirname, '../ran.log')",
+                        ...titles.map(
+                            (title) =>
+                                `test('${title}', () => appendFileSync(ran, test.info().project.name + ' ${title}\\n'))`,
+                        ),
+                    ].join('\n'),
+                )
+            }
+            write(path.join(dir, 'playwright.config.cjs'), config.join('\n'))
+            const bin = makeTestTmpDir('sssb-cli-shard-pnpm-')
+            write(
+                path.join(bin, 'pnpm'),
+                `#!/usr/bin/env node
+const args = process.argv.slice(2)
+const command = args[0] === 'run' ? ['test'] : args.slice(2)
+const run = require('node:child_process').spawnSync(process.execPath, [${JSON.stringify(path.join(playwright, 'cli.js'))}, ...command], { stdio: 'inherit' })
+process.exit(run.status ?? 1)
+`,
+            )
+            chmodSync(path.join(bin, 'pnpm'), 0o755)
+            const env = { PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? ''}` }
+            /** Runs one matrix entry as the workflow does, and answers what its tests wrote. */
+            const runShard = (shard: Shard) => {
+                rmSync(ran, { force: true })
+                const result = sssb(
+                    dir,
+                    [
+                        'ci',
+                        'e2e',
+                        '--app',
+                        dir,
+                        ...(shard.project ? ['--project', shard.project] : []),
+                        ...(shard.part ? ['--shard', shard.part] : []),
+                    ],
+                    env,
+                )
+                const tests = existsSync(ran) ? readFileSync(ran, 'utf8').split('\n').filter(Boolean) : []
+                return { result, tests }
+            }
+            return { root, runShard }
+        }
+        const SPLIT_CONFIG = [
+            'module.exports = {',
+            "    testDir: './t', workers: 1,",
+            '    projects: [',
+            "        { name: 'setup', testMatch: /setup\\.spec/, teardown: 'clean-up' },",
+            "        { name: 'clean-up', testMatch: /clean\\.spec/ },",
+            "        { name: 'chromium', testMatch: /main-\\w\\.spec/, dependencies: ['setup'] },",
+            "        { name: 'other', testMatch: /main-a\\.spec/ },",
+            "        { name: 'destructive', testMatch: /wipe\\.spec/, dependencies: ['chromium'] },",
+            '    ],',
+            '}',
+        ]
+        const SPECS = {
+            setup: ['set up'],
+            clean: ['clean up'],
+            'main-a': ['a1', 'a2'],
+            'main-b': ['b1', 'b2'],
+            'main-c': ['c1', 'c2'],
+            wipe: ['wipe'],
+        }
+
+        it.each([2, 3])(
+            'runs every test exactly once over %d shards, set-up and teardown in each shard that needs them',
+            (count) => {
+                const { root, runShard } = realApp(`ci-shards-real-${count}`, SPLIT_CONFIG, SPECS)
+                const whole = matrix(root).shards.flatMap((shard) => runShard(shard).tests)
+                const bySet = (tests: string[]) => tests.filter((t) => !/^(setup|clean-up) /.test(t)).sort()
+
+                const shards = matrix(root, ['--e2e-shards', String(count)]).shards
+                expect(shards).toHaveLength(count + 1)
+                const runs = shards.map((shard) => {
+                    const run = runShard(shard)
+                    expect(run.result.status, `${shard.name}: ${run.result.stderr}`).toBe(0)
+                    return run
+                })
+
+                expect(bySet(runs.flatMap((run) => run.tests))).toEqual(bySet(whole))
+                expect(bySet(whole)).toHaveLength(9)
+                for (const { tests, result } of runs.slice(0, -1)) {
+                    const needed = tests.some((t) => t.startsWith('chromium '))
+                    expect(tests.includes('setup set up')).toBe(needed)
+                    expect(tests.includes('clean-up clean up')).toBe(needed)
+                    if (needed) expect(result.stdout).toContain('sssb ci e2e: setup: a dependency of another project')
+                }
+                expect(runs.at(-1)!.tests).toEqual(['destructive wipe'])
+            },
+            120_000,
+        )
+
+        it('splits an app whose config declares no projects, without its `test:e2e` script', () => {
+            const { root, runShard } = realApp('ci-shards-bare', ["module.exports = { testDir: './t' }"], {
+                one: ['1'],
+                two: ['2'],
+            })
+            const runs = matrix(root, ['--e2e-shards', '2']).shards.map(runShard)
+            expect(
+                runs.map((run) => run.result.status),
+                runs.map((run) => run.result.stderr).join(),
+            ).toEqual([0, 0])
+            expect(runs.map((run) => run.tests)).toEqual([[' 1'], [' 2']])
+        }, 120_000)
+
+        // Playwright passes a shard with nothing to run, with exit 0 and no word of it.
+        it('fails a shard that has no test to run, naming what to change', () => {
+            const { root, runShard } = realApp('ci-shards-empty', SPLIT_CONFIG, {
+                ...SPECS,
+                'main-b': [],
+                'main-c': [],
+            })
+            const shards = matrix(root, ['--e2e-shards', '8']).shards.slice(0, -1)
+            const runs = shards.map(runShard)
+            const empty = runs.filter((run) => run.tests.length === 0)
+            expect(empty.length).toBeGreaterThan(0)
+            for (const run of empty) {
+                expect(run.result.status).not.toBe(0)
+                expect(run.result.stderr).toMatch(/shard \d\/8 of .* has no test to run.*fewer shards/s)
+            }
+            for (const run of runs.filter((r) => r.tests.length > 0)) expect(run.result.status).toBe(0)
+        }, 120_000)
+
+        // A skipped test is listed, and weighs nothing in Playwright's split, so it can be all a shard gets.
+        it('fails a shard that has skipped tests alone, set-up and teardown aside', () => {
+            const { root, runShard } = realApp(
+                'ci-shards-skipped',
+                [
+                    'module.exports = {',
+                    "    testDir: './t', workers: 1,",
+                    '    projects: [',
+                    "        { name: 'setup', testMatch: /setup\\.spec/ },",
+                    "        { name: 'chromium', testMatch: /main-\\w\\.spec/, dependencies: ['setup'] },",
+                    '    ],',
+                    '}',
+                ],
+                { setup: ['set up'], 'main-a': ['a1', 'a2', 'a3'] },
+            )
+            write(
+                path.join(root, 'apps/alpha/t/main-z.spec.cjs'),
+                "require('@playwright/test').test.skip('z', () => {})\n",
+            )
+            const [first, second] = matrix(root, ['--e2e-shards', '2']).shards.map(runShard)
+            expect(second!.result.status).not.toBe(0)
+            expect(second!.result.stderr).toContain('has no test to run (none, or skipped ones alone)')
+            expect(first!.result.status, first!.result.stderr).toBe(0)
+        }, 120_000)
+
+        // The matrix finds the project by the config's text. A name it cannot see must not be split.
+        it('refuses a shard that would run a `destructive` project the matrix did not find', () => {
+            const { root, runShard } = realApp(
+                'ci-shards-hidden-destructive',
+                [
+                    "const wipes = ['destr', 'uctive'].join('')",
+                    'module.exports = {',
+                    "    testDir: './t',",
+                    "    projects: [{ name: 'chromium', testMatch: /main/ }, { name: wipes, testMatch: /wipe/ }],",
+                    '}',
+                ],
+                { main: ['1'], wipe: ['wipe'] },
+            )
+            const shards = matrix(root, ['--e2e-shards', '2']).shards
+            expect(shards.map((shard) => shard.name)).toEqual(['alpha-1-of-2', 'alpha-2-of-2'])
+            const runs = shards.map(runShard)
+            const refused = runs.filter((run) => run.result.status !== 0)
+            expect(refused).toHaveLength(1)
+            expect(refused[0]!.result.stderr).toContain("Write `name: 'destructive'` literally")
+            expect(runs.flatMap((run) => run.tests)).not.toContain('destructive wipe')
+        }, 120_000)
+
+        // A listing counts what a `.only` then drops, so the run itself must refuse it.
+        it('fails a shard of a suite with a committed `.only`, whatever the config says', () => {
+            const { root, runShard } = realApp('ci-shards-only', ["module.exports = { testDir: './t' }"], {
+                b: ['b'],
+            })
+            write(path.join(root, 'apps/alpha/t/a.spec.cjs'), "require('@playwright/test').test.only('a', () => {})\n")
+            const runs = matrix(root, ['--e2e-shards', '2']).shards.map(runShard)
+            expect(runs.map((run) => run.result.status)).toEqual([1, 1])
+        }, 120_000)
+
+        it.each<[string, boolean]>([
+            ['playwright test', false],
+            ['SUITE=full playwright test', true],
+            ['NEXT_TELEMETRY_DISABLED=1 playwright test', false],
+            ['pnpm exec playwright test', false],
+            // One run of the default config, however it is written: nothing to refuse.
+            ["playwright test --grep 'a|1|2' 2>&1", true],
+            ["sh -c 'playwright test'", true],
+            ['playwright test -c playwright.config.cjs', true],
+            ['playwright test --workers=1', true],
+        ])(
+            'warns that splitting leaves `test:e2e` out when it is %j: %s',
+            (script, warns) => {
+                const { root, runShard } = realApp('ci-shards-script', ["module.exports = { testDir: './t' }"], {
+                    one: ['1'],
+                    two: ['2'],
+                })
+                write(
+                    path.join(root, 'apps/alpha/package.json'),
+                    JSON.stringify({ name: 'alpha', scripts: { 'test:e2e': script } }),
+                )
+                const run = runShard(matrix(root, ['--e2e-shards', '2']).shards[0]!)
+                expect(run.result.status, run.result.stderr).toBe(0)
+                expect(run.result.stdout.includes('WARNING: the shards run `playwright test`, not')).toBe(warns)
+            },
+            120_000,
+        )
+
+        // Its other tests would never run, in jobs that pass.
+        it.each([
+            ['playwright test && playwright test -c other.config.cjs', 'runs a config of its own (other.config.cjs)'],
+            ['playwright test --config=other.config.cjs', 'runs a config of its own (other.config.cjs)'],
+            ['playwright test -cother.config.cjs', 'runs a config of its own (other.config.cjs)'],
+            ['playwright test && node check.mjs', 'is several commands'],
+        ])('refuses to split an app whose `test:e2e` is %j', (script, why) => {
+            const root = workspace('ci-shards-refused')
+            app(root, 'apps/alpha', { name: 'alpha', scripts: { 'test:e2e': script } })
+            const run = sssb(root, ['ci', 'e2e', '--app', 'apps/alpha', '--shard', '1/2'])
+            expect(run.status).toBe(1)
+            expect(run.stderr).toContain(`(${script}) ${why}`)
+        })
+
+        it.each(['pretest:e2e', 'posttest:e2e'])(
+            'warns that splitting leaves out a `%s` hook',
+            (hook) => {
+                const { root, runShard } = realApp('ci-shards-hook', ["module.exports = { testDir: './t' }"], {
+                    one: ['1'],
+                    two: ['2'],
+                })
+                write(
+                    path.join(root, 'apps/alpha/package.json'),
+                    JSON.stringify({ name: 'alpha', scripts: { 'test:e2e': 'playwright test', [hook]: 'true' } }),
+                )
+                const run = runShard(matrix(root, ['--e2e-shards', '2']).shards[0]!)
+                expect(run.result.status, run.result.stderr).toBe(0)
+                expect(run.result.stdout).toContain(`\`${hook}\`: whatever else that does is not run`)
+            },
+            120_000,
+        )
     })
 
     it('appends `matrix=<json>` to $GITHUB_OUTPUT when it is set', () => {

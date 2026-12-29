@@ -2,7 +2,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { pinReport } from '../../packages/tools/src/commands/doctor-checks.js'
+import { pinReport } from '../../packages/tools/src/commands/doctor-pins.js'
+import { secretScanFloorReport } from '../../packages/tools/src/commands/doctor-secret-scan.js'
 import { planPins } from '../../packages/tools/src/commands/pin.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
@@ -44,7 +45,7 @@ const WORKFLOW = [
     `        uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD} # @sssb/create 0.2.0`,
     '        permissions:',
     '            contents: read',
-    '    secret-scan:',
+    '    elsewhere:',
     '        uses: someone/else/.github/workflows/scan.yml@main',
     '',
 ].join('\n')
@@ -196,15 +197,15 @@ describe('sssb pin: raising both pins', () => {
         })
         write(
             path.join(ws, '.github', 'workflows', 'more.yaml'),
-            '- uses: "SafeInsights/SSSB/.github/workflows/app-checks.yml@main"\n',
+            'jobs:\n    more:\n        uses: "SafeInsights/SSSB/.github/workflows/app-checks.yml@main"\n',
         )
         const out = sssb(ws, ['pin'])
         expect(out.status).toBe(0)
         expect(out.stdout).toContain(`checks.yml:6 (.github/workflows/app-checks.yml): v0.2.0 -> ${NEW}`)
-        expect(out.stdout).toContain(`more.yaml:1 (.github/workflows/app-checks.yml): main -> ${NEW}`)
+        expect(out.stdout).toContain(`more.yaml:3 (.github/workflows/app-checks.yml): main -> ${NEW}`)
         expect(read(ws, WORKFLOW_FILE)).toContain(`app-checks.yml@${NEW} # v0.3.0\n`)
         expect(read(ws, '.github/workflows/more.yaml')).toBe(
-            `- uses: "SafeInsights/SSSB/.github/workflows/app-checks.yml@${NEW}"\n`,
+            `jobs:\n    more:\n        uses: "SafeInsights/SSSB/.github/workflows/app-checks.yml@${NEW}"\n`,
         )
     })
 
@@ -621,10 +622,171 @@ describe("sssb pin: the secret scan's @sssb/tools floor (safeinsights/sssb#1114)
     })
 
     it('still refuses a workspace whose only workflow change would be the floor: no workflow pins SSSB', () => {
-        const { ws } = workspace('floor-no-pin', { workflow: floorStep('0.2.0'), tools: '^0.3.0' })
+        const { ws } = workspace('floor-no-pin', { workflow: `jobs:\n${floorStep('0.2.0')}`, tools: '^0.3.0' })
         const out = sssb(ws, ['pin'])
         expect(out.status).not.toBe(0)
         expect(out.stderr).toContain('no workflow under .github/workflows calls a reusable workflow')
-        expect(read(ws, WORKFLOW_FILE)).toBe(floorStep('0.2.0'))
+        expect(read(ws, WORKFLOW_FILE)).toBe(`jobs:\n${floorStep('0.2.0')}`)
+    })
+})
+
+/** What is a pin or a floor is read from the parsed YAML (safeinsights/sssb#1326). */
+describe('sssb pin: the text of a script, a comment or a file’s own names', () => {
+    /** A step whose script writes both a floor line and a call of SSSB, which are neither. */
+    const HEREDOC = [
+        '    notes:',
+        '        runs-on: ubuntu-latest',
+        '        steps:',
+        '            - run: |',
+        "                  cat > notes.yml <<'END'",
+        '                  SSSB_TOOLS_FLOOR: 0.1.0',
+        `                  uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD}`,
+        '                  END',
+        '',
+    ].join('\n')
+
+    const input = {
+        commit: NEW,
+        version: '0.3.0',
+        repository: 'safeinsights/sssb',
+        settings: null,
+        toolsSpec: '^0.3.0',
+    }
+
+    it('takes neither for a pin, raising only the job’s `uses:` and the `env`’s floor', () => {
+        const workflow = WORKFLOW + HEREDOC + floorStep('0.2.0')
+        const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: workflow }] })
+        expect(plan.refusals).toEqual([])
+        expect(plan.files[0]!.changes.map((change) => change.line)).toEqual([24, 6])
+        expect(plan.files[0]!.text).toContain('                  SSSB_TOOLS_FLOOR: 0.1.0\n')
+        expect(plan.files[0]!.text).toContain(
+            `                  uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD}\n`,
+        )
+        const report = pinReport({
+            inRepo: false,
+            version: '0.3.0',
+            stamp: `${JSON.stringify({ commit: NEW })}\n`,
+            repository: 'safeinsights/sssb',
+            workflows: [{ file: WORKFLOW_FILE, text: plan.files[0]!.text }],
+            settings: { file: SETTINGS_FILE, text: settings(NEW) },
+        })
+        expect(report.status).toBe('ok')
+    })
+
+    it('reads a floor in a workflow’s and a job’s env, and in one shared by an anchor', () => {
+        const workflow = [
+            'env: &shared',
+            '    SSSB_TOOLS_FLOOR: 0.1.0',
+            'jobs:',
+            '    sssb:',
+            `        uses: safeinsights/sssb/.github/workflows/app-checks.yml@${NEW}`,
+            '    scan:',
+            '        env:',
+            '            SSSB_TOOLS_FLOOR: 0.2.0',
+            '        steps:',
+            '            - env: *shared',
+            '              run: echo hi',
+            '',
+        ].join('\n')
+        const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: workflow }] })
+        expect(plan.files[0]!.changes.filter((c) => c.floor).map((c) => c.line)).toEqual([2, 8])
+    })
+
+    it('raises a call that a second job names by an alias once, and a floor in a container’s env', () => {
+        const workflow = [
+            'jobs:',
+            '    sssb: &call',
+            `        uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD}`,
+            '    again: *call',
+            '    scan:',
+            '        container:',
+            '            env:',
+            '                SSSB_TOOLS_FLOOR: 0.2.0',
+            '        steps:',
+            '            - run: \'[ -n "$SSSB_TOOLS_FLOOR" ] && sssb check-gitleaks ./gitleaks\'',
+            '',
+        ].join('\n')
+        const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: workflow }] })
+        expect(plan.refusals).toEqual([])
+        expect(plan.notes.filter((note) => note.includes('check-gitleaks'))).toEqual([])
+        expect(plan.files[0]!.changes.map((change) => change.line)).toEqual([8, 3])
+    })
+
+    it.each([
+        ['a comment with no `#`', `uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD} v0.2.0`],
+        ['a space inside its quotes', `uses: 'safeinsights/sssb/.github/workflows/app-checks.yml@${OLD} '`],
+    ])('refuses a call with %s, rather than leave it behind unsaid', (_, line) => {
+        const workflows = [{ file: WORKFLOW_FILE, text: `jobs:\n    sssb:\n        ${line}\n` }]
+        const plan = planPins({ ...input, workflows })
+        expect(plan.refusals).toEqual([expect.stringContaining(`${WORKFLOW_FILE}:3: the call of safeinsights/sssb`)])
+    })
+
+    it('refuses a call written on a line it cannot edit, rather than leave it behind unsaid', () => {
+        const flow = `jobs:\n    sssb: { uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD} }\n`
+        const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: flow }] })
+        expect(plan.refusals).toEqual([expect.stringContaining(`${WORKFLOW_FILE}:2: the call of safeinsights/sssb`)])
+        expect(plan.files).toEqual([])
+    })
+
+    it('takes a call it cannot edit for no refusal where it is on the commit already', () => {
+        const flow = WORKFLOW + `    flow: { uses: safeinsights/sssb/.github/workflows/app-checks.yml@${NEW} }\n`
+        const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: flow }] })
+        expect(plan.refusals).toEqual([])
+        expect(plan.files[0]!.changes.map((change) => change.from)).toEqual([OLD, NEW])
+        expect(plan.files[0]!.text).toBe(flow.replace(OLD, NEW).replace('0.2.0', '0.3.0'))
+    })
+
+    it('refuses a file that holds a pin and is not YAML', () => {
+        const broken = `jobs: [\n    uses: safeinsights/sssb/.github/workflows/app-checks.yml@${OLD}\n`
+        const plan = planPins({ ...input, workflows: [{ file: WORKFLOW_FILE, text: broken }] })
+        expect(plan.refusals).toEqual([expect.stringContaining('is not YAML this command can read')])
+    })
+
+    it('prints no control character of a workflow’s old ref or a marketplace’s name (#1326)', () => {
+        const name = 'ss\u001bsb'
+        const { ws } = workspace('control', {
+            workflow: WORKFLOW.replace(OLD, 'v\u0007x'),
+            settings: settings(OLD)
+                .replaceAll('"sssb": {', `${JSON.stringify(name)}: {`)
+                .replace('@sssb"', `@${name.replace('\u001b', '\\u001b')}"`),
+        })
+        const out = sssb(ws, ['pin'])
+        expect(out.status).toBe(0)
+        expect(out.stdout).toContain('marketplace ss?sb')
+        expect(out.stdout.replaceAll('\n', '')).not.toMatch(/\p{Cc}/u)
+    })
+
+    it('says of each job that runs the check with no floor what doctor says (safeinsights/sssb#1288)', () => {
+        const unfloored = [
+            'jobs:',
+            '    sssb:',
+            `        uses: safeinsights/sssb/.github/workflows/app-checks.yml@${NEW}`,
+            '    scan:',
+            '        steps:',
+            '            - run: sssb check-gitleaks ./gitleaks',
+            '    floored:',
+            '        steps:',
+            '            - env:',
+            '                  SSSB_TOOLS_FLOOR: 0.3.0',
+            '              run: |',
+            '                  [ -n "$SSSB_TOOLS_FLOOR" ]',
+            '                  sssb check-gitleaks ./gitleaks',
+            '    shape:',
+            '        steps:',
+            '            - run: sssb check-gitleaks --no-scan',
+            '    remark:',
+            '        steps:',
+            '            - env:',
+            '                  SSSB_TOOLS_FLOOR: 0.3.0',
+            '              run: sssb check-gitleaks ./gitleaks # held by $SSSB_TOOLS_FLOOR',
+            '',
+        ].join('\n')
+        const workflows = [{ file: WORKFLOW_FILE, text: unfloored }]
+        const plan = planPins({ ...input, workflows })
+        const doctor = secretScanFloorReport(workflows, '^0.3.0')[0]!.lines
+        expect(plan.notes.filter((note) => note.includes('check-gitleaks'))).toEqual(
+            doctor.filter((line) => line.includes('check-gitleaks')),
+        )
+        expect(plan.notes.map((note) => /\(job (\w+)\)/.exec(note)?.[1]).filter(Boolean)).toEqual(['scan', 'remark'])
     })
 })

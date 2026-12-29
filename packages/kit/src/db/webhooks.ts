@@ -12,7 +12,7 @@ import {
     WEBHOOK_SIGNATURE_HEADER,
     webhookSignatureHeader,
 } from '../core/webhook-signing'
-import type { Transaction } from 'kysely'
+import type { ExpressionBuilder, Transaction } from 'kysely'
 import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
 // TYPE-ONLY import (erased): keeps packages/kit/src/db free of a runtime @/adapters dependency — see WebhookDispatch.
@@ -27,6 +27,7 @@ import {
     resolveDrainBudget,
 } from './drain-budget'
 import { family } from './family'
+import { insertLots } from './insert-lots'
 import { keysetPage, type KeysetPage } from './keyset'
 import type { KeysetPosition } from '../core/keyset'
 import type { DB } from './schema'
@@ -71,38 +72,101 @@ export async function enqueueWebhookEventIn(
     input: WebhookEventInTransaction,
     now: Date = db.now?.() ?? new Date(),
 ): Promise<number> {
-    if ('tenantId' in input) {
+    return enqueueWebhookEventsIn(db, trx, [input], now)
+}
+
+/**
+ * {@link enqueueWebhookEventIn} for many events at once (safeinsights/sssb#1338): what a job that changes a batch of
+ * records calls beside its `recordAuditEventsIn`. However many events it is handed, it reads the transaction's tenant
+ * once and the teams' endpoints once (once more for each further `TEAMS_PER_READ` teams), and inserts every delivery
+ * together: one statement for up to `DELIVERIES_PER_INSERT` deliveries (events times the endpoints that take them), and
+ * one more for each further lot, all on `trx`, so they commit with the change or not at all. The events may be several
+ * teams', each reaching its own team's endpoints alone. Returns how many deliveries were enqueued in all; an empty list
+ * is 0, and asks nothing.
+ *
+ * Nothing is sent here. The scheduled tick's drain starts a bounded number of deliveries a tick, the tenants in turn and
+ * each tenant's endpoints in turn (`runDueDeliveries`), so a large batch is delivered over many ticks, beside whatever
+ * else is due.
+ */
+export async function enqueueWebhookEventsIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    inputs: readonly WebhookEventInTransaction[],
+    now: Date = db.now?.() ?? new Date(),
+): Promise<number> {
+    if (inputs.length === 0) return 0
+    if (inputs.some((input) => 'tenantId' in input)) {
         throw new Error(
-            'SSSB: enqueueWebhookEventIn takes no tenantId: the event is queued in the tenant its transaction is scoped to',
+            'SSSB: enqueueWebhookEventIn, like enqueueWebhookEventsIn, takes no tenantId: an event is queued in the tenant its transaction is scoped to',
         )
     }
     // Outside a tenant's transaction a deployment's row-level security shows no endpoint and the event would be lost
     // without a word, where the simulated database (which bypasses it) would fail the insert instead: refuse it alike.
     if ((await family.tenantInScope(trx)) === null) {
-        throw new Error('SSSB: enqueueWebhookEventIn runs inside db.withTenant(), on the transaction it hands you')
-    }
-    const endpoints = await trx
-        .selectFrom('webhook_endpoints')
-        .select(['id', 'event_kinds'])
-        .where('org_id', '=', input.orgId)
-        .where('enabled', '=', true)
-        .execute()
-    const matching = endpoints.filter((e) => (e.event_kinds as string[]).includes(input.kind))
-    if (matching.length === 0) return 0
-    await trx
-        .insertInto('webhook_deliveries')
-        .values(
-            matching.map((endpoint) => ({
-                tenant_id: family.scopedTenant(),
-                endpoint_id: endpoint.id,
-                event_kind: input.kind,
-                payload: family.json(input.payload),
-                next_attempt_at: now,
-            })),
+        throw new Error(
+            'SSSB: enqueueWebhookEventIn, like enqueueWebhookEventsIn, runs inside db.withTenant(), on the transaction it hands you',
         )
-        .execute()
-    return matching.length
+    }
+    const endpointsOf = new Map<string, { id: string; kinds: string[] }[]>()
+    // Each team once, however its events spell it: named in two reads, it would be sent everything twice.
+    const teams = [...new Map(inputs.map(({ orgId }) => [uuidKey(orgId), orgId])).values()]
+    for (let from = 0; from < teams.length; from += TEAMS_PER_READ) {
+        const read = trx
+            .selectFrom('webhook_endpoints')
+            .select(['id', 'org_id', 'event_kinds'])
+            .where('org_id', 'in', teams.slice(from, from + TEAMS_PER_READ))
+            .where('enabled', '=', true)
+        for (const { id, org_id, event_kinds } of await read.execute()) {
+            const team = uuidKey(org_id)
+            endpointsOf.set(team, [...(endpointsOf.get(team) ?? []), { id, kinds: event_kinds as string[] }])
+        }
+    }
+    const deliveries = inputs.flatMap(({ orgId, kind, payload }) =>
+        (endpointsOf.get(uuidKey(orgId)) ?? [])
+            .filter((endpoint) => endpoint.kinds.includes(kind))
+            .map((endpoint) => ({ endpointId: endpoint.id, kind, payload })),
+    )
+    const most = { rows: DELIVERIES_PER_INSERT, bytes: PAYLOAD_BYTES_PER_INSERT }
+    for (const lot of insertLots(deliveries, most, payloadBytes)) {
+        await trx
+            .insertInto('webhook_deliveries')
+            .values(
+                lot.map((delivery) => ({
+                    tenant_id: family.scopedTenant(),
+                    endpoint_id: delivery.endpointId,
+                    event_kind: delivery.kind,
+                    payload: family.json(delivery.payload),
+                    next_attempt_at: now,
+                })),
+            )
+            .execute()
+    }
+    return deliveries.length
 }
+
+/** A uuid however it was spelled: Postgres reads capitals, braces and missing hyphens as the same one. */
+const uuidKey = (id: string): string => id.toLowerCase().replace(/[{}-]/g, '')
+
+/** The most teams one read of the endpoints names: about 25 characters of SQL each, under the limit below. */
+const TEAMS_PER_READ = 1_000
+
+/**
+ * The most deliveries one insert holds. The RDS Data API takes at most 65,536 characters of SQL a statement (AWS's
+ * `ExecuteStatement` reference), and its driver sends about 190 for each row, so 250 leave a quarter of it spare. It is
+ * the tighter bound: Postgres's 65,535 parameters would hold 16,000 rows of four.
+ */
+const DELIVERIES_PER_INSERT = 250
+
+/**
+ * The most bytes of payload one insert holds, as a request carries them. AWS gives 4 MiB as the size of a request to the
+ * Data API, headers and JSON notation included (its `BatchExecuteStatement` reference; `ExecuteStatement`'s names no
+ * size), so 3 MiB leaves the rest of the request one. A payload larger than this goes in an insert of its own.
+ */
+const PAYLOAD_BYTES_PER_INSERT = 3 * 1024 * 1024
+
+/** A payload's bytes in the request: a `jsonb` parameter is JSON text inside the request's own JSON, escaped once more. */
+const payloadBytes = ({ payload }: { payload: WebhookEventPayload }): number =>
+    new TextEncoder().encode(JSON.stringify(JSON.stringify(payload))).byteLength
 
 /**
  * {@link enqueueWebhookEventIn} in a transaction of its own, for a caller with no change to share it with. A route
@@ -160,9 +224,10 @@ export interface DeliveryDrainOptions {
  * (webhook.delivered) and on death (webhook.dead) — the durable, append-only webhook record.
  *
  * BOUND. With a budget, one call attempts at most `budget.maxItems` deliveries and starts none after
- * `budget.deadline`, taking one due delivery from each tenant in turn, the tenants and each tenant's listed deliveries
- * in a fresh random order (./drain-budget.ts), so one tenant's slow endpoint or long backlog cannot hold another's
- * deliveries past the tick; `runScheduledTick` always passes one. Without a budget it drains every due delivery, each
+ * `budget.deadline`, taking one due delivery from each tenant in turn, and within a tenant one from each of its
+ * endpoints in turn, the tenants, the endpoints and each endpoint's listed deliveries in a fresh random order
+ * (./drain-budget.ts). So one slow endpoint or long backlog cannot hold another tenant's deliveries past the tick, nor
+ * another endpoint's of its own tenant (safeinsights/sssb#1349); `runScheduledTick` always passes one. Without a budget it drains every due delivery, each
  * tenant's oldest first. The result says how many due deliveries it left for a later tick and why. A
  * `DatabaseUnavailableError` is not counted as a failed delivery: it stops the drain and is thrown
  * (safeinsights/sssb#394).
@@ -189,13 +254,28 @@ export async function runDueDeliveries(
         (tenantId) =>
             db.withTenant(tenantId, (trx) =>
                 trx
-                    .selectFrom('webhook_deliveries')
-                    .select('id')
-                    .where('status', 'in', ['pending', 'failed'])
-                    .where('next_attempt_at', '<=', now)
-                    .orderBy('next_attempt_at', 'asc')
-                    .orderBy('id', 'asc')
-                    .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
+                    .selectFrom((due) =>
+                        due
+                            .selectFrom('webhook_deliveries')
+                            .select(['id', 'endpoint_id', 'next_attempt_at'])
+                            // Its place among its own endpoint's due deliveries, oldest first.
+                            .select((eb) =>
+                                eb.fn
+                                    .agg<string>('row_number')
+                                    .over((o) => o.partitionBy('endpoint_id').orderBy('next_attempt_at').orderBy('id'))
+                                    .as('turn'),
+                            )
+                            .where('status', 'in', ['pending', 'failed'])
+                            .where('next_attempt_at', '<=', now)
+                            .as('due'),
+                    )
+                    .select(['id', 'endpoint_id'])
+                    // Bounded, every endpoint's first before any endpoint's second (safeinsights/sssb#1349), so one
+                    // endpoint's backlog cannot fill the listing.
+                    .$if(perTenant !== null, (qb) => qb.orderBy('turn'))
+                    .orderBy('next_attempt_at')
+                    .orderBy('id')
+                    .$if(perTenant !== null, (qb) => qb.limit((eb) => deliveriesListed(eb, perTenant ?? 0)))
                     .execute(),
             ),
         (row) => row.id,
@@ -219,9 +299,28 @@ export async function runDueDeliveries(
                 counts.failed += 1
             }
         },
+        (row) => row.endpoint_id,
     )
     return { ...counts, ...left }
 }
+
+/**
+ * How many due deliveries a bounded drain lists for a tenant: `least`, or two for each of its endpoints where that is
+ * more. So every endpoint is among those the drain shuffles, however many have a backlog, and one whose oldest delivery
+ * cannot be claimed has another to offer. `DELIVERIES_LISTED_MOST` keeps the answer inside the RDS Data API's 1 MiB.
+ */
+const deliveriesListed = (eb: ExpressionBuilder<DB, never>, least: number) =>
+    eb
+        .selectFrom('webhook_endpoints')
+        .select((e) =>
+            e
+                .fn<number>('greatest', [
+                    e.val(least),
+                    e.fn('least', [e(e.fn.countAll(), '*', e.lit(2)), e.lit(DELIVERIES_LISTED_MOST)]),
+                ])
+                .as('listed'),
+        )
+const DELIVERIES_LISTED_MOST = 4_000
 
 interface Claim {
     attempt: number

@@ -6,15 +6,17 @@ import {
     readAcceptancesForUser,
     readAgreement,
 } from '../../db/agreements'
-import { recordAuditEventIn } from '../../db/audit'
+import { AUDIT_DETAIL_MAX_BYTES, recordAuditEventIn, recordAuditEventsIn } from '../../db/audit'
 import { keysetPage } from '../../db/keyset'
 import { getNotificationsForRecipient, readPrefRows } from '../../db/notifications'
 import { orgTimeZone } from '../../db/org-time-zone'
+import { addReplayTargets, dropReplayTargets } from '../../db/personal-data-replay'
 import { readDirectory } from '../../db/people-directory'
 import { sessionOrgOf, sessionTenantOf } from '../../db/session-scope'
 import type { AuthUser } from '../../ports/auth'
 import { emulatedDataApi, type DataApiCallKind, type DataApiCost } from '../../testing/contract'
 import { orgRowsOf } from '../org-rows'
+import { createEndpoint, enqueueWebhookEventIn, enqueueWebhookEventsIn } from '../../db/webhooks'
 import { signInDirectory } from '../people-directory'
 import { sessionHash, signInAudit } from '../sign-in-audit'
 
@@ -247,6 +249,91 @@ describe('what a request costs on the RDS Data API', () => {
         await checked(warm.result)
         expect(cold.cost, `${name}, cold:\n${cold.statements.join('\n')}`).toEqual(BUDGETS[name]!.cold)
         expect(warm.cost, `${name}, warm:\n${warm.statements.join('\n')}`).toEqual(BUDGETS[name]!.warm)
+    })
+})
+
+describe('what queueing webhook events costs (safeinsights/sssb#1338)', () => {
+    // Every second event of a batch is a second team's, which has no endpoint.
+    const annex = randomUUID()
+    const events = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+            orgId: i % 2 === 0 ? team.orgId : annex,
+            kind: 'docket.filed' as const,
+            payload: { docketId: `d-${i}`, label: 'a docket', orgId: team.orgId },
+        }))
+    const queue = async (count: number) => {
+        const work = () =>
+            db.withTenant(team.tenantId, (trx) =>
+                count === 1
+                    ? enqueueWebhookEventIn(db, trx, events(1)[0]!)
+                    : enqueueWebhookEventsIn(db, trx, events(count)),
+            )
+        const cold = await dataApi.measure(work, { cold: true })
+        const warm = await dataApi.measure(work)
+        return { queued: warm.result, cold: cold.cost, warm: warm.cost }
+    }
+
+    test('100 events for a team and 100 for another, in one call, cost what one event does', async () => {
+        await createEndpoint(db, {
+            ...team,
+            url: 'https://depot.example.test/in',
+            eventKinds: ['docket.filed'],
+            secret: 'whsec_budget',
+            createdBy: 'user_ana',
+        })
+        // The tenant in scope, the team's endpoints, one insert.
+        const budget = {
+            cold: cost(9, 1, { begin: 1, scope: 1, commit: 1, work: 3, describe: 3 }),
+            warm: cost(6, 1, { begin: 1, scope: 1, commit: 1, work: 3 }),
+        }
+        expect(await queue(1)).toEqual({ queued: 1, ...budget })
+        expect(await queue(200), 'the first team’s 100 have an endpoint').toEqual({ queued: 100, ...budget })
+        expect((await queue(0)).warm.byKind.work).toBe(0)
+    })
+})
+
+describe('what a long list costs (safeinsights/sssb#1350)', () => {
+    test('100 audit rows cost what one does, and 1,000 are recorded in one transaction', async () => {
+        const actor = `user_${randomUUID()}`
+        // Every column given, and each detail as large as one may be: the most a row costs in a statement.
+        const rows = (count: number) =>
+            Array.from({ length: count }, (_, i) => ({
+                orgId: team.orgId,
+                actorUserId: actor,
+                credential: { kind: 'api-token' as const, id: `t-${i}` },
+                action: 'docket.filed' as never,
+                subjectType: 'Docket' as never,
+                subjectId: `d-${i}`,
+                detail: { note: 'x '.repeat((AUDIT_DETAIL_MAX_BYTES - 20) / 2) },
+            }))
+        const record = (count: number) => () =>
+            db.withTenant(team.tenantId, (trx) => recordAuditEventsIn(db, trx, rows(count)))
+        const warm = async (count: number) => {
+            await dataApi.measure(record(count))
+            return (await dataApi.measure(record(count))).cost
+        }
+        const one = await warm(1)
+        expect(one).toEqual(cost(4, 1, { begin: 1, scope: 1, commit: 1, work: 1 }))
+        expect(await warm(100)).toEqual(one)
+        expect(await warm(1_000)).toEqual(cost(8, 1, { begin: 1, scope: 1, commit: 1, work: 5 }))
+        const recorded = await db
+            .getDb()
+            .selectFrom('audit_events')
+            .select((eb) => eb.fn.countAll<string>().as('n'))
+            .where('actor_user_id', '=', actor)
+            .executeTakeFirstOrThrow()
+        expect(Number(recorded.n)).toBe(2 * 1_101)
+    })
+
+    test('a restore that undid a thousand erasures in a tenant can have its replay started', async () => {
+        const targets = Array.from({ length: 1_000 }, () => ({ requestId: randomUUID(), entry: { v: 1 } }))
+        expect(await addReplayTargets(db, team.tenantId, 'plan', targets)).toBe(1_000)
+        expect(await addReplayTargets(db, team.tenantId, 'plan', targets), 'none is new').toBe(0)
+        await dropReplayTargets(
+            db,
+            team.tenantId,
+            targets.map((target) => target.requestId),
+        )
     })
 })
 

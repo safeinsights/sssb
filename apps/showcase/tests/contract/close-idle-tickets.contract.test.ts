@@ -3,6 +3,7 @@ import type { JobHandler } from '@sssb/kit/ports/jobs'
 import { portFor } from '@sssb/tools/ports'
 import { sql } from 'kysely'
 import { beforeAll, expect, test, vi } from 'vitest'
+import { createTicket, updateTicket } from '../../src/domain/db/tickets'
 import { closeIdleTicketsHandler } from '../../src/jobs/close-idle-tickets'
 
 /**
@@ -93,6 +94,16 @@ test('a ticket reopened while the sweep waits on it stays open, with no audit ro
     }))
     expect(ticket.status).toBe('open')
     expect(trail).toEqual([])
+})
+
+// `updated_at` is a bound value (the world clock's, where there is one), so the driver has to type it.
+test('a ticket is opened and edited with the time the app writes', async () => {
+    const before = Date.now()
+    const input = { tenantId, fallbackSlug: 'northwind', orgId, subject: 'Waiting', body: '' }
+    const opened = await createTicket(dataApi.db, input)
+    const edited = await updateTicket(dataApi.db, tenantId, orgId, opened.id, { status: 'pending' })
+    expect(Date.parse(opened.updatedAt)).toBeGreaterThanOrEqual(before)
+    expect(Date.parse(edited!.updatedAt)).toBeGreaterThanOrEqual(Date.parse(opened.updatedAt))
 })
 
 test('a full batch takes no more calls than a batch of one', async () => {
