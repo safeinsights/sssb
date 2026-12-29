@@ -49,9 +49,14 @@ export async function run(args) {
     const dataDir = process.env['APP_DATA_DIR'] ?? path.join(root, '.data')
 
     console.log(`serving standalone build on http://localhost:${port} (world: ${dataDir})`)
-    const child = spawn(process.execPath, [server], {
+    // HOSTNAME is the name `localhost`, as check-server.js has it: under `127.0.0.1` Next names itself `localhost` and
+    // fetches every request Clerk's middleware rewrites over the network, back to itself, so a real-mode build answers no
+    // page (ADR-0001, addendum 2026-11-19; safeinsights/sssb#1302). `ipv4first` keeps the one address the name binds the
+    // IPv4 loopback, where this server has always listened and where it is asked by address: macOS resolves `localhost`
+    // to `::1` first.
+    const child = spawn(process.execPath, ['--dns-result-order=ipv4first', server], {
         stdio: 'inherit',
-        env: { ...process.env, PORT: port, HOSTNAME: '127.0.0.1', APP_DATA_DIR: dataDir },
+        env: { ...process.env, PORT: port, HOSTNAME: 'localhost', APP_DATA_DIR: dataDir },
         cwd: serverDir,
     })
     // A signal sent to this process alone (`kill <pid>`, a supervisor, a CI cancel) is forwarded, so the server does not
