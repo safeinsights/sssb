@@ -11,7 +11,8 @@ import { docketStampsEraser, docketWatchesEraser } from './db/migrations/1005_do
  * - the policy waits for an operator's approval, holds for three days and tells the person's team admins and the
  *   operators.
  *
- * The hooks do nothing of their own (the fixture has no storage or outside tool): they are here so the request
+ * `lock` takes the person's dockets, newest first, as an app whose own change locks several of them in that order would.
+ * The other hooks do nothing of their own (the fixture has no storage or outside tool). They are all here so the request
  * service's calls to them run on every test. A test that needs a hook to block or answer `pending` passes an inventory
  * of its own.
  *
@@ -45,5 +46,15 @@ export const personalData: AppPersonalData = {
     noPersonalData: [],
     covers: [],
     precheck: () => Promise.resolve({ ok: true }),
+    lock: ({ subject, trx }) =>
+        trx
+            .selectFrom('dockets')
+            .select('id')
+            .where('tenant_id', '=', subject.tenantId)
+            .where('created_by_user_id', '=', subject.userId)
+            .orderBy('created_at', 'desc')
+            .orderBy('id', 'desc')
+            .forUpdate()
+            .execute(),
     erase: () => Promise.resolve('done'),
 }

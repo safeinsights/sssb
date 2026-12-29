@@ -1,6 +1,6 @@
 import { personalData } from '@sssb/app-config/personal-data'
-import { Kysely, sql } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Kysely, sql, type Transaction } from 'kysely'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import type { AppPersonalData } from '../core/personal-data'
 import type { DbPort } from '../ports/db'
@@ -343,6 +343,53 @@ describe('eraseInventoryTables', () => {
             .where('id', '=', mine)
             .executeTakeFirst()
         expect(row?.created_by_user_id).toBe(input.userId)
+    })
+
+    it("runs the lock hook's locks after the running request is found and before any table is changed", async () => {
+        const input = person()
+        const id = await docket(harbor, input.userId)
+        const seen: string[] = []
+        const lock = async (trx: Transaction<DB>) => {
+            const rows = await trx
+                .selectFrom('dockets')
+                .select('created_by_user_id')
+                .where('id', '=', id)
+                .forUpdate()
+                .execute()
+            const { rows: role } = await sql<{ role: string }>`SELECT current_user AS role`.execute(trx)
+            seen.push(rows[0]!.created_by_user_id, role[0]!.role)
+        }
+        await expect(eraseInventoryTables(port, harbor, input, undefined, lock)).rejects.toThrow(
+            /no running erase request/,
+        )
+        expect(seen).toEqual([])
+        await running(harbor, input)
+        expect(await eraseInventoryTables(port, harbor, input, undefined, lock)).toMatchObject({ dockets: 1 })
+        expect(seen).toEqual([input.userId, 'app_user'])
+    })
+
+    it('calls no lock hook where every entry has a generated eraser: there is no transaction to lock in', async () => {
+        const input = person()
+        await running(harbor, input)
+        const lock = vi.fn(async () => undefined)
+        await eraseInventoryTables(port, harbor, input, generatedInventory, lock)
+        expect(lock).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ['an UPDATE', (trx: Transaction<DB>) => trx.updateTable('dockets').set({ label: 'x' }).execute()],
+        ['a raw DELETE', (trx: Transaction<DB>) => sql`DELETE FROM dockets`.execute(trx)],
+        ['a role change', (trx: Transaction<DB>) => sql`RESET ROLE`.execute(trx)],
+        ['a setting', (trx: Transaction<DB>) => sql`SELECT set_config('role', 'none', true)`.execute(trx)],
+    ])('refuses %s in the lock hook, and changes nothing', async (_, statement) => {
+        const input = person()
+        const id = await docket(harbor, input.userId)
+        await running(harbor, input)
+        await expect(eraseInventoryTables(port, harbor, input, undefined, statement)).rejects.toThrow(
+            /the `lock` hook ran .*it may only read and lock rows/,
+        )
+        const row = await db.selectFrom('dockets').selectAll().where('id', '=', id).executeTakeFirstOrThrow()
+        expect(row).toMatchObject({ created_by_user_id: input.userId, label: 'L' })
     })
 
     it('passes the database refusal through: a generated eraser that does not exist', async () => {

@@ -1,5 +1,5 @@
 import { personalData } from '@sssb/app-config/personal-data'
-import { Kysely } from 'kysely'
+import { Kysely, sql } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import type { AppPersonalData, PersonalDataPolicy } from '../core/personal-data'
@@ -1123,6 +1123,88 @@ describe('runPersonalDataRequest', () => {
         await runPersonalDataRequest(port, harbor, other.request.id, { ...deps(hooked), appContext: asked }, T0)
         expect(asked).toHaveBeenCalled()
         expect(seen).toEqual([passed])
+    })
+
+    it("calls the app's lock hook on the first pass and the settle pass, with the app context and no db (#1348)", async () => {
+        const passed = { docketClerk: { stamp: (id: string) => `passed:${id}` } }
+        const seen: Record<string, unknown>[] = []
+        const openers: string[][] = []
+        const id = person
+        // Its only hook: the app context is asked for on its account alone.
+        const inventory: AppPersonalData = {
+            policy: zero.policy,
+            tables: zero.tables,
+            noPersonalData: zero.noPersonalData,
+            covers: zero.covers,
+            lock: async ({ trx, ...rest }) => {
+                seen.push(rest)
+                const named = await trx
+                    .selectFrom('dockets')
+                    .select('created_by_user_id')
+                    .where('created_by_user_id', '=', id)
+                    .forUpdate()
+                    .execute()
+                openers.push(named.map((row) => row.created_by_user_id))
+            },
+        }
+        const { request } = await operatorRequest(person, inventory)
+        const run = { ...deps(inventory), appContext: async () => passed as never }
+        expect((await runPersonalDataRequest(port, harbor, request.id, run, T0)).outcome).toBe('settling')
+        const settleAt = at(PERSONAL_DATA_SETTLE_MS)
+        expect((await runPersonalDataRequest(port, harbor, request.id, run, settleAt)).outcome).toBe('done')
+        // Before the tables were changed on the first pass; nothing was left to lock on the second.
+        expect(openers).toEqual([[id], []])
+        const subject = expect.objectContaining({ tenantId: harbor, requestId: request.id, userId: id })
+        expect(seen).toEqual([
+            { subject, app: passed, now: T0, pass: 'first' },
+            { subject, app: passed, now: settleAt, pass: 'settle' },
+        ])
+    })
+
+    it('fails the step with its own code, nothing changed, when the lock hook throws, and finishes on the retry', async () => {
+        let locked = false
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                lock: async () => {
+                    if (!locked) throw new Error('could not obtain lock on row of fixture-gone')
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        const named = () => db.selectFrom('dockets').select('id').where('created_by_user_id', '=', person).execute()
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'step-4.lock',
+        })
+        expect(await reread(request.id)).toMatchObject({ attempts: 1, lastError: 'step-4.lock' })
+        expect(await named()).toHaveLength(1)
+        locked = true
+        expect((await runPersonalDataRequest(port, harbor, request.id, deps(inventory), at(60_000))).outcome).toBe(
+            'settling',
+        )
+        expect(await named()).toEqual([])
+    })
+
+    it("records the tables' step, nothing changed, when the lock hook swallows a statement the database refused", async () => {
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                lock: async ({ trx }) => {
+                    // The failed statement aborts the transaction: the next one, the first table's, is refused.
+                    await sql`SELECT 1 / 0`.execute(trx).catch(() => undefined)
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).toMatchObject({
+            outcome: 'failed',
+            code: 'step-4.inventory',
+        })
+        expect(
+            await db.selectFrom('dockets').select('id').where('created_by_user_id', '=', person).execute(),
+        ).toHaveLength(1)
     })
 
     it("leaves the request running, backed off, while the app's erase hook answers pending", async () => {

@@ -35,21 +35,40 @@ function openingText(node: RootOperationNode): string {
     return first?.kind === 'RawNode' ? openingText(first as RootOperationNode) : ''
 }
 
-const plugin: KyselyPlugin = {
+/** Thrown for a statement of a personal-data `lock` hook's that is not a read. */
+export class NotALockError extends Error {
+    constructor(what: string) {
+        super(`SSSB personal data: the \`lock\` hook ran ${what}: it may only read and lock rows (\`forUpdate()\`)`)
+        this.name = 'NotALockError'
+    }
+}
+
+/** Refuses what does not open as a read, with the error `refusal` makes of what it was. */
+const readsPlugin = (refusal: (what: string) => Error): KyselyPlugin => ({
     transformQuery({ node }) {
         if (node.kind === 'SelectQueryNode') return node
-        if (node.kind !== 'RawNode') throw new NotAReadError(`a ${node.kind.replace(/(?:Query)?Node$/, '')}`)
+        if (node.kind !== 'RawNode') throw refusal(`a ${node.kind.replace(/(?:Query)?Node$/, '')}`)
         const text = openingText(node)
         const keyword = /^[\s(]*([a-z]+)/i.exec(text)?.[1]?.toLowerCase()
-        if (keyword !== undefined && !READS.has(keyword)) throw new NotAReadError(`\`${keyword.toUpperCase()}\``)
+        if (keyword !== undefined && !READS.has(keyword)) throw refusal(`\`${keyword.toUpperCase()}\``)
         // A `SET LOCAL` by another name: a policy that reads it would find it on one engine and not on another.
         if (/^[\s(]*select\s+(?:all\s+)?(?:pg_catalog\.)?set_config\s*\(/i.test(text)) {
-            throw new NotAReadError('`set_config`, which no later statement of it would see')
+            throw refusal('`set_config`, which no later statement of it would see')
         }
         return node
     },
     transformResult: ({ result }) => Promise.resolve(result),
-}
+})
+
+const readOnlyWork = readsPlugin((what) => new NotAReadError(what))
+const lockHook = readsPlugin((what) => new NotALockError(what))
 
 /** `trx`, refusing what is not a read. */
-export const readsOnly = (trx: Transaction<DB>): Transaction<DB> => trx.withPlugin(plugin)
+export const readsOnly = (trx: Transaction<DB>): Transaction<DB> => trx.withPlugin(readOnlyWork)
+
+/**
+ * `trx` for a personal-data `lock` hook (`PersonalDataLockContext`): refuses the same statements in words of its own. Its
+ * transaction is not read-only, since Postgres refuses a row lock in one that is, so nothing stands behind this: a write
+ * inside a `WITH`, or an already compiled statement, runs.
+ */
+export const locksOnly = (trx: Transaction<DB>): Transaction<DB> => trx.withPlugin(lockHook)

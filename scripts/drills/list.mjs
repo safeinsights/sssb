@@ -81,6 +81,14 @@ export const DRILLS = [
         fails: 'one claims it',
     },
     {
+        id: 'erasure-lock-hook',
+        file: `${DB}/personal-data-inventory.ts`,
+        take: 'if (lock) await lock(locksOnly(trx))',
+        leave: '',
+        ...overlap,
+        fails: 'opposite orders both finish, with the lock hook',
+    },
+    {
         id: 'simulated-world-rewrite-lock',
         file: 'packages/kit/src/adapters/fake/pglite-dialect.ts',
         take: 'const release = await this.#lock.acquire()\n        try {\n            return await work()',

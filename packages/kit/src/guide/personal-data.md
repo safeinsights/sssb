@@ -35,6 +35,41 @@ Read this before adding a table, a column that names a person, storage objects, 
 - Storage objects, outside tools and anything provisioned for the person belong to the `erase` hook. It is idempotent,
   since every run calls it again, and answers `pending` while its part is unfinished. `precheck` answers "not yet" with
   a reason code (the person still owns live content, say) and never writes.
+- An app whose own change locks two or more rows a person can be named in may add a `lock` hook
+  (`PersonalDataLockContext`); any other app skips it. The erasure meets those rows in an order of its own, so the two
+  can deadlock, and Postgres aborts one of them (`40P01`): the erasure, which is tried again, or the person's request,
+  which is not. `lock` runs first in the transaction that erases every entry without `eraser: 'generated'`, on every
+  run, the settle pass included. Take there the locks your change takes, in its order, a parent before its children
+  where that is how you do it:
+
+    ```ts
+    // The change locks the person's items newest first, so this does too.
+    lock: ({ subject, trx }) =>
+        trx
+            .selectFrom('items')
+            .select('id')
+            .where('created_by_user_id', '=', subject.userId)
+            .orderBy('created_at', 'desc')
+            .orderBy('id', 'desc')
+            .forUpdate()
+            .execute(),
+    ```
+
+    - It locks only. Its `trx` refuses a statement that opens as anything but a read, but not a write inside a `WITH`.
+      `app_user` needs an UPDATE on the table (one column's is enough) for `forUpdate()`, so a table it may only delete from
+      cannot be locked here. It is handed no `db`: a second `withTenant`, through a port of `context.app` say, can wait for ever on
+      a row this one locked.
+    - Let an error out. The step then fails as `step-4.lock`, nothing is changed, and it is tried again. One you catch
+      (a `.noWait()` that found the row locked) has already aborted the transaction, so the first table's statement fails
+      instead (`step-4.inventory`), which says nothing of the cause.
+    - Its locks are held until every such table is erased, and it waits for a lock as long as the erasure's own statements
+      would: the server's time limit, or 45 seconds a statement on the RDS Data API. `.noWait()` fails at once instead.
+    - It does not reach an entry with a generated eraser, each in a transaction of its own, nor a row that comes to name
+      the person after it has looked. The static demo never calls it. Only a test on real Postgres (`pnpm test:contract`)
+      shows the deadlock, or that your order is right: the simulated database never overlaps two transactions.
+    - Where a change may safely run twice, running it again when it fails with `40P01` is the other answer: it needs no
+      order, and covers two changes of your own as well.
+
 - The policy has no defaults: `selfErase` (`immediate`; `request`, for an operator's approval; or `none`), `holdDays`,
   `notifyDuringHold` and `selfExport`. A route starts and moves requests through `@sssb/kit/server-lib/personal-data`
   after authorizing: `authorize(user, orgId, 'erase', { type: 'User', ownerId: user.id })` for the person's own

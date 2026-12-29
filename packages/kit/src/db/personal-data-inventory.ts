@@ -4,6 +4,7 @@ import type { AnyAppPersonalData, PersonEraseAction, PersonMatch } from '../core
 import type { DbPort } from '../ports/db'
 import { personEraserSpecProblems, type PersonEraserSpec } from './person-eraser'
 import { erasePersonFromTable, type PersonErasureInput } from './personal-data'
+import { locksOnly } from './reads-only'
 import type { DB } from './schema'
 
 /**
@@ -34,6 +35,11 @@ import type { DB } from './schema'
  * person, these addresses and these replacements (what the generated erasers check in the database), so a stray call
  * cannot erase anyone.
  *
+ * `lock` is the app's `lock` hook, bound by the request service (safeinsights/sssb#1348): it takes the app's row locks in
+ * the `withTenant` of the plain entries, once the running request is found and before the first table, when that
+ * transaction holds no row lock yet. It gets a transaction that sends only reads (`locksOnly`). With no plain entry there
+ * is no such transaction, and it is not called.
+ *
  * Idempotent: a second call with the same input matches nothing (every match column of a kept row was replaced) and
  * reports 0 for every table. Returns the rows changed or deleted per table, keyed by table, in the inventory's order.
  * Throws what the database throws.
@@ -43,6 +49,7 @@ export async function eraseInventoryTables(
     tenantId: string,
     input: PersonErasureInput,
     inventory: AnyAppPersonalData = personalData,
+    lock?: (trx: Transaction<DB>) => Promise<unknown>,
 ): Promise<Readonly<Record<string, number>>> {
     const entries = inventory.tables.map(specOf)
     const problems = [...inputProblems(input), ...entryProblems(entries)]
@@ -56,6 +63,7 @@ export async function eraseInventoryTables(
     if (plain.length > 0) {
         await db.withTenant(tenantId, async (trx) => {
             await requireRunningRequest(trx, tenantId, input, emails)
+            if (lock) await lock(locksOnly(trx))
             for (const entry of plain)
                 counts[entry.spec.table] = await eraseFromTable(trx, tenantId, entry.spec, input, emails)
         })
