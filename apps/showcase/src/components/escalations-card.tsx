@@ -21,6 +21,14 @@ export interface EscalationTarget {
     name: string
 }
 
+/**
+ * A row's text beside its controls (safeinsights/sssb#1365). The controls keep their width, so their labels are never
+ * cut, and go under the text where a narrow screen leaves it less than this much. `anywhere` wraps a long unbroken
+ * subject (a pasted address) in its place, rather than letting it run under them.
+ */
+const ROW_TEXT = { flex: '1 1 12rem', minWidth: 0, overflowWrap: 'anywhere' } as const
+const ROW_CONTROLS = { flexShrink: 0 }
+
 const STATUS_KEY: Record<string, string> = {
     open: 'statusOpen',
     accepted: 'statusAccepted',
@@ -103,10 +111,9 @@ export function EscalationsCard({
                                 <Group
                                     key={escalation.id}
                                     justify="space-between"
-                                    wrap="nowrap"
                                     data-testid={`escalation-sent-${escalation.id}`}
                                 >
-                                    <Stack gap={2}>
+                                    <Stack gap={2} style={ROW_TEXT}>
                                         <Text size="sm" fw={600}>
                                             {escalation.subject}
                                         </Text>
@@ -114,7 +121,7 @@ export function EscalationsCard({
                                             {t('toLabel', { org: escalation.responderOrgName })}
                                         </Text>
                                     </Stack>
-                                    <Group gap="xs" wrap="nowrap">
+                                    <Group gap="xs" wrap="nowrap" style={ROW_CONTROLS}>
                                         <span data-testid={`escalation-status-${escalation.id}`}>
                                             <StatusBadge status={escalation.status} />
                                         </span>
@@ -154,10 +161,9 @@ export function EscalationsCard({
                                 <Group
                                     key={escalation.id}
                                     justify="space-between"
-                                    wrap="nowrap"
                                     data-testid={`escalation-received-${escalation.id}`}
                                 >
-                                    <Stack gap={2}>
+                                    <Stack gap={2} style={ROW_TEXT}>
                                         <Text size="sm" fw={600}>
                                             {escalation.subject}
                                         </Text>
@@ -165,7 +171,7 @@ export function EscalationsCard({
                                             {t('fromLabel', { org: escalation.requesterOrgName })}
                                         </Text>
                                     </Stack>
-                                    <Group gap="xs" wrap="nowrap">
+                                    <Group gap="xs" wrap="nowrap" style={ROW_CONTROLS}>
                                         <span data-testid={`escalation-status-${escalation.id}`}>
                                             <StatusBadge status={escalation.status} />
                                         </span>

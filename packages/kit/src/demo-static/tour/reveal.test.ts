@@ -636,6 +636,51 @@ describe("an app's fixed and sticky bars", () => {
         expect(await reveal(stuck(viewport() - 40))).toEqual({ scrolled: true, coveredBy: 'bar' })
     })
 
+    it("presses the Simulator's pill painted over a tall footer, and counts it covered under one painted over it", async () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 140, 140, 0, window.innerWidth), 'fixed')
+        const pill = pinned(() => rectOf(barTop - 50, 40, 100, 120), 'fixed')
+        pill.setAttribute('data-testid', 'simulator-pill')
+        pill.scrollIntoView = vi.fn()
+        const inPill = (y: number) => y >= barTop - 50 && y < barTop - 10
+        const inFooter = (y: number) => y >= barTop - 140 && y < barTop
+        const paint = (order: Element[]) => (_x: number, y: number) => [
+            ...order.filter((box) => (box === pill ? inPill(y) : inFooter(y))),
+            document.body,
+        ]
+        document.elementsFromPoint = paint([pill, footer])
+        expect(await reveal(pill)).toEqual({ scrolled: false, coveredBy: null })
+        document.elementsFromPoint = paint([footer, pill])
+        expect(await reveal(pill)).toEqual({ scrolled: true, coveredBy: 'footer' })
+        // Painted over the tall footer, but under a second bar across its lower rows.
+        const notice = pinned(() => rectOf(barTop - 30, 30, 0, window.innerWidth), 'fixed')
+        document.elementsFromPoint = (_x: number, y: number) => [
+            ...(y >= barTop - 30 && y < barTop ? [notice] : []),
+            ...(inPill(y) ? [pill] : []),
+            ...(inFooter(y) ? [footer] : []),
+            document.body,
+        ]
+        expect(await reveal(pill)).toEqual({ scrolled: true, coveredBy: 'footer' })
+    })
+
+    it('counts a footer painted over the Simulator panel as covering a control in it', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'fixed')
+        const panel = pinned(() => rectOf(0, viewport(), 0, window.innerWidth), 'sticky')
+        panel.setAttribute('data-testid', 'simulator-panel')
+        const control = document.createElement('button')
+        control.getBoundingClientRect = () => rectOf(barTop - 40, 30)
+        panel.append(control)
+        document.elementsFromPoint = (_x: number, y: number) => [
+            ...(y >= barTop - 56 && y < barTop ? [footer] : []),
+            panel,
+            document.body,
+        ]
+        expect(bottomInset(control)).toBe(barTop - 56)
+    })
+
     it('words each as the miss a script records', () => {
         expect(coveredMiss('bar')).toBe('under the tour bar')
         expect(coveredMiss('header')).toBe('under a fixed header')
