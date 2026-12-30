@@ -14,7 +14,8 @@ can be named in: without it, that change and an erasure can wait on each other, 
 person's request. Any other app can skip it. An app without the hook erases exactly as before, and the upgrade does nothing to a
 running deployment.
 
-**To adopt.** In `src/app-config/personal-data.ts`, take the locks your change takes, in its order:
+**To adopt.** In `src/app-config/personal-data.ts`, add `lock` beside `policy`, and take the locks your change takes, in
+its order:
 
 ```ts
 lock: ({ subject, trx }) =>
@@ -28,7 +29,8 @@ lock: ({ subject, trx }) =>
         .execute(),
 ```
 
-It may only read and lock, and lets its errors out: the erasure's step then fails as `step-4.lock` and is tried again. The
+Lock every row the erasure writes, as strongly as it does: `forNoKeyUpdate()` for an entry with `rows: 'keep'`, `forUpdate()`
+for `rows: 'delete'`. No gate sees one that is missing or too weak. The hook may only read and lock, and lets its errors out: the erasure's step then fails as `step-4.lock` and is tried again. The
 guide's `personal-data` topic has the rest.
 
 **Now deletable.** A table listed under `covers`, and erased by hand in the `erase` hook, only so that its rows were

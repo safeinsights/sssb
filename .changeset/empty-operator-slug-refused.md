@@ -14,5 +14,6 @@ with a 500, and the `operator-team` check fails, each naming the file. In an app
 the conformance suite fail with the same message. The slug is in your source, so what is already deployed goes on
 serving, and it is the next build that stops.
 
-**To adopt.** Look at `staffOrgSlug` in `src/app-config/abilities.ts` before you upgrade. If it is empty, name your operators'
-team, or set it to `null` if the app has none. If it holds a slug, there is nothing to do.
+**To adopt.** Look at `staffOrgSlug` in `src/app-config/abilities.ts`. If it holds a slug, there is nothing to do. If it is
+empty, name your operators' team, or set it to `null` if the app has none, in the branch that upgrades: `null` does not
+compile on 0.43.0.
