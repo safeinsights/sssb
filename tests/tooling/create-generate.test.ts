@@ -713,7 +713,13 @@ describe('@sssb/create: the generated workspace', () => {
         // The workspace's own CLAUDE.md imports the app guide's copy, on a line of its own (an import, not a mention).
         expect(read(ws, 'CLAUDE.md').split('\n')).toContain('@.claude/sssb-guide.md')
         const readme = read(ws, 'README.md')
-        expect(readme).toContain(`\`claude plugin install ${enabled} --scope project\``)
+        // The marketplace step comes ahead of the install, or Claude Code installs the commit it already holds (#1292).
+        const firstInstall = (repo: string) =>
+            new RegExp(
+                `claude plugin marketplace add '${repo}#<commit>' --scope project\\n\\s*claude plugin install ${enabled} --scope project`,
+            )
+        expect(readme).toMatch(firstInstall('<repo>'))
+        expect(read(ws, 'CLAUDE.md')).toMatch(firstInstall('<repo>'))
         expect(readme).toContain('**Claude Code 2.1.324 or later**')
         expect(readme).toContain('`/sssb:new-entity`')
         expect(readme).toContain("the plugin marketplace's `ref` in `.claude/settings.json`")

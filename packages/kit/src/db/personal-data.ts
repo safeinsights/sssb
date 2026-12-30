@@ -630,16 +630,19 @@ export async function listPersonalDataRequestsOfPerson(
     subjectUserId: string,
     limit = 20,
 ): Promise<PersonalDataRequest[]> {
-    const rows = await db.withTenant(tenantId, (trx) =>
-        trx
-            .selectFrom('personal_data_requests')
-            .selectAll()
-            .where('tenant_id', '=', tenantId)
-            .where('subject_user_id', '=', subjectUserId)
-            .orderBy('created_at', 'desc')
-            .orderBy('id', 'desc')
-            .limit(Math.max(1, Math.min(limit, 100)))
-            .execute(),
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('personal_data_requests')
+                .selectAll()
+                .where('tenant_id', '=', tenantId)
+                .where('subject_user_id', '=', subjectUserId)
+                .orderBy('created_at', 'desc')
+                .orderBy('id', 'desc')
+                .limit(Math.max(1, Math.min(limit, 100)))
+                .execute(),
+        { readOnly: true },
     )
     return rows.map(toRequest)
 }
@@ -653,16 +656,19 @@ export async function listOpenPersonalDataRequests(
     tenantId: string,
     limit = 100,
 ): Promise<PersonalDataRequest[]> {
-    const rows = await db.withTenant(tenantId, (trx) =>
-        trx
-            .selectFrom('personal_data_requests')
-            .selectAll()
-            .where('tenant_id', '=', tenantId)
-            .where('state', 'in', OPEN_PERSONAL_DATA_REQUEST_STATES)
-            .orderBy('created_at', 'asc')
-            .orderBy('id', 'asc')
-            .limit(Math.max(1, Math.min(limit, 500)))
-            .execute(),
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .selectFrom('personal_data_requests')
+                .selectAll()
+                .where('tenant_id', '=', tenantId)
+                .where('state', 'in', OPEN_PERSONAL_DATA_REQUEST_STATES)
+                .orderBy('created_at', 'asc')
+                .orderBy('id', 'asc')
+                .limit(Math.max(1, Math.min(limit, 500)))
+                .execute(),
+        { readOnly: true },
     )
     return rows.map(toRequest)
 }

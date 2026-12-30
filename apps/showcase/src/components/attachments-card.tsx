@@ -164,11 +164,10 @@ export function AttachmentsCard({
                             <Group
                                 key={attachment.id}
                                 justify="space-between"
-                                wrap="nowrap"
                                 data-testid={`attachment-item-${attachment.id}`}
                             >
-                                <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-                                    <Badge color="blue" variant="light" radius="sm">
+                                <Group gap="xs" wrap="nowrap" style={{ flex: '1 1 18rem', minWidth: 0 }}>
+                                    <Badge color="blue" variant="light" radius="sm" style={{ flexShrink: 0 }}>
                                         {t(KIND_KEY[attachment.kind] ?? 'kindAttachment')}
                                     </Badge>
                                     <Text size="sm" fw={600} truncate>
@@ -178,7 +177,7 @@ export function AttachmentsCard({
                                         {formatBytes(attachment.sizeBytes)}
                                     </Text>
                                 </Group>
-                                <Group gap="xs" wrap="nowrap">
+                                <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
                                     {onAnalyze && attachment.kind === ANALYZABLE_KIND ? (
                                         <Button
                                             size="compact-xs"

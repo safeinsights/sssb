@@ -37,7 +37,7 @@ import {
     stampedCommit,
     WORKFLOW_USES,
 } from './doctor-checks.js'
-import { readWorkflowYaml, unboundJobs } from './workflow-yaml.js'
+import { readWorkflowYaml, unboundJobs, yamlProblem } from './workflow-yaml.js'
 import {
     nameWord,
     pluginUpdateCommands,
@@ -87,7 +87,8 @@ function raiseWorkflowPins(workflows, repository, commit, version) {
         const lines = text.split('\n')
         const read = readWorkflowYaml(text)
         if (read === null) {
-            if (lines.some(pins)) refusals.push(`${file} holds a pin and is not YAML this command can read`)
+            if (lines.some(pins))
+                refusals.push(`${file} holds a pin and is not YAML this command can read${yamlProblem(text)}`)
             continue
         }
         /** @type {Change[]} */
@@ -253,7 +254,8 @@ export function raiseFloors(workflows, toolsSpec) {
     for (const { file, text } of workflows) {
         if (!text.includes('check-gitleaks') && !text.includes('SSSB_TOOLS_FLOOR')) continue
         const read = readWorkflowYaml(text)
-        if (read === null) notes.push(`${file}: not YAML this command can read, so ${FLOOR} was not looked for`)
+        if (read === null)
+            notes.push(`${file}: not YAML this command can read, so ${FLOOR} was not looked for${yamlProblem(text)}`)
         // The jobs doctor calls unfloored; one whose script sets the name is its "not checked", and nothing to replace.
         for (const job of unboundJobs(read?.value)) if (job.why !== 'assigned') notes.push(unboundJobNote(file, job))
     }

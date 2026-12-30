@@ -36,7 +36,8 @@ authorized; none of them decides who may act.
 An app with operators mounts their side the same way, from `@sssb/kit/server-lib/personal-data-operator-handlers`:
 `approve`, `pause` and `resume`, a list, finding a person by address, starting a copy or an erasure for someone, and
 finding an agreement acceptance again by the address a person gives (the guide names each). Not under a fixed org
-source, where they refuse everyone.
+source, where they refuse everyone, nor in an app with no operators (`staffOrgSlug: null`), where all but `pause` and the
+held notice do; the guide's `personal-data` topic says what such an app chooses instead.
 
 Four rules the routes keep, each with a test in the kit's `personal-data-handlers.test.ts` (and for the operators', `personal-data-operator-handlers.test.ts`):
 
@@ -90,6 +91,9 @@ erase: async (context) => {
     return 'done'
 }
 ```
+
+An app whose own change locks several rows a person can be named in may add a `lock` hook too, which takes those locks in
+that change's order before the erasure changes a table (the app guide's `personal-data` topic; safeinsights/sssb#1348).
 
 Anything an app provisioned for a person in an outside system (a workspace, an account, a license) is torn down here too,
 and the hook answers `pending` until the teardown has finished (`docs/recipes/workspace-coder.md`, "Erasure").

@@ -45,15 +45,20 @@ export default async function SignInPage({
             <SimulatedSignInPicker
                 people={listAllPeople().map((p) => {
                     const teams = organizations.filter((o) => o.tenantSlug === p.tenantSlug)
-                    const orgSlug = p.memberships.at(0)?.orgSlug
+                    const first = p.memberships.at(0)
                     return {
                         id: p.id,
                         name: p.name,
                         // A person with no membership signs in as `none`, in no org, as the fake adapter reads them.
-                        role: p.memberships.at(0)?.role ?? 'none',
+                        role: first?.role ?? 'none',
                         tenantName: findTenant(p.tenantSlug)?.name ?? p.tenantSlug,
-                        // Named where the tenant has more than one team, or two of its people could read the same.
-                        teamName: teams.length > 1 ? teams.find((o) => o.slug === orgSlug)?.name : undefined,
+                        // Named where the tenant has more than one team, or two of its people could read the same: by
+                        // the name a rename gave it, else the seed's.
+                        teamName:
+                            teams.length > 1
+                                ? (first?.orgName ?? teams.find((o) => o.slug === first?.orgSlug)?.name)
+                                : undefined,
+                        moreTeams: Math.max(0, p.memberships.length - 1),
                     }
                 })}
                 returnTo={target}

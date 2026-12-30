@@ -781,7 +781,11 @@ export function SimulatorPanel({
                                 data-testid="simulator-locale"
                                 size="xs"
                                 value={locale}
-                                data={[...LOCALES]}
+                                // A test id for each language, so a spec need not know how its label is written.
+                                data={LOCALES.map((value) => ({
+                                    value,
+                                    label: <span data-testid={`simulator-locale-${value}`}>{value}</span>,
+                                }))}
                                 onChange={(value) => onLocaleChange(value)}
                             />
                         ) : null}

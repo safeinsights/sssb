@@ -1,4 +1,4 @@
-import type { Kysely, Transaction } from 'kysely'
+import type { ExpressionBuilder, Kysely, Transaction } from 'kysely'
 import {
     exportKeyPrefix,
     JOB_STATUS_CHANGED_STATUSES,
@@ -22,6 +22,7 @@ import {
 import { family } from './family'
 import { allTenantIds } from './tenant-lookup'
 import type { DB } from './schema'
+import { instantValue, integerValue, jsonTextValue, textValue, uuidValue } from './typed-value'
 import { enqueueWebhookEvent } from './webhooks'
 
 export interface JobTimelineEntry {
@@ -56,6 +57,8 @@ export function toIso(value: unknown): string {
  * Submits a job: one tenant-scoped transaction persists the `jobs` row and its opening 'queued'
  * timeline entry together, THEN — only once that has committed — hands off to the execution seam
  * so the handler (fake: in-process; real: CodeBuild) can never observe a job that isn't durable yet.
+ * `payload` is a value of JSON's: an object, an array, a number. A string is taken as JSON text already, so the first
+ * attempt's handler is given that string, and a retry's, and a service caller's list, the value it holds.
  * `requestedBy` is the user id of the person submitting it, when a person is: their job's end reaches them when
  * the org has no admin or staff to tell (../server-lib/notify.ts `notifyJobTerminal`).
  * `alongside` runs in that transaction, after the job is written and before it is started: the place for the
@@ -70,26 +73,52 @@ export async function submitJob(
     const { id } = await db.withTenant(input.tenantId, async (trx) => {
         const job = await trx
             .insertInto('jobs')
-            .values({
-                tenant_id: input.tenantId,
-                org_id: input.orgId,
-                kind: input.kind,
-                payload: input.payload,
-                requested_by: input.requestedBy ?? null,
+            .values((eb) => ({
+                tenant_id: uuidValue(eb, input.tenantId),
+                org_id: uuidValue(eb, input.orgId),
+                kind: textValue(eb, input.kind),
+                payload: payloadToWrite(eb, input.payload),
+                requested_by: textValue(eb, input.requestedBy ?? null),
                 // The runner's starting ref, in the same insert, so no separate write can fail between the two (#251).
-                runner_ref: jobs.startingRef ?? null,
-            })
+                runner_ref: textValue(eb, jobs.startingRef ?? null),
+            }))
             .returning('id')
             .executeTakeFirstOrThrow()
         await trx
             .insertInto('job_status_changes')
-            .values({ tenant_id: input.tenantId, job_id: job.id, status: 'queued', message: null })
+            .values((eb) => timelineEntry(eb, input.tenantId, job.id, 'queued', null))
             .execute()
         await alongside?.(trx, job)
         return job
     })
     await jobs.start({ id, kind: input.kind, tenantId: input.tenantId, orgId: input.orgId, payload: input.payload })
     return { id }
+}
+
+/**
+ * A submitted payload as its column takes it. An array is encoded here: `pg` and the RDS Data API would send it as a
+ * Postgres array, which `jsonb` refuses, or, empty, stores as `{}` (safeinsights/sssb#1382). A string is JSON text
+ * already, and an absent payload is the column's default.
+ */
+function payloadToWrite(eb: ExpressionBuilder<DB, 'jobs'>, payload: unknown) {
+    if (payload === undefined) return undefined
+    return Array.isArray(payload) ? family.json<unknown>(payload) : jsonTextValue(eb, payload)
+}
+
+/** One line of a job's timeline, as the insert that adds it takes it. */
+function timelineEntry(
+    eb: ExpressionBuilder<DB, 'job_status_changes'>,
+    tenantId: string,
+    jobId: string,
+    status: JobStatus,
+    message: string | null,
+) {
+    return {
+        tenant_id: uuidValue(eb, tenantId),
+        job_id: uuidValue(eb, jobId),
+        status: textValue(eb, status),
+        message: textValue(eb, message),
+    }
 }
 
 /** A retry `recordJobStatus` armed: the next attempt's row, queued until `runAfter`. */
@@ -127,7 +156,7 @@ export async function recordJobStatus(
         const current = await trx
             .selectFrom('jobs')
             .select(['status', 'org_id', 'kind', 'attempt', 'retry_of', 'payload', 'requested_by'])
-            .where('id', '=', jobId)
+            .where((eb) => eb('id', '=', uuidValue(eb, jobId)))
             .$call(family.lockRow)
             .executeTakeFirstOrThrow()
         jobStatusMachine.assertTransition(current.status as JobStatus, next)
@@ -142,52 +171,59 @@ export async function recordJobStatus(
                 : null
         await trx
             .updateTable('jobs')
-            .set({
-                status: next,
+            .set((eb) => ({
+                status: textValue(eb, next),
                 updated_at: family.currentTime(),
                 // A hop out of `queued` ends any wait: a retry some other path reached first (a service caller, a
                 // webhook) is no longer one the retry drain should list.
-                ...(current.status === 'queued' ? { run_after: null } : {}),
-                ...(extra?.resultKey !== undefined ? { result_key: extra.resultKey } : {}),
-                ...(extra?.error !== undefined ? { error: extra.error } : {}),
-            })
-            .where('id', '=', jobId)
+                ...(current.status === 'queued' ? { run_after: instantValue(eb, null) } : {}),
+                ...(extra?.resultKey !== undefined ? { result_key: textValue(eb, extra.resultKey) } : {}),
+                ...(extra?.error !== undefined ? { error: textValue(eb, extra.error) } : {}),
+            }))
+            .where((eb) => eb('id', '=', uuidValue(eb, jobId)))
             .execute()
         const armedNote = retry
             ? `retry armed: attempt ${retry.attempt} of ${retry.attempts} at ${retry.runAfter.toISOString()}`
             : null
         await trx
             .insertInto('job_status_changes')
-            .values({
-                tenant_id: tenantId,
-                job_id: jobId,
-                status: next,
-                message: [extra?.message, armedNote].filter((part) => part).join('; ') || null,
-            })
+            .values((eb) =>
+                timelineEntry(
+                    eb,
+                    tenantId,
+                    jobId,
+                    next,
+                    [extra?.message, armedNote].filter((part) => part).join('; ') || null,
+                ),
+            )
             .execute()
         if (!retry) return { orgId: current.org_id, kind: current.kind, retry: null }
         const nextAttempt = await trx
             .insertInto('jobs')
-            .values({
-                tenant_id: tenantId,
-                org_id: current.org_id,
-                kind: current.kind,
-                payload: current.payload,
-                requested_by: current.requested_by,
-                attempt: retry.attempt,
-                retry_of: current.retry_of ?? jobId,
-                run_after: retry.runAfter,
-            })
+            .values((eb) => ({
+                tenant_id: uuidValue(eb, tenantId),
+                org_id: uuidValue(eb, current.org_id),
+                kind: textValue(eb, current.kind),
+                // Read back as a value, so written as one: a string or a null here is JSON's own.
+                payload: family.json(current.payload),
+                requested_by: textValue(eb, current.requested_by),
+                attempt: integerValue(eb, retry.attempt),
+                retry_of: uuidValue(eb, current.retry_of ?? jobId),
+                run_after: instantValue(eb, retry.runAfter),
+            }))
             .returning('id')
             .executeTakeFirstOrThrow()
         await trx
             .insertInto('job_status_changes')
-            .values({
-                tenant_id: tenantId,
-                job_id: nextAttempt.id,
-                status: 'queued',
-                message: `attempt ${retry.attempt} of ${retry.attempts}, after: ${extra?.error ?? 'failed'}`,
-            })
+            .values((eb) =>
+                timelineEntry(
+                    eb,
+                    tenantId,
+                    nextAttempt.id,
+                    'queued',
+                    `attempt ${retry.attempt} of ${retry.attempts}, after: ${extra?.error ?? 'failed'}`,
+                ),
+            )
             .execute()
         return { orgId: current.org_id, kind: current.kind, retry: { ...retry, jobId: nextAttempt.id } }
     })
@@ -338,9 +374,9 @@ async function startRetry(
 }
 
 /**
- * Lists a team's jobs newest-first, each with its full timeline embedded (two queries, one
- * transaction). `requestedOnly` keeps the jobs a person asked for (submitted with `requestedBy`, and their retries),
- * filtered before `limit` counts, so a schedule's runs never push them out. Org-filtered — the team collaboration boundary, an app-level WHERE on top of the
+ * Lists a team's jobs newest-first, each with its full timeline embedded (two read-only queries, the second for the
+ * jobs the first found: a change that commits between them shows in the timeline alone, as it could in one transaction).
+ * `requestedOnly` keeps the jobs a person asked for (submitted with `requestedBy`, and their retries), filtered before `limit` counts, so a schedule's runs never push them out. Org-filtered — the team collaboration boundary, an app-level WHERE on top of the
  * tenant RLS scope (the same shape an app’s own list route has).
  */
 export async function listJobs(
@@ -350,33 +386,37 @@ export async function listJobs(
     opts?: { kind?: string; requestedOnly?: boolean; limit?: number },
 ): Promise<JobView[]> {
     const limit = opts?.limit ?? 20
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('jobs')
-            .select(['id', 'kind', 'status', 'result_key', 'error', 'attempt', 'retry_of', 'created_at'])
-            .where('org_id', '=', orgId)
-            .$if(opts?.kind !== undefined, (qb) => qb.where('kind', '=', opts!.kind!))
-            .$if(opts?.requestedOnly === true, (qb) => qb.where('requested_by', 'is not', null))
-            .orderBy('created_at', 'desc')
-            .limit(limit)
-            .execute()
-        if (rows.length === 0) return []
-        const timelines = await loadTimelines(
-            trx,
-            rows.map((r) => r.id),
-        )
-        return rows.map((r) => ({
-            id: r.id,
-            kind: r.kind,
-            status: r.status as JobStatus,
-            createdAt: toIso(r.created_at),
-            resultKey: r.result_key,
-            error: r.error,
-            attempt: r.attempt,
-            retryOf: r.retry_of,
-            timeline: timelines.get(r.id) ?? [],
-        }))
-    })
+    return db.withTenant(
+        tenantId,
+        async (trx) => {
+            const rows = await trx
+                .selectFrom('jobs')
+                .select(['id', 'kind', 'status', 'result_key', 'error', 'attempt', 'retry_of', 'created_at'])
+                .where('org_id', '=', orgId)
+                .$if(opts?.kind !== undefined, (qb) => qb.where('kind', '=', opts!.kind!))
+                .$if(opts?.requestedOnly === true, (qb) => qb.where('requested_by', 'is not', null))
+                .orderBy('created_at', 'desc')
+                .limit(limit)
+                .execute()
+            if (rows.length === 0) return []
+            const timelines = await loadTimelines(
+                trx,
+                rows.map((r) => r.id),
+            )
+            return rows.map((r) => ({
+                id: r.id,
+                kind: r.kind,
+                status: r.status as JobStatus,
+                createdAt: toIso(r.created_at),
+                resultKey: r.result_key,
+                error: r.error,
+                attempt: r.attempt,
+                retryOf: r.retry_of,
+                timeline: timelines.get(r.id) ?? [],
+            }))
+        },
+        { readOnly: true },
+    )
 }
 
 /** A job as an external service caller sees it: no timeline (polling stays light), payload included. */
@@ -406,35 +446,40 @@ export async function listServiceJobs(
     opts?: { status?: JobStatus; limit?: number },
 ): Promise<ServiceJobView[]> {
     const limit = opts?.limit ?? 50
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('jobs')
-            .select(['id', 'kind', 'status', 'payload', 'result_key', 'error', 'attempt', 'retry_of', 'created_at'])
-            .where('org_id', '=', orgId)
-            // A retry still waiting out its delay is no job a service caller may run yet: the tick starts it.
-            .where('run_after', 'is', null)
-            .$if(opts?.status !== undefined, (qb) => qb.where('status', '=', opts!.status!))
-            .orderBy('created_at', 'desc')
-            .limit(limit)
-            .execute()
-        return rows.map((r) => ({
-            id: r.id,
-            kind: r.kind,
-            status: r.status as JobStatus,
-            payload: r.payload,
-            createdAt: toIso(r.created_at),
-            resultKey: r.result_key,
-            error: r.error,
-            attempt: r.attempt,
-            retryOf: r.retry_of,
-        }))
-    })
+    return db.withTenant(
+        tenantId,
+        async (trx) => {
+            const rows = await trx
+                .selectFrom('jobs')
+                .select(['id', 'kind', 'status', 'payload', 'result_key', 'error', 'attempt', 'retry_of', 'created_at'])
+                .where('org_id', '=', orgId)
+                // A retry still waiting out its delay is no job a service caller may run yet: the tick starts it.
+                .where('run_after', 'is', null)
+                .$if(opts?.status !== undefined, (qb) => qb.where('status', '=', opts!.status!))
+                .orderBy('created_at', 'desc')
+                .limit(limit)
+                .execute()
+            return rows.map((r) => ({
+                id: r.id,
+                kind: r.kind,
+                status: r.status as JobStatus,
+                payload: r.payload,
+                createdAt: toIso(r.created_at),
+                resultKey: r.result_key,
+                error: r.error,
+                attempt: r.attempt,
+                retryOf: r.retry_of,
+            }))
+        },
+        { readOnly: true },
+    )
 }
 
 /**
  * Resolves a job id to its status ONLY when it belongs to `orgId` within `tenantId` — returns null
  * both when the job is absent and when it belongs to another org (a foreign org's job must be
- * indistinguishable from a missing one, so a caller can't probe other teams' job ids).
+ * indistinguishable from a missing one, so a caller can't probe other teams' job ids). An ordinary `withTenant`, not a
+ * read-only one: a status report that follows names the job by its id alone, and rests on this answer.
  */
 export async function jobForOrg(
     db: DbPort,
@@ -504,7 +549,8 @@ export async function recordWebhookCompletion(
 /**
  * Resolves a job's kind + owning org by id within a tenant (RLS-scoped) — the notification fan-out
  * needs both to decide whether a terminal job is user-facing and to address the org's admins and staff.
- * Null when the job isn't in the tenant. A thin read, deliberately not folded into recordJobStatus so
+ * Null when the job isn't in the tenant. Read-only, so it is called once the job's end has committed, never in the
+ * transaction that records it. A thin read, deliberately not folded into recordJobStatus so
  * the status choke point stays free of the notification/adapters layer (the webhook-enqueue precedent).
  * `attempt` is which attempt the row is, and `retried` whether a later attempt of the same work exists, which a failure
  * that armed a retry has (safeinsights/sssb#135): that failure is not the job's end.
@@ -520,27 +566,31 @@ export async function jobKindAndOrg(
     attempt: number
     retried: boolean
 } | null> {
-    return db.withTenant(tenantId, async (trx) => {
-        const row = await trx
-            .selectFrom('jobs')
-            .select(['kind', 'org_id', 'requested_by', 'attempt', 'retry_of'])
-            .where('id', '=', jobId)
-            .executeTakeFirst()
-        if (!row) return null
-        const later = await trx
-            .selectFrom('jobs')
-            .select('id')
-            .where('retry_of', '=', row.retry_of ?? jobId)
-            .where('attempt', '>', row.attempt)
-            .executeTakeFirst()
-        return {
-            kind: row.kind,
-            orgId: row.org_id,
-            requestedBy: row.requested_by,
-            attempt: row.attempt,
-            retried: later !== undefined,
-        }
-    })
+    return db.withTenant(
+        tenantId,
+        async (trx) => {
+            const row = await trx
+                .selectFrom('jobs')
+                .select(['kind', 'org_id', 'requested_by', 'attempt', 'retry_of'])
+                .where('id', '=', jobId)
+                .executeTakeFirst()
+            if (!row) return null
+            const later = await trx
+                .selectFrom('jobs')
+                .select('id')
+                .where('retry_of', '=', row.retry_of ?? jobId)
+                .where('attempt', '>', row.attempt)
+                .executeTakeFirst()
+            return {
+                kind: row.kind,
+                orgId: row.org_id,
+                requestedBy: row.requested_by,
+                attempt: row.attempt,
+                retried: later !== undefined,
+            }
+        },
+        { readOnly: true },
+    )
 }
 
 /**

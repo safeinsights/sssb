@@ -261,7 +261,8 @@ interface PersonActorFields {
  *   subject, and records no credential in the audit trail. A literal that stands for a session says
  *   `{ kind: 'session', id: null }`, as `abilityActorFromUser` does.
  * - `manageAll`: the staff-org superpower, and it is LIVE. `abilityActorFromUser` sets it when the actor
- *   is ACTING AS the app's designated operator org (`staffOrgSlug` on the ADR-0012 seam). True
+ *   is ACTING AS the app's designated operator org (`staffOrgSlug` on the ADR-0012 seam, read through
+ *   `isOperatorOrg`, ./operator-org.ts; an app whose seam says `null` has none, and nobody wields it). True
  *   short-circuits every per-subject rule below. It never crosses tenants: the rules it skips are already
  *   tenant-bounded, and every product query still runs inside withTenant (ADR-0004).
  */

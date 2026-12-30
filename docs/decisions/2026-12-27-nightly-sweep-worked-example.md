@@ -46,3 +46,6 @@ holds: `apps/showcase/src/demo-static/close-idle-tickets.ts` resolves a team's t
 scheduler, and tells its admins and staff. A viewer sees it by moving the clock on five weeks. It differs from the handler
 in one thing: its day is UTC's, since the demo keeps no team's zone.
 [`2026-12-28-test-helpers-and-demo-job-effects.md`](./2026-12-28-test-helpers-and-demo-job-effects.md) has the design.
+
+**Since then (2026-12-29):** `notifyAdmins` takes a `role`, which tells a team's admins alone, or its staff alone, with no list to
+filter (safeinsights/sssb#1372). Without one it still tells both.

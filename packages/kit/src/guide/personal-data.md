@@ -35,6 +35,52 @@ Read this before adding a table, a column that names a person, storage objects, 
 - Storage objects, outside tools and anything provisioned for the person belong to the `erase` hook. It is idempotent,
   since every run calls it again, and answers `pending` while its part is unfinished. `precheck` answers "not yet" with
   a reason code (the person still owns live content, say) and never writes.
+- An app whose own change locks two or more rows a person can be named in may add a `lock` hook
+  (`PersonalDataLockContext`); any other app skips it. The erasure meets those rows in an order of its own, so the two
+  can deadlock, and Postgres aborts one of them (`40P01`): the erasure, which is tried again, or the person's request,
+  which is not. `lock` runs first in the transaction that erases every entry without `eraser: 'generated'`, on every
+  run that erases them, the settle pass included. Take there the locks your change takes, in its order, a parent before its children
+  where that is how it does it:
+
+    ```ts
+    // The change locks the person's items newest first, so this does too.
+    lock: ({ subject, trx }) =>
+        trx
+            .selectFrom('items')
+            .select('id')
+            .where('created_by_user_id', '=', subject.userId)
+            .orderBy('created_at', 'desc')
+            .orderBy('id', 'desc')
+            .forNoKeyUpdate()
+            .execute(),
+    ```
+
+    - Lock every row the erasure will write: each that any `match` column of the entry names the person in, and what a
+      trigger or a cascade of the entry writes. It meets a row you leave out in its own order. Match an `email` column by
+      `lower(column)` in `subject.emails` (lower-case), and skip that match when the list is empty. A row that comes to name
+      the person after the hook has looked is not covered.
+    - Lock a row exactly as strongly as the erasure does. That is `forNoKeyUpdate()` for an entry with `rows: 'keep'`, and
+      for a parent it does not write; `forUpdate()` for `rows: 'delete'`, and for a kept row where an `erase` column is a key
+      column of a unique index a foreign key could use (not a partial one, nor one on an expression such as `lower(email)`).
+      Too weak leaves the erasure to wait again, holding its locks. `forUpdate()` makes every insert that references the row
+      wait until the erasure's transaction ends, so where it is not needed it can deadlock with one that never did
+      before; where it is, lock in the order those inserts come in too.
+    - It locks only. Its `trx` refuses a statement that opens as anything but a read, but not a write inside a `WITH`.
+      `app_user` needs an UPDATE on the table (one column's is enough) to lock a row, so a table it may only delete from
+      cannot be locked here. It is handed no `db`: a second `withTenant`, through a port of `context.app` say, can wait on a
+      row this one locked until the server cuts it off.
+    - Let an error out. The step then fails as `step-4.lock`, nothing is changed, and it is tried again. If you catch the
+      database's, the transaction is already aborted, so the step fails the same way and only the cause is lost. If you catch the refusal of a statement that is no read, nothing was sent, and the
+      erasure goes on without your locks. A hook that moves the transaction to another tenant or role fails the step too.
+    - Its locks are held until every such table is erased, and it waits for a lock as long as the erasure's own statements
+      would: the server's time limit, and on the RDS Data API at most 45 seconds a statement. `.noWait()` fails the step at once
+      instead, and counts as any failure does towards the operators' notice of a stuck erasure.
+    - It does not reach an entry with a generated eraser, each in a transaction of its own. The static demo never calls
+      it. Only a test on real Postgres (`pnpm test:contract`) shows the deadlock, or that your order is right: the
+      simulated database never overlaps two transactions.
+    - Where a change may safely run twice, running it again when it fails with `40P01` is the other answer: it needs no
+      order, and covers two changes of your own as well.
+
 - The policy has no defaults: `selfErase` (`immediate`; `request`, for an operator's approval; or `none`), `holdDays`,
   `notifyDuringHold` and `selfExport`. A route starts and moves requests through `@sssb/kit/server-lib/personal-data`
   after authorizing: `authorize(user, orgId, 'erase', { type: 'User', ownerId: user.id })` for the person's own
@@ -49,8 +95,8 @@ Read this before adding a table, a column that names a person, storage objects, 
   request and the failing step's code), records `personal-data.erasure-stuck` (with how many were told), and logs a warning
   on every run after one of its failures while it stays stuck: alert on that line to be paged: `SssbApp` does (its `alerts`), and an app deploying otherwise builds the alarm from `@sssb/kit/core/log-terms` (`erasureStuck`), never from the line's wording. Nobody can turn
   the notice off: the preferences grid does not offer it, and a route of yours that stores a person's preferences
-  answers 400 for it (`isMandatoryNotificationKind`, `@sssb/kit/core/notifications`). Under a fixed org source there
-  are no operators, so only the event and the warning say it. An operator's approval of a person's own request, or start
+  answers 400 for it (`isMandatoryNotificationKind`, `@sssb/kit/core/notifications`). Where there
+  are no operators (`staffOrgSlug: null`, or a fixed org source), only the event, with `told: 0`, and the warning say it. An operator's approval of a person's own request, or start
   of one the person asked for, records `personal-data.erasure-approved`, naming them, with the move to `held`, whether
   or not the hold's notices then go out: SSSB owns that verb, so an app's audit verbs do not use it.
 - Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
@@ -59,6 +105,13 @@ Read this before adding a table, a column that names a person, storage objects, 
 - Under a fixed org source there are no team admins and no operators: the app's own admins start and approve requests
   through the app's own route, authorizing on a subject of the app's own. Don't mount SSSB's operators' handlers
   (below) there: they refuse everyone.
+- An app with no operators (`staffOrgSlug: null`, the teams-and-audit topic) has team admins, and nobody who may
+  approve, resume or cancel someone else's erasure, start one for them, or find a disputed acceptance. So choose
+  `selfErase: 'immediate'` or `'none'`: under `'request'` a request waits for good. `notifyDuringHold: 'operators'` tells
+  nobody. Mount none of the operators' handlers but `heldNoticeGET` and `pauseErasurePOST`, and that last one only with a
+  way to resume, since an erasure a team's admin paused stays paused. Where your own people must do any of these, give them a
+  route of your own, authorized on a subject of your own, as under a fixed org source. The events of a request made by a
+  person in no team, and of an erasure the replay after a restore opens again, go on the trail of the tenant's first team by slug, where its admins can read an erasure's.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under the
   same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never replayed.
@@ -81,6 +134,12 @@ Read this before adding a table, a column that names a person, storage objects, 
   `personalDataSections` namespace (`personalDataSections.<section>.title`); the copy's `README.html` shows them in the
   person's language where the deployment knows it, else in the default locale (a real deployment does not know it). A
   copy is built only where the app uses storage.
+- On the RDS Data API, which answers a statement with at most 1 MiB, SSSB reads a listed table in as many statements as it
+  takes, by its `id`. For that, give the table that primary key alone (a `uuid`, an integer or a `text`, not a timestamp), grant `app_user`
+  SELECT on the whole table, and export at most 150 of its columns. Any other table is read in one statement: past the
+  limit no copy is made, and the server's log names the table. What your `export` hook reads from the database meets the
+  same limit there, so read a list that can grow in pages of your own. A copy that takes longer than ten seconds to read
+  and build is not made on any transport.
 - A route asks for a copy with `requestExport` after `authorize(user, orgId, 'export', { type: 'User', ownerId })`,
   `ownerId` being the person whose copy it is: `user.id` for the person's own (`by: 'self'`), anyone's for an operator
   (`by: 'operator'`). It hands out a copy with `downloadExport` only after

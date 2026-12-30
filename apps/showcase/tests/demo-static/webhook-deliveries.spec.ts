@@ -40,6 +40,15 @@ test("the team page shows the team's webhook deliveries", async ({ page }) => {
     await page.getByTestId('webhook-create').click()
     await expect(page.getByTestId('webhook-new-secret-value')).toBeVisible()
 
+    // The endpoint takes another event, added on its card.
+    const endpoint = page.getByTestId('webhook-endpoints-list')
+    await endpoint.locator('[data-testid^="webhook-endpoint-kinds-"]').first().click()
+    await endpoint.locator('[data-testid^="webhook-endpoint-kinds-picker-"]').click({ force: true })
+    await page.getByRole('option', { name: 'escalation.created', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await endpoint.locator('[data-testid^="webhook-endpoint-kinds-save-"]').click()
+    await expect(endpoint.locator('.mantine-Badge-root').filter({ hasText: 'escalation.created' })).toBeVisible()
+
     // A day on, the team's daily job runs, and its event is queued for the endpoint.
     await page.getByTestId('simulator-pill').click()
     await page.getByTestId('simulator-tab-jobs').click()
@@ -53,7 +62,7 @@ test("the team page shows the team's webhook deliveries", async ({ page }) => {
     await page.getByTestId('simulator-hooks-run-due').click()
     await expect(rows.first()).toContainText(webhooksMessage('en', 'deliveryStatus.delivered'))
 
-    await page.getByTestId('simulator-locale').getByText('es', { exact: true }).click()
+    await page.getByTestId('simulator-locale-es').click()
     await expect(card.getByRole('heading')).toHaveText(webhooksMessage('es', 'deliveriesTitle'))
     await expect(rows.first()).toContainText(webhooksMessage('es', 'deliveryStatus.delivered'))
 })

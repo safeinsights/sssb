@@ -1,4 +1,4 @@
-import { type Kysely, sql } from 'kysely'
+import { type DatabaseConnection, type Kysely, type QueryResult, sql } from 'kysely'
 import type { Migration } from 'kysely/migration'
 import type { RlsMigrationExceptions } from './rls-proofs'
 import type { DB } from './schema'
@@ -19,10 +19,16 @@ import type { DB } from './schema'
  * applied. Never set it in the migrator a deployment runs (./migrate.ts): it would stop a migration that is right,
  * because it sets each tenant in turn.
  *
+ * What a migration does with the refusal changes nothing (safeinsights/sssb#1366): it is read off the connection, where
+ * every statement of the migration's fails or not, so one the migration catches, back to a savepoint or not, fails it
+ * all the same. And a migration's `up` may not leave a function whose own settings turn `row_security` on, since its body
+ * then runs with the policies applied whatever the migration's setting is. (A `down` may: it puts back what was there.)
+ *
  * What it does not see: a statement the migration never reaches on an empty database (the body of a loop over the
  * tenants, of which there are none, right or wrong; a branch on what a table holds; a trigger or a function that runs
- * once a row), and a refusal the migration catches and does not throw again (plpgsql's
- * `EXCEPTION`, or a `catch` that rolls back to a savepoint).
+ * once a row); a refusal that plpgsql's `EXCEPTION` catches, which never leaves the server; a statement sent on a
+ * connection of the migration's own and not through the `db` it is handed; and a migration that hides its statement and
+ * tidies up: the setting turned on and off again, or such a function called and dropped.
  *
  * `check_function_bodies` goes off with it: creating a function in the SQL language plans its body, which would refuse
  * one that names a forced table though the migration never runs it. The superuser's passes migrate with it on.
@@ -66,16 +72,31 @@ export class FilteredMigrationError extends Error {
 /** Postgres's refusal under `row_security = off`, in either transport's error, with the table it names. */
 const REFUSAL = /query would be affected by row-level security policy for table "([^"]+)"/
 
-/** The table a refusal names, in the error or in what it says caused it: a migration may wrap one in its own. */
-function refusedTable(error: unknown): string | undefined {
-    const seen = new Set<unknown>()
-    for (let at = error; at !== undefined && at !== null && !seen.has(at);) {
-        seen.add(at)
-        const table = REFUSAL.exec(at instanceof Error ? at.message : String(at))?.[1]
-        if (table !== undefined) return table
-        at = at instanceof Error ? at.cause : undefined
+/** The first refusal a connection met: the table Postgres named, and its error. */
+interface Refusal {
+    table: string
+    error: unknown
+}
+
+/**
+ * Watches every statement `connection` runs, until `stop`, for Postgres's refusal. Its `executeQuery` is replaced for
+ * that time, as Kysely's own driver replaces it to log a query: a transaction's statements, its savepoints' and any
+ * `withPlugin` handle's all run on this one object. (Kysely's `log` is an option of the instance, which the pass is
+ * handed already made.)
+ */
+function watchRefusals(connection: DatabaseConnection): { first: () => Refusal | undefined; stop: () => void } {
+    const { executeQuery } = connection
+    let first: Refusal | undefined
+    connection.executeQuery = async <R>(...query: Parameters<typeof executeQuery>) => {
+        try {
+            return (await executeQuery.apply(connection, query)) as QueryResult<R>
+        } catch (error) {
+            const table = REFUSAL.exec(error instanceof Error ? error.message : String(error))?.[1]
+            if (table !== undefined) first ??= { table, error }
+            throw error
+        }
     }
-    return undefined
+    return { first: () => first, stop: () => void (connection.executeQuery = executeQuery) }
 }
 
 function filtered(name: string, direction: 'up' | 'down', table: string, cause: unknown): FilteredMigrationError {
@@ -96,6 +117,20 @@ function filtered(name: string, direction: 'up' | 'down', table: string, cause: 
 const REFUSING = sql`SELECT set_config('row_security', 'off', true), set_config('check_function_bodies', 'off', true)`
 const FILTERING = sql`SELECT set_config('row_security', 'on', true), set_config('check_function_bodies', 'on', true)`
 
+/**
+ * The functions and procedures whose own settings turn `row_security` on, each by its oid. One that turns it OFF is none
+ * of these: its body refuses, here and on a deployment.
+ */
+async function functionsThatFilter(db: Kysely<DB>): Promise<Map<string, string>> {
+    const { rows } = await sql<{ oid: string; signature: string }>`
+        SELECT p.oid::text AS oid, p.oid::regprocedure::text AS signature
+        FROM pg_catalog.pg_proc p CROSS JOIN LATERAL unnest(p.proconfig) AS setting(value)
+        WHERE CASE WHEN starts_with(lower(setting.value), 'row_security=')
+                   THEN split_part(setting.value, '=', 2)::boolean ELSE false END
+        ORDER BY 2`.execute(db)
+    return new Map(rows.map(({ oid, signature }) => [oid, signature]))
+}
+
 async function refusing(
     db: Kysely<DB>,
     name: string,
@@ -103,20 +138,37 @@ async function refusing(
     run: () => Promise<void>,
 ): Promise<void> {
     await REFUSING.execute(db)
+    const before = await functionsThatFilter(db)
+    const watch = watchRefusals(await db.getExecutor().provideConnection(async (connection) => connection))
+    let failed: { error: unknown } | undefined
     try {
         await run()
+        // Still off: so it was off for the statements above, which a run outside a transaction would not have shown.
+        const { rows } = await sql<{ setting: string }>`SELECT current_setting('row_security') AS setting`.execute(db)
+        if (rows[0]?.setting !== 'off') {
+            throw new FilteredMigrationError(
+                `migration ${name} (its ${direction}) ended with row_security on, so its statements were not checked: ` +
+                    `leave the setting alone, and name a migration that needs the policies applied in ${EXCEPTIONS_HOME}.`,
+            )
+        }
+        const now = direction === 'up' ? await functionsThatFilter(db) : before
+        const left = [...now].filter(([oid]) => !before.has(oid)).map(([, signature]) => signature)
+        if (left.length > 0) {
+            throw new FilteredMigrationError(
+                `migration ${name} (its ${direction}) leaves ${left.join(', ')} with row_security on in its own ` +
+                    'settings, so nothing its body does is checked where a migration calls it: drop that setting, ' +
+                    `which is on without it, or name the migration, with its reason, in ${EXCEPTIONS_HOME}.`,
+            )
+        }
     } catch (error) {
-        const table = refusedTable(error)
-        throw table === undefined ? error : filtered(name, direction, table, error)
+        failed = { error }
+    } finally {
+        watch.stop()
     }
-    // Still off: so it was off for the statements above, which a run outside a transaction would not have shown.
-    const { rows } = await sql<{ setting: string }>`SELECT current_setting('row_security') AS setting`.execute(db)
-    if (rows[0]?.setting !== 'off') {
-        throw new FilteredMigrationError(
-            `migration ${name} (its ${direction}) ended with row_security on, so its statements were not checked: ` +
-                `leave the setting alone, and name a migration that needs the policies applied in ${EXCEPTIONS_HOME}.`,
-        )
-    }
+    // A refusal comes first, whatever the migration did with it and whatever failed after it.
+    const refusal = watch.first()
+    if (refusal !== undefined) throw filtered(name, direction, refusal.table, refusal.error)
+    if (failed !== undefined) throw failed.error
     await FILTERING.execute(db)
 }
 

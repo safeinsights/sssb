@@ -12,8 +12,7 @@ import {
 import { BellIcon } from '../auth/auth-icons'
 import { touchTarget, type ControlSize } from '../control-size'
 import { useFrameControls } from '../frame-controls'
-import { formatWhen } from '../simulator/format-when'
-import { useDisplayTimeZone } from '../time-zone'
+import { useDisplayTimeZone, useFormatInstant } from '../time-zone'
 
 export interface NotificationItem {
     id: string
@@ -130,6 +129,7 @@ export function NotificationBell({
     const tRoot = useTranslations()
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
+    const showInstant = useFormatInstant()
     const controls = useFrameControls()
     const target = touchTarget(size ?? controls.size)
     const titleId = useId()
@@ -232,7 +232,7 @@ export function NotificationBell({
                                             </Anchor>
                                         )}
                                         <Text size="xs" c="gray.7">
-                                            {formatWhen(item.createdAt, locale, timeZone)}
+                                            {showInstant(item.createdAt, 'dateTime')}
                                         </Text>
                                     </Box>
                                 )

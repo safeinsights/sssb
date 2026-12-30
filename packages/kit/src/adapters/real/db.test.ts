@@ -51,6 +51,26 @@ describe('pgSslOptions', () => {
     })
 })
 
+describe('createRealDb refuses a URL with a query_timeout', () => {
+    // Why it must: pg stops waiting and Postgres does not, so a slow `begin` or `commit` leaves the two disagreeing.
+    it.each([
+        ['on its own', 'postgres://u:secret@db.internal:5432/app?query_timeout=30000'],
+        ['beside others', 'postgres://u:secret@db.internal/app?application_name=x&query_timeout=30000'],
+        ['zero, which pg reads as a time and not as off', 'postgres://u:secret@db.internal/app?query_timeout=0'],
+        ['with no host', 'postgres://u:secret@/app?query_timeout=30000'],
+    ])('%s', (_label, url) => {
+        let message = ''
+        try {
+            createRealDb(url, VERIFY)
+        } catch (error) {
+            message = (error as Error).message
+        }
+        expect(message).toContain('the database URL (DATABASE_URL) sets query_timeout;')
+        expect(message).toContain('statement_timeout')
+        expect(message).not.toContain('secret')
+    })
+})
+
 describe('createRealDb refuses a URL that sets its own TLS', () => {
     // Why it must: pg merges what it parses from the URL OVER the config it is given, so the URL's mode would win.
     it('pg lets the URL replace the ssl option (the reason for the refusal)', () => {
@@ -95,6 +115,10 @@ describe('createRealDb refuses a URL that sets its own TLS', () => {
         for (const url of [
             'postgres://u:p@db.internal:5432/app',
             'postgres://u:p@db.internal:5432/app?application_name=sssb&options=-c%20statement_timeout%3D5000',
+            'postgres://u:p@db.internal:5432/app?statement_timeout=5000',
+            // No timeout to `pg`, whose last value of a name wins: a template may leave one empty.
+            'postgres://u:p@db.internal:5432/app?query_timeout=',
+            'postgres://u:p@db.internal:5432/app?query_timeout=5000&query_timeout=',
             '/var/run/postgresql app',
         ]) {
             for (const ssl of [VERIFY, { mode: 'disable' } as const]) {

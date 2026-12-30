@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Transaction } from 'kysely'
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { appContext, warnSeamFailed } from '../adapters/server-seam'
 import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
@@ -8,6 +7,7 @@ import { SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
 import type { AppContext } from '../core/app-context'
 import type { Credential } from '../core/abilities'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
+import { isOperatorOrg } from '../core/operator-org'
 import {
     type AnyAppPersonalData,
     type PersonalDataHookContext,
@@ -148,7 +148,7 @@ export interface PersonalDataRunDeps {
     /**
      * How long, in milliseconds, an export's run may take to make the copy, counted from the end of its replay of its
      * tenant's erasure log (from the run's start where it replays none): 10 seconds unless given, and never past
-     * `exportDeadline`. Checked after the sections are read, after the export hook returns, and before the
+     * `exportDeadline`. Checked before each statement that reads a section, after the export hook returns, and before the
      * copy is stored; past it the run stores nothing and fails (`export.timeout`), retried after a backoff, until the
      * export's attempts run out.
      */
@@ -464,7 +464,7 @@ async function requestOrg(trx: Transaction<DB>, tenantId: string, requestId: str
     const audited = await auditedRequestOrgIn(trx, tenantId, requestId, started)
     if (audited) return audited
     const orgs = await tenantOrgsIn(trx, tenantId)
-    const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+    const org = orgs.find((o) => isOperatorOrg(o.slug)) ?? orgs[0]
     if (!org) throw new Error('SSSB personal data: the tenant has no org to record the event in')
     return org.id
 }
@@ -563,13 +563,13 @@ async function notifyHold(
     const subjectId = request.subjectUserId
     if (policy === 'none' || !deps.notify || subjectId === null) return 0
     const erased = request.subjectEmails ?? []
-    const orgs = (await tenantOrgs(db, tenantId)).filter((org) => org.slug === staffOrgSlug || policy === 'team-admins')
+    const orgs = (await tenantOrgs(db, tenantId)).filter((org) => isOperatorOrg(org.slug) || policy === 'team-admins')
     // A few teams at once (the tick's window is not spent one provider call after another, nor the provider's rate limit
     // on a tenant of many teams); the first failure throws.
     const lists = await mapBounded(orgs, MEMBER_LISTS_AT_ONCE, (org) => deps.auth.listMembers(org.slug, { tenantId }))
     const recipients = new Map<string, { orgId: string; member: Membership; email: string }>()
     for (const [i, org] of orgs.entries()) {
-        const operators = org.slug === staffOrgSlug
+        const operators = isOperatorOrg(org.slug)
         const members = lists[i] ?? []
         const subject = members.find((m) => m.status === 'active' && m.id === subjectId)
         const active = members.filter((m) => m.status === 'active' && m.id !== subjectId && m.id !== actorUserId)
@@ -625,7 +625,8 @@ async function notifyHold(
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
  * and leaves the event unwritten, so the next run of the request tries again, telling only the operators who do not hold
  * the notice yet: it is delivered in-app whatever the app's channels say, and an operator counts as told once its row
- * is written (safeinsights/sssb#568). Under a fixed org source there are no operators and under
+ * is written (safeinsights/sssb#568). Under a fixed org source, and in an app whose seam says so
+ * (`staffOrgSlug: null`), there are no operators, and under
  * `notify: null` no notice is sent: the event is written with `told: 0`, and the warning says nobody was told, and
  * why.
  */
@@ -647,7 +648,7 @@ async function reportStuckErasure(
         // reported with nobody told.
         if (deps.notify === undefined)
             throw new Error('SSSB personal data: `notify` is required (null: nobody is told)')
-        const operators = (await tenantOrgs(db, tenantId)).find((org) => org.slug === staffOrgSlug)
+        const operators = (await tenantOrgs(db, tenantId)).find((org) => isOperatorOrg(org.slug))
         const members =
             operators && deps.notify ? await deps.auth.listMembers(operators.slug, { tenantId }) : ([] as Membership[])
         const chosen = members.filter(
@@ -1479,6 +1480,7 @@ const STEP_CODES = [
     'precheck',
     'step-2.exports',
     'step-3.auth',
+    'step-4.lock',
     'step-4.inventory',
     'step-4.hook',
     'step-5.framework',
@@ -1651,8 +1653,8 @@ function accountOutcomeAfter(before: ErasureAccountOutcome | null, answer: Accou
  *    the request moves to `settling` and to `done`. So the settle pass asks every one again, unless it fails after
  *    step 3 and is retried: the retry skips those the settle pass finished. Until it is cleared, it keeps an address a
  *    later run of the first pass dropped from `subjectEmails`;
- * 4. the inventory's tables (`eraseInventoryTables`), then the app's `erase` hook (`pending` → resumed after a
- *    backoff, the request unchanged);
+ * 4. the inventory's tables (`eraseInventoryTables`), the app's `lock` hook first in their transaction (step code
+ *    `step-4.lock`), then the app's `erase` hook (`pending` → resumed after a backoff, the request unchanged);
  * 5. the framework's tables (`erasePersonRows`);
  * 6. the provider's account (`auth.deleteAccount`), on the first pass only, and last.
  *
@@ -1895,7 +1897,7 @@ export async function runPersonalDataRequest(
         // The app's own services, from its server-only seam, loaded only for an app with a hook to hand them to. A seam
         // that fails to load fails the step: a hook would otherwise run without what it erases through.
         step = 'app-context'
-        const app = inventory.precheck || inventory.erase ? await appContextOf(deps) : undefined
+        const app = inventory.precheck || inventory.lock || inventory.erase ? await appContextOf(deps) : undefined
         const context: PersonalDataHookContext = {
             subject,
             db,
@@ -1964,7 +1966,28 @@ export async function runPersonalDataRequest(
 
         beforeDeadline()
         step = 'step-4.inventory'
-        await eraseInventoryTables(db, tenantId, input, inventory)
+        await eraseInventoryTables(
+            db,
+            tenantId,
+            input,
+            inventory,
+            inventory.lock && {
+                take: async (trx) => {
+                    step = 'step-4.lock'
+                    await inventory.lock?.({
+                        subject,
+                        trx,
+                        ...(app === undefined ? {} : { app }),
+                        now,
+                        pass: context.pass,
+                    })
+                },
+                // Not when the hook returns: one that broke its transaction, or moved it, fails under its own code too.
+                taken: () => {
+                    step = 'step-4.inventory'
+                },
+            },
+        )
         step = 'step-4.hook'
         if (inventory.erase && (await inventory.erase(context)) === 'pending') {
             const waiting = await update(request.state, { ...failure, lastError: 'step-4.pending' })
@@ -2496,8 +2519,8 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  *    (`personal-data.export-expired`); else (and when that last check throws) the person is told
  *    (`personal-data.export-ready`), best-effort.
  * The run stops as a failed attempt (`export.timeout`, backed off), storing nothing, once it has taken longer than its
- * budget, `exportBudgetMs` or what is left until `exportDeadline` if less (checked after the sections are read, after
- * the hook returns, and before the put). With less than its `exportMinBudgetMs` (a second unless given) left until
+ * budget, `exportBudgetMs` or what is left until `exportDeadline` if less (checked before each statement that reads a
+ * section, after the hook returns, and before the put). With less than its `exportMinBudgetMs` (a second unless given) left until
  * `exportDeadline` it does not start: nothing claimed, no attempt spent, the export still due (`export.deadline`).
  *
  * A step that throws leaves the export where it was, `last_error` the step's code, backed off; a copy it had put is
@@ -2720,6 +2743,8 @@ async function runExportRequest(
         await clearBlocked()
         return { outcome: 'blocked', reason }
     }
+    // What a failed run says it was doing, beside its step: the table being read, say. Never a value.
+    let doing: string | null = null
     // The build's time runs from here, or from the end of the replay of the tenant's log: the replay's is not the build's.
     let buildStarted = started
     const withinBudget = () => {
@@ -2801,6 +2826,9 @@ async function runExportRequest(
 
         if (claimed.attempts > PERSONAL_DATA_EXPORT_MAX_ATTEMPTS) {
             step = 'export.timeout'
+            console.warn(
+                `SSSB personal data: export ${request.id} in tenant ${tenantId} is blocked (export.timeout) after ${PERSONAL_DATA_EXPORT_MAX_ATTEMPTS} runs that made no copy; the last step one recorded as failing: ${request.lastError ?? 'none'}`,
+            )
             return await block('export.timeout')
         }
 
@@ -2832,10 +2860,16 @@ async function runExportRequest(
 
         step = 'export.read'
         const inventory = inventoryOf(deps)
-        const framework = await readFrameworkExport(db, tenantId, { userId, emails })
-        const app = await readInventoryExport(db, tenantId, { userId, emails }, inventory)
+        // Before each statement: a person with a great deal is read in many, and the time can run out between two.
+        const reading = (table: string) => {
+            doing = `reading \`${table}\``
+            withinBudget()
+        }
+        const framework = await readFrameworkExport(db, tenantId, { userId, emails }, reading)
+        const app = await readInventoryExport(db, tenantId, { userId, emails }, inventory, reading)
         withinBudget()
         step = 'export.hook'
+        doing = "in the app's export hook"
         const subject: PersonalDataSubject = {
             tenantId,
             tenantSlug,
@@ -2860,6 +2894,7 @@ async function runExportRequest(
         withinBudget()
 
         step = 'export.build'
+        doing = 'building the copy'
         const max = exportMaxBytesOf(deps)
         const notifyDeps = await notifyDepsOf(deps)
         const locale = servedLocale(notifyDeps?.resolveLocale?.(userId))
@@ -2876,6 +2911,7 @@ async function runExportRequest(
         withinBudget()
 
         step = 'export.store'
+        doing = null
         // An earlier attempt's copy goes; this run's key is on the row before its copy is stored, so whatever happens
         // to this run from here, the copy is found by the export's row (or under its prefix) and deleted with it.
         if (request.artifactKey !== null) await deleteCopy(storage, request.artifactKey)
@@ -2956,6 +2992,12 @@ async function runExportRequest(
             }
             throw error
         }
+        if (doing !== null) {
+            // The error's name, never its message, which may quote a value of the person's.
+            console.warn(
+                `SSSB personal data: export ${request.id} in tenant ${tenantId} failed at ${step}, ${doing} (${error instanceof Error ? error.name : 'error'}); run ${claimed.attempts} of ${PERSONAL_DATA_EXPORT_MAX_ATTEMPTS}`,
+            )
+        }
         if (!settled) {
             try {
                 await update(request.state, { nextRunAt: retry, lastError: step })
@@ -3026,7 +3068,7 @@ export async function reopenReplayedErasures(
         )
         if (opened.length === 0) return []
         const orgs = await tenantOrgsIn(trx, tenantId)
-        const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+        const org = orgs.find((o) => isOperatorOrg(o.slug)) ?? orgs[0]
         if (!org) throw new Error('SSSB personal data: the tenant has no org to record the event in')
         await recordAuditEventsIn(
             db,

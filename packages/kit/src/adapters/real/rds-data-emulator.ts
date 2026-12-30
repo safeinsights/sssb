@@ -28,7 +28,8 @@ import type { RdsDataClientLike, RdsDataCommand } from './rds-data-dialect'
  * - every connection is reset with `DISCARD ALL` before it is reused, so session state never survives
  *   between calls outside a transaction (AWS: "Session management with Amazon RDS Data API");
  * - a statement inside a transaction runs on that transaction's one connection, until Commit/Rollback;
- * - a response over 1 MiB is refused, and an unknown transaction id is TransactionNotFoundException;
+ * - a response over 1 MiB and a request over 4 MiB are refused (AWS states the second for `BatchExecuteStatement` alone),
+ *   and an unknown transaction id is TransactionNotFoundException;
  * - database errors come back as a message only, WITHOUT a SQLSTATE — the least the Data API is
  *   reported to give, so what is proven is that SSSB's error handling survives the worst case;
  * - a `:name` the Data API's scanner reads as inside a plain string literal (after one that ends in a backslash, as in
@@ -49,6 +50,8 @@ export interface EmulatedCall {
 }
 
 const RESPONSE_LIMIT_BYTES = 1024 * 1024
+/** "The maximum size of the HTTP request submitted through the Data API is 4 MiB", its headers and JSON notation included. */
+const REQUEST_LIMIT_BYTES = 4 * 1024 * 1024
 
 /**
  * Result column types the Data API refuses, seen or inferred, by `pg_type.typname`, with the name its error gives them. AWS lists none:
@@ -158,6 +161,9 @@ export class RdsDataEmulator implements RdsDataClientLike {
         const sql = input.sql ?? ''
         this.calls.push({ operation: 'ExecuteStatement', transactionId: input.transactionId, sql })
         if (sql.length > 65536) throw awsError('ValidationException', 'sql must be at most 65536 characters')
+        if (Buffer.byteLength(JSON.stringify(input)) > REQUEST_LIMIT_BYTES) {
+            throw awsError('ValidationException', 'the request must be at most 4 MiB')
+        }
         // Refused before anything runs. The name and wording are this emulator's; step 4 of
         // docs/runbooks/data-api.md records what AWS sends.
         if (isMultistatement(sql)) throw awsError('ValidationException', "Multistatements aren't supported.")
@@ -208,7 +214,7 @@ export class RdsDataEmulator implements RdsDataClientLike {
             const records = (result.rows as (string | null)[][]).map((row) =>
                 row.map((raw, i) => encodeField(raw, columns[i]!.typeName!, longAsString)),
             )
-            if (Buffer.byteLength(JSON.stringify(records)) > RESPONSE_LIMIT_BYTES) {
+            if (answerBytes(records) > RESPONSE_LIMIT_BYTES) {
                 throw awsError('DatabaseErrorException', 'Database returned more than the allowed response size limit')
             }
             const dml = ['INSERT', 'UPDATE', 'DELETE', 'MERGE'].includes(result.command)
@@ -253,6 +259,16 @@ export class RdsDataEmulator implements RdsDataClientLike {
         }
         return this.#typeNames
     }
+}
+
+/** What `records` take in an answer: bytes travel as base64, not as the array of numbers a `Buffer` is in JSON. */
+function answerBytes(records: readonly (readonly Field[])[]): number {
+    const sent = records.map((row) =>
+        row.map((field) =>
+            field.blobValue === undefined ? field : { blobValue: Buffer.from(field.blobValue).toString('base64') },
+        ),
+    )
+    return Buffer.byteLength(JSON.stringify(sent))
 }
 
 function awsError(name: string, message: string, cause?: unknown): Error {

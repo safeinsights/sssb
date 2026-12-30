@@ -3,8 +3,10 @@ import {
     type WebhookEnvelope,
     type WebhookEventKind,
     type WebhookEventPayload,
+    type WebhookKindsChange,
     backoffDelayMs,
     isDeliveryDead,
+    webhookKindsChange,
 } from '../core/webhook-events'
 import {
     WEBHOOK_DELIVERY_HEADER,
@@ -27,11 +29,12 @@ import {
     resolveDrainBudget,
 } from './drain-budget'
 import { family } from './family'
-import { insertLots } from './insert-lots'
+import { insertLots, REQUEST_BYTES } from './insert-lots'
 import { keysetPage, type KeysetPage } from './keyset'
 import type { KeysetPosition } from '../core/keyset'
 import type { DB } from './schema'
 import { allTenantIds } from './tenant-lookup'
+import { booleanValue, instantValue, textValue, uuidValue } from './typed-value'
 
 /** timestamptz comes back from both engines as a Date; local (avoids a jobs.ts import cycle since
  *  jobs.ts imports enqueueWebhookEvent from here). */
@@ -114,8 +117,14 @@ export async function enqueueWebhookEventsIn(
         const read = trx
             .selectFrom('webhook_endpoints')
             .select(['id', 'org_id', 'event_kinds'])
-            .where('org_id', 'in', teams.slice(from, from + TEAMS_PER_READ))
-            .where('enabled', '=', true)
+            .where((eb) =>
+                eb(
+                    'org_id',
+                    'in',
+                    teams.slice(from, from + TEAMS_PER_READ).map((team) => uuidValue(eb, team)),
+                ),
+            )
+            .where((eb) => eb('enabled', '=', booleanValue(eb, true)))
         for (const { id, org_id, event_kinds } of await read.execute()) {
             const team = uuidKey(org_id)
             endpointsOf.set(team, [...(endpointsOf.get(team) ?? []), { id, kinds: event_kinds as string[] }])
@@ -126,19 +135,20 @@ export async function enqueueWebhookEventsIn(
             .filter((endpoint) => endpoint.kinds.includes(kind))
             .map((endpoint) => ({ endpointId: endpoint.id, kind, payload })),
     )
-    const most = { rows: DELIVERIES_PER_INSERT, bytes: PAYLOAD_BYTES_PER_INSERT }
+    const most = { rows: DELIVERIES_PER_INSERT, bytes: REQUEST_BYTES }
     for (const lot of insertLots(deliveries, most, payloadBytes)) {
         await trx
             .insertInto('webhook_deliveries')
-            .values(
-                lot.map((delivery) => ({
+            .values((eb) => {
+                const cast = lot.length <= DELIVERIES_CAST
+                return lot.map(({ endpointId, kind, payload }) => ({
                     tenant_id: family.scopedTenant(),
-                    endpoint_id: delivery.endpointId,
-                    event_kind: delivery.kind,
-                    payload: family.json(delivery.payload),
-                    next_attempt_at: now,
-                })),
-            )
+                    endpoint_id: cast ? uuidValue(eb, endpointId) : endpointId,
+                    event_kind: cast ? textValue(eb, kind) : kind,
+                    payload: family.json(payload),
+                    next_attempt_at: cast ? instantValue(eb, now) : now,
+                }))
+            })
             .execute()
     }
     return deliveries.length
@@ -147,7 +157,7 @@ export async function enqueueWebhookEventsIn(
 /** A uuid however it was spelled: Postgres reads capitals, braces and missing hyphens as the same one. */
 const uuidKey = (id: string): string => id.toLowerCase().replace(/[{}-]/g, '')
 
-/** The most teams one read of the endpoints names: about 25 characters of SQL each, under the limit below. */
+/** The most teams one read of the endpoints names: about 40 characters of SQL each, under the limit below. */
 const TEAMS_PER_READ = 1_000
 
 /**
@@ -158,11 +168,11 @@ const TEAMS_PER_READ = 1_000
 const DELIVERIES_PER_INSERT = 250
 
 /**
- * The most bytes of payload one insert holds, as a request carries them. AWS gives 4 MiB as the size of a request to the
- * Data API, headers and JSON notation included (its `BatchExecuteStatement` reference; `ExecuteStatement`'s names no
- * size), so 3 MiB leaves the rest of the request one. A payload larger than this goes in an insert of its own.
+ * The most deliveries whose values are cast (./typed-value.ts), which spares a new server the call that asks for their
+ * types: a cast row is about 240 characters, so 200 leave the same room as a full lot does uncast. A larger lot goes
+ * uncast, and is asked about once.
  */
-const PAYLOAD_BYTES_PER_INSERT = 3 * 1024 * 1024
+const DELIVERIES_CAST = 200
 
 /** A payload's bytes in the request: a `jsonb` parameter is JSON text inside the request's own JSON, escaped once more. */
 const payloadBytes = ({ payload }: { payload: WebhookEventPayload }): number =>
@@ -252,32 +262,37 @@ export async function runDueDeliveries(
         tenants,
         limit,
         (tenantId) =>
-            db.withTenant(tenantId, (trx) =>
-                trx
-                    .selectFrom((due) =>
-                        due
-                            .selectFrom('webhook_deliveries')
-                            .select(['id', 'endpoint_id', 'next_attempt_at'])
-                            // Its place among its own endpoint's due deliveries, oldest first.
-                            .select((eb) =>
-                                eb.fn
-                                    .agg<string>('row_number')
-                                    .over((o) => o.partitionBy('endpoint_id').orderBy('next_attempt_at').orderBy('id'))
-                                    .as('turn'),
-                            )
-                            .where('status', 'in', ['pending', 'failed'])
-                            .where('next_attempt_at', '<=', now)
-                            .as('due'),
-                    )
-                    .select(['id', 'endpoint_id'])
-                    // Bounded, every endpoint's first before any endpoint's second (safeinsights/sssb#1349), so one
-                    // endpoint's backlog cannot fill the listing.
-                    .$if(perTenant !== null, (qb) => qb.orderBy('turn'))
-                    .orderBy('next_attempt_at')
-                    .orderBy('id')
-                    .$if(perTenant !== null, (qb) => qb.limit((eb) => deliveriesListed(eb, perTenant ?? 0)))
-                    .execute(),
-            ),
+            db.withTenant(tenantId, (trx) => {
+                if (perTenant === null) return everyDueDelivery(trx, now)
+                return (
+                    trx
+                        .selectFrom((due) =>
+                            due
+                                .selectFrom('webhook_deliveries')
+                                .select(['id', 'endpoint_id', 'next_attempt_at'])
+                                // Its place among its own endpoint's due deliveries, oldest first.
+                                .select((eb) =>
+                                    eb.fn
+                                        .agg<string>('row_number')
+                                        .over((o) =>
+                                            o.partitionBy('endpoint_id').orderBy('next_attempt_at').orderBy('id'),
+                                        )
+                                        .as('turn'),
+                                )
+                                .where('status', 'in', ['pending', 'failed'])
+                                .where('next_attempt_at', '<=', now)
+                                .as('due'),
+                        )
+                        .select(['id', 'endpoint_id'])
+                        // Every endpoint's first before any endpoint's second (safeinsights/sssb#1349), so one endpoint's
+                        // backlog cannot fill the listing.
+                        .orderBy('turn')
+                        .orderBy('next_attempt_at')
+                        .orderBy('id')
+                        .limit((eb) => deliveriesListed(eb, perTenant))
+                        .execute()
+                )
+            }),
         (row) => row.id,
         async (row, tenantId) => {
             try {
@@ -321,6 +336,33 @@ const deliveriesListed = (eb: ExpressionBuilder<DB, never>, least: number) =>
                 .as('listed'),
         )
 const DELIVERIES_LISTED_MOST = 4_000
+
+/**
+ * Every due delivery of the transaction's tenant, oldest first, for a drain with no bound: read `DELIVERIES_LISTED_MOST`
+ * at a time, since the RDS Data API answers with at most 1 MiB (safeinsights/sssb#1355). Paged by id and sorted here: a
+ * page that went on from a `next_attempt_at` would skip rows, a `Date` having lost its microseconds.
+ */
+async function everyDueDelivery(trx: Transaction<DB>, now: Date): Promise<{ id: string; endpoint_id: string }[]> {
+    const due: { id: string; endpoint_id: string; at: number }[] = []
+    for (let after: string | null = null; ; after = due.at(-1)!.id) {
+        const page = await trx
+            .selectFrom('webhook_deliveries')
+            .select(['id', 'endpoint_id', 'next_attempt_at'])
+            .where('status', 'in', ['pending', 'failed'])
+            .where('next_attempt_at', '<=', now)
+            .$if(after !== null, (qb) => qb.where('id', '>', after))
+            .orderBy('id')
+            .limit(DELIVERIES_LISTED_MOST)
+            .execute()
+        for (const { id, endpoint_id, next_attempt_at } of page) {
+            due.push({ id, endpoint_id, at: new Date(next_attempt_at).getTime() })
+        }
+        // Sorted once all are read: until then the last one's id is where the next page goes on.
+        if (page.length < DELIVERIES_LISTED_MOST) {
+            return due.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1))
+        }
+    }
+}
 
 interface Claim {
     attempt: number
@@ -502,21 +544,25 @@ export interface EndpointView {
 
 /** The active org's endpoints, newest-first. Never returns the secret (shown once on create only). */
 export async function listEndpointsForOrg(db: DbPort, tenantId: string, orgId: string): Promise<EndpointView[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const rows = await trx
-            .selectFrom('webhook_endpoints')
-            .select(['id', 'url', 'event_kinds', 'enabled', 'created_at'])
-            .where('org_id', '=', orgId)
-            .orderBy('created_at', 'desc')
-            .execute()
-        return rows.map((r) => ({
-            id: r.id,
-            url: r.url,
-            eventKinds: r.event_kinds as string[],
-            enabled: r.enabled,
-            createdAt: iso(r.created_at),
-        }))
-    })
+    return db.withTenant(
+        tenantId,
+        async (trx) => {
+            const rows = await trx
+                .selectFrom('webhook_endpoints')
+                .select(['id', 'url', 'event_kinds', 'enabled', 'created_at'])
+                .where('org_id', '=', orgId)
+                .orderBy('created_at', 'desc')
+                .execute()
+            return rows.map((r) => ({
+                id: r.id,
+                url: r.url,
+                eventKinds: r.event_kinds as string[],
+                enabled: r.enabled,
+                createdAt: iso(r.created_at),
+            }))
+        },
+        { readOnly: true },
+    )
 }
 
 /** One delivery of a team's endpoints, as its admins see it (`listDeliveriesForOrg`). Never its payload or secret. */
@@ -638,7 +684,8 @@ export async function createEndpoint(
  * both when absent and when it belongs to another org (a foreign endpoint is indistinguishable from a
  * missing one, so another org's endpoint ids can't be probed; the same doctrine as jobForOrg). The route calls it
  * after authorize(), so a person who may not manage endpoints gets the same 403 whether or not the id exists
- * (safeinsights/sssb#137).
+ * (safeinsights/sssb#137). An ordinary `withTenant`, not a read-only one: the change that follows names the endpoint by
+ * its id alone, and rests on this answer.
  */
 export async function endpointForOrg(
     db: DbPort,
@@ -657,10 +704,58 @@ export async function endpointForOrg(
     })
 }
 
+/** What `updateEndpoint` did, for its `alongside`: `kinds` is null when the endpoint takes the kinds it took before. */
+export interface EndpointUpdate {
+    id: string
+    kinds: WebhookKindsChange | null
+}
+
 /**
- * Enable/disable an endpoint (scoped to the active org by the caller's prior endpointForOrg check). `alongside` runs in
- * the same transaction, and only when a row changed: an endpoint deleted meanwhile leaves no audit row of an update.
+ * Turns an endpoint on or off, changes the event kinds it takes, or both at once (scoped to the active org by the
+ * caller's prior endpointForOrg check). Its URL and its signing secret stay. `eventKinds` replaces the whole list, and
+ * reaches events queued from then on: a delivery already queued is sent whatever the endpoint takes now.
+ *
+ * `alongside` runs in the same transaction, and only when a row changed: an endpoint deleted meanwhile, or handed the
+ * kinds it already takes, leaves no audit row. It is told which kinds were added and removed, read from the row under its
+ * lock, so two changes at once are each judged against what the other left, and what it throws (a step-up the added kinds
+ * need) undoes the change. Answers whether the endpoint is there.
  */
+export async function updateEndpoint(
+    db: DbPort,
+    tenantId: string,
+    endpointId: string,
+    change: { enabled?: boolean | undefined; eventKinds?: readonly WebhookEventKind[] | undefined },
+    alongside?: Alongside<EndpointUpdate>,
+): Promise<boolean> {
+    const { enabled, eventKinds } = change
+    return db.withTenant(tenantId, async (trx) => {
+        let kinds: WebhookKindsChange | null = null
+        if (eventKinds) {
+            const row = await trx
+                .selectFrom('webhook_endpoints')
+                .select('event_kinds')
+                .where('id', '=', endpointId)
+                .$call(family.lockRow)
+                .executeTakeFirst()
+            if (!row) return false
+            kinds = webhookKindsChange(row.event_kinds as string[], eventKinds)
+        }
+        if (enabled === undefined && !kinds) return true
+        const changed = await trx
+            .updateTable('webhook_endpoints')
+            .set({
+                ...(enabled !== undefined && { enabled }),
+                ...(kinds && eventKinds && { event_kinds: family.json([...eventKinds]) }),
+            })
+            .where('id', '=', endpointId)
+            .executeTakeFirst()
+        if (Number(changed.numUpdatedRows) === 0) return false
+        await alongside?.(trx, { id: endpointId, kinds })
+        return true
+    })
+}
+
+/** {@link updateEndpoint} for the switch alone. */
 export async function setEndpointEnabled(
     db: DbPort,
     tenantId: string,
@@ -668,14 +763,7 @@ export async function setEndpointEnabled(
     enabled: boolean,
     alongside?: Alongside<{ id: string }>,
 ): Promise<void> {
-    await db.withTenant(tenantId, async (trx) => {
-        const changed = await trx
-            .updateTable('webhook_endpoints')
-            .set({ enabled })
-            .where('id', '=', endpointId)
-            .executeTakeFirst()
-        if (Number(changed.numUpdatedRows) > 0) await alongside?.(trx, { id: endpointId })
-    })
+    await updateEndpoint(db, tenantId, endpointId, { enabled }, alongside)
 }
 
 /**

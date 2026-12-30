@@ -2,6 +2,7 @@ import { sql } from 'kysely'
 import { afterAll, beforeAll, expect } from 'vitest'
 import type { CountedDataApi, MeasuredWork } from '../adapters/real/contract-data-api-cost'
 import { startContractServer, type ContractServer } from '../adapters/real/contract-postgres'
+import { DATA_API_MAX_ANSWER_BYTES } from '../adapters/real/data-api-answer'
 import { familySuite } from '../db/family-suite'
 import type { DbPort } from '../ports/db'
 import { checkOptOut, registerChecks, runsAny } from './conformance/register'
@@ -288,6 +289,7 @@ export function emulatedDataApi(options: EmulatedDataApiOptions = {}): EmulatedD
         db: {
             // What each of SSSB's transports declares (../ports/db.ts); the driver itself exists only once the tests start.
             isolation: 'rls',
+            maxAnswerBytes: DATA_API_MAX_ANSWER_BYTES,
             getDb: () => started().port().getDb(),
             withTenant: (...asked) =>
                 started()

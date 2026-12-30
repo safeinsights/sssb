@@ -248,6 +248,9 @@ describe('the database transport is chosen by DATABASE_TRANSPORT, and the Data A
         // A URL that would override the mode fails here too, before the adapter would refuse it.
         stubEnv({ DATABASE_SSL_ROOT_CERT: undefined, DATABASE_URL: `${url}?sslmode=require` })
         expect(() => assertRealEnv()).toThrow(/db-tls.*the database URL \(DATABASE_URL\) sets sslmode/s)
+        // ...as one with a client-side timeout does, under the row that holds the URL.
+        stubEnv({ DATABASE_URL: `${url}?query_timeout=30000` })
+        expect(() => assertRealEnv()).toThrow(/cloud-accounts.*the database URL \(DATABASE_URL\) sets query_timeout/s)
         stubEnv({ DATABASE_URL: url, NODE_PG_FORCE_NATIVE: '1' })
         expect(() => assertRealEnv()).toThrow(/db-tls.*NODE_PG_FORCE_NATIVE is set/s)
         stubEnv({ NODE_PG_FORCE_NATIVE: undefined })
@@ -360,6 +363,21 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
         expect(() => assertRealEnv()).toThrow(/auth-tenancy.*manage-all/s)
         stubEnv({ AUTH_DEFAULT_ROLE: 'none' })
         expect(() => assertRealEnv()).not.toThrow()
+    })
+
+    it("a seam whose operator team is an empty slug fails at boot, naming the seam's file", async () => {
+        vi.resetModules()
+        const abilities =
+            await vi.importActual<typeof import('@sssb/app-config/abilities')>('@sssb/app-config/abilities')
+        vi.doMock('@sssb/app-config/abilities', () => ({ ...abilities, staffOrgSlug: '' }))
+        try {
+            const { assertRealEnv } = await import('./index')
+            stubEnv(PG)
+            expect(() => assertRealEnv()).toThrow(/staffOrgSlug \(src\/app-config\/abilities\.ts\) is an empty string/)
+        } finally {
+            vi.doUnmock('@sssb/app-config/abilities')
+            vi.resetModules()
+        }
     })
 
     it('a malformed CLERK_AUTHORIZED_PARTIES fails the preflight, naming the auth-dev row', async () => {

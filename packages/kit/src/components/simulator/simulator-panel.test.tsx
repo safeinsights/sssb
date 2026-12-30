@@ -78,10 +78,14 @@ describe('SimulatorPanel: the tabs a host wires', () => {
 
     it('shows the language switch the host wires, with every locale the app serves', async () => {
         window.localStorage.setItem('app-simulator-collapsed', 'false')
-        const container = await renderPanel({ onLocaleChange: () => {} })
+        const onLocaleChange = vi.fn()
+        const container = await renderPanel({ onLocaleChange })
         const control = container.querySelector('[data-testid="simulator-locale"]')
         expect(control).not.toBeNull()
         expect(control!.textContent).toBe('enes')
+        // Each language by its own id, whatever its label says.
+        await act(async () => container.querySelector<HTMLElement>('[data-testid="simulator-locale-es"]')!.click())
+        expect(onLocaleChange).toHaveBeenCalledExactlyOnceWith('es')
     })
 
     it('keeps a remembered tab the host does show', async () => {

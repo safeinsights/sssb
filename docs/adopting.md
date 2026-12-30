@@ -39,9 +39,12 @@ can make: require the check `sssb / all-checks` (and `workspace-checks` and `sec
 on private vulnerability reporting, and, for a private repository in an organization, allow public reusable workflows.
 `pnpm sssb:doctor` checks the install, and reports whether `sssb / all-checks` is required, vulnerability reporting is
 on and the reusable workflow is allowed, once `origin` is on GitHub and `gh` is signed in. SSSB's commands for Claude
-Code (`/sssb:new-entity` and the rest) need Claude Code 2.1.324 or later: after trusting the folder, each person runs
-`claude plugin install sssb@sssb --scope project` once per clone (`pnpm sssb:doctor` also says when an installed
-plugin is not at the commit your settings pin, and how to move it). Without Claude Code, each command is a file of plain
+Code (`/sssb:new-entity` and the rest) need Claude Code 2.1.324 or later: after trusting the folder, each person runs,
+once per clone, `claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project` (the `ref` in
+`.claude/settings.json`), then `claude plugin install sssb@sssb --scope project`. Without the first, Claude Code installs
+the commit it already holds the marketplace at, or, where it holds none, can refuse the install. Until the plugin is
+installed, `pnpm sssb:doctor` prints both with the commit filled in; after that it says when the plugin is not at the
+commit your settings pin, and how to move it. Without Claude Code, each command is a file of plain
 instructions in SSSB's `plugins/sssb/commands/`.
 
 ## 3. Take out the starter's content
@@ -61,7 +64,7 @@ instructions in SSSB's `plugins/sssb/commands/`.
   its own team, not membership of the staff team.)
 - The **staff team** (`staffOrgSlug`) is one team, your operators', apart from every customer's: a member acting as it
   may manage everything in its tenant, and never in another. Your routes decide what that reaches: one that filters by the active team, as Items'
-  does, shows staff their own team's rows.
+  does, shows staff their own team's rows. An app with no operators sets `staffOrgSlug` to `null`: nobody then acts across teams.
 
 Your app still shows the starter's world: two tenants, three teams (one of them the operator team), five people, and an Items list on the dashboard.
 Read the Items slice first (the reference, "The starter's content is still wired into your UI", lists its files), and
@@ -79,8 +82,9 @@ generated. The removed files stay readable in SSSB's repository at the commit yo
 the `uses:` line in `.github/workflows/checks.yml`), under `apps/starter/`.
 
 Then replace the seed world in `apps/<app>/src/seed/index.ts` with your own, rather than adding yours beside it: every
-sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams,
-with someone in it.
+sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name your
+operators' team, with someone in it, or be `null` if the app has no operators (the guide's `personal-data` topic says what
+to choose then).
 The tests name the seed's people in one file, `apps/<app>/tests/people.ts`: edit its ids to name your people by the
 roles it lists (an admin of a team, a member of the same team, an admin of another tenant).
 `apps/<app>/src/seed/people.test.ts`, which `pnpm test:unit` runs, fails at a role your seed cannot fill and at a test

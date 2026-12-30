@@ -1,4 +1,3 @@
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import { presets } from '@sssb/app-config/presets'
 import { flags as appSimulatorFlags } from '@sssb/app-config/simulator'
@@ -55,6 +54,7 @@ import {
 import { declaredPorts } from '../core/app-ports'
 import { JOB_STATUS_CHANGED_STATUSES, type JobStatus } from '../core/job-status'
 import { DEFAULT_LOCALE, isLocale } from '../core/locale'
+import { operatorOrgSlug } from '../core/operator-org'
 import {
     type NotificationKind,
     type NotificationPayload,
@@ -83,7 +83,7 @@ import {
     type WebhookEventKind,
     type WebhookEventPayload,
 } from '../core/webhook-events'
-import { isWebhookEventKind } from '../core/webhook-events'
+import { isWebhookEventKind, webhookKindsChange } from '../core/webhook-events'
 import { webhookSignatureHeader } from '../core/webhook-signing'
 import { webhookUrlRefusal } from '../core/webhook-url'
 import { createDemoBuilderDriver, createDemoServiceDriver, type DemoServiceScope } from './actor-drivers'
@@ -93,6 +93,7 @@ import type {
     DemoPersonalTokens,
     DemoWorld,
     DemoWorldOptions,
+    NotifyAdminsOptions,
     NotifyOptions,
     StaticPresetOperationContext,
     StaticPresetOperationHandler,
@@ -200,10 +201,18 @@ function digestSnippet(body: string): string {
 /** A team's digest recipient (twin of the server handler's `digestRecipient` in a simulated world): among everyone
  *  in the world (the seed and accepted invitees, as the fake auth adapter lists members), its admin, else its first
  *  member with standing (never the role `none`), else a synthetic per-org address. */
-function digestRecipientEmail(orgSlug: string, everyone: readonly SeedPerson[]): string {
-    const members = everyone.filter((p) => p.memberships.some((m) => m.orgSlug === orgSlug && hasStanding(m.role)))
+function digestRecipientEmail(tenantSlug: string, orgSlug: string, everyone: readonly SeedPerson[]): string {
+    // Another tenant's team may have the slug too.
+    const members = everyone.filter(
+        (p) => p.tenantSlug === tenantSlug && p.memberships.some((m) => m.orgSlug === orgSlug && hasStanding(m.role)),
+    )
     const admin = members.find((p) => p.memberships.some((m) => m.orgSlug === orgSlug && m.role === 'admin'))
     return (admin ?? members[0])?.email ?? `${orgSlug}@digest.example`
+}
+
+/** A notice's options for the given tenant's team, a tenant the call names itself winning. */
+function inTenant(tenantSlug: string, options: NotifyOptions | undefined): NotifyOptions {
+    return { ...options, tenantSlug: options?.tenantSlug ?? tenantSlug }
 }
 
 function makeSeedAgreements(): DemoAgreement[] {
@@ -336,8 +345,8 @@ function seededMail(initial: DemoWorldOptions['initialMail']): MailItem[] {
 }
 
 /**
- * A webhook endpoint the demo will not register, with the code the server's route answers its 400 with: `invalid-url`,
- * `no-public-address` or `invalid-event-kinds`. The card says the endpoint was not created, as it does for a 400.
+ * A webhook endpoint, or a change of its kinds, that the demo refuses, with the code the server's route answers its 400
+ * with: `invalid-url`, `no-public-address` or `invalid-event-kinds`. The card says it was not done, as it does for a 400.
  */
 export class DemoWebhookEndpointRefused extends Error {
     readonly code: 'invalid-url' | 'no-public-address' | 'invalid-event-kinds'
@@ -346,6 +355,12 @@ export class DemoWebhookEndpointRefused extends Error {
         this.name = 'DemoWebhookEndpointRefused'
         this.code = code
     }
+}
+
+/** Refused as the route refuses a list that is empty or names a kind nobody registered. */
+function refuseBadKinds(eventKinds: readonly string[]): void {
+    if (eventKinds.length === 0 || !eventKinds.every(isWebhookEventKind))
+        throw new DemoWebhookEndpointRefused('invalid-event-kinds')
 }
 
 /** Runs a callback of the app's from an effect: what it throws is the page's uncaught error, never React's, which would
@@ -501,6 +516,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [acceptances, setAcceptances] = useState<DemoAcceptance[]>(() => makeSeedAcceptances())
     // Twin of the fake world-clock offset (.data/simulator/clock.json) — mount time + this = world "now".
     const [clockOffsetMs, setClockOffsetMs] = useState(0)
+    // The offset as of the last move, for a notice raised while the move is still being applied: an advance drains its
+    // schedules, retries and erasures in the handler that moved the clock, before the state above has settled.
+    const clockOffsetRef = useRef(0)
     // A fixed real-time anchor captured once at mount (lazy init — the one place an impure read is
     // allowed). The seed schedule's next_run_at was computed from ~this same instant, so firing and the
     // world-clock DISPLAY both read `mountedAtMs + offset`, keeping them consistent and render-pure.
@@ -521,6 +539,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [mailScope, setMailScope] = useState<'person' | 'all'>('person')
     // Twin of mailSeenAt (the real app persists this to .data/simulator/state.json, keyed by PersonKey).
     const [mailSeenAt, setMailSeenAt] = useState<Record<string, string>>({})
+    // What each viewpoint had in the world when it last looked, by mail id. The server compares times, which the demo
+    // cannot: its clock can be reset, leaving a mail dated ahead "new" for one comparison and, were the mark set to that
+    // mail's date, every later one read.
+    const [seenMail, setSeenMail] = useState<Record<string, ReadonlySet<string>>>({})
     const [notices, setNotices] = useState<SimulatorNotice[]>([])
     const noticeSeq = useRef(0)
     // Continuity twin (ADR-0006): the real app persists this to .data/simulator/state.json; with no
@@ -565,9 +587,18 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         callIsolated(() =>
             onJobCompleted(ended, {
                 logAudit: logAuditBy,
+                // The job's own tenant, whichever one is on screen, unless the call names one.
                 notifyAdminsOf: (orgSlug, kind, payload, excludePersonId, options) =>
-                    notifyAdminsOf(orgSlug, kind, payload, excludePersonId, options, job.tenantSlug),
-                notifyMemberOf,
+                    notifyAdminsOf(orgSlug, kind, payload, excludePersonId, inTenant(job.tenantSlug, options)),
+                notifyMemberOf: (orgSlug, recipientPersonId, kind, payload, excludePersonId, options) =>
+                    notifyMemberOf(
+                        orgSlug,
+                        recipientPersonId,
+                        kind,
+                        payload,
+                        excludePersonId,
+                        inTenant(job.tenantSlug, options),
+                    ),
                 enqueueWebhook: (kind, payload) => {
                     if (job.orgSlug !== null)
                         enqueueWebhookFor({ tenantSlug: job.tenantSlug, orgSlug: job.orgSlug }, kind, payload)
@@ -593,7 +624,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const pendingSecondFactor =
         person !== null &&
         (secondFactors.passedAt(person.id) === null || secondFactors.state(person.id).factors.length === 0) &&
-        demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)
+        demoRequiresSecondFactor(requiredSecondFactor, person, operatorOrgSlug())
 
     // Twin of the auth port's sighting: whoever is signed in, and not still owing a second factor, is seen in the team
     // they act in, at sign-in, on each switch of team and when they save a new name.
@@ -773,6 +804,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     ) {
         const prefs = notifPrefs[`${recipient.id}:${orgSlug}`] ?? []
         const channels = resolveEnabledChannels(prefs, kind)
+        // The world's clock, as the audit trail's rows beside it take.
+        const at = new Date(Date.now() + clockOffsetRef.current).toISOString()
         if (channels.includes('in_app')) {
             setNotifications((prev) => [
                 {
@@ -782,7 +815,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     kind,
                     payload,
                     readAt: null,
-                    createdAt: new Date().toISOString(),
+                    createdAt: at,
                 },
                 ...prev,
             ])
@@ -825,7 +858,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                         to: recipient.email,
                         subject: c(copy.subjectKey, copy.values),
                         html,
-                        at: new Date().toISOString(),
+                        at,
                     },
                     ...prev,
                 ])
@@ -837,12 +870,23 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                         to: recipient.name,
                         body: c(copy.smsKey, copy.values),
                         kind,
-                        at: new Date().toISOString(),
+                        at,
                     },
                     ...prev,
                 ])
             }
         }
+    }
+
+    /**
+     * Whose team a slug means, for a call that names no tenant: the tenant on screen's when it has one of that slug, else
+     * the one tenant that does, so that an app's call for another tenant's team (its inbound twin's, say) still tells
+     * it. With two other tenants' teams of the slug, neither.
+     */
+    function teamTenant(orgSlug: string): string {
+        const holders = organizations.filter((o) => o.slug === orgSlug)
+        const onlyElsewhere = holders.length === 1 && holders[0]!.tenantSlug !== tenant.slug
+        return onlyElsewhere ? holders[0]!.tenantSlug : tenant.slug
     }
 
     /**
@@ -859,29 +903,34 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         options?: NotifyOptions,
     ) {
         if (recipientPersonId === excludePersonId) return
+        const tenantSlug = options?.tenantSlug ?? teamTenant(orgSlug)
         const recipient = allPeople.find(
-            (p) => p.id === recipientPersonId && p.memberships.some((m) => m.orgSlug === orgSlug),
+            (p) =>
+                p.id === recipientPersonId &&
+                p.tenantSlug === tenantSlug &&
+                p.memberships.some((m) => m.orgSlug === orgSlug),
         )
         if (recipient) notifyPerson(recipient, orgSlug, kind, payload, options)
     }
 
     /** Twin of notifyAdmins: fan a notification to every admin and staff member of `orgSlug` (a role that passes
-     *  canManageOrg), optionally excluding the acting person (org.invited
+     *  canManageOrg), or to those with `options.role`, optionally excluding the acting person (org.invited
      *  addresses the inviter's peers, not the inviter). */
     function notifyAdminsOf(
         orgSlug: string,
         kind: NotificationKind,
         payload: NotificationPayload,
         excludePersonId?: string,
-        options?: NotifyOptions,
-        tenantSlug?: string,
+        options?: NotifyAdminsOptions,
     ) {
+        const tenantSlug = options?.tenantSlug ?? teamTenant(orgSlug)
         for (const p of allPeople) {
             if (p.id === excludePersonId) continue
             // Another tenant's team may have the slug too.
-            if (tenantSlug !== undefined && p.tenantSlug !== tenantSlug) continue
+            if (p.tenantSlug !== tenantSlug) continue
             if (!p.memberships.some((m) => m.orgSlug === orgSlug)) continue
-            if (!canManageOrg(roleInOrg(p, orgSlug))) continue
+            const role = roleInOrg(p, orgSlug)
+            if (!canManageOrg(role) || (options?.role !== undefined && role !== options.role)) continue
             notifyPerson(p, orgSlug, kind, payload, options)
         }
     }
@@ -900,7 +949,14 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * dependencies into a bundle that has neither.
      */
     function notifyJobTerminal(
-        job: { id: string; kind: string; orgSlug: string | null; requestedBy?: string | null; attempt?: number },
+        job: {
+            id: string
+            kind: string
+            tenantSlug: string
+            orgSlug: string | null
+            requestedBy?: string | null
+            attempt?: number
+        },
         status: 'completed' | 'failed',
     ) {
         if (job.orgSlug === null) return
@@ -918,11 +974,15 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             // As the server's payload: how many attempts a kind that retried made, when more than one.
             ...(attempt > 1 && { attempts: attempt }),
         }
+        const to = { tenantSlug: job.tenantSlug }
         const hasAdmin = allPeople.some(
-            (p) => p.memberships.some((m) => m.orgSlug === orgSlug) && canManageOrg(roleInOrg(p, orgSlug)),
+            (p) =>
+                p.tenantSlug === job.tenantSlug &&
+                p.memberships.some((m) => m.orgSlug === orgSlug) &&
+                canManageOrg(roleInOrg(p, orgSlug)),
         )
-        if (hasAdmin) notifyAdminsOf(orgSlug, 'job.completed', payload)
-        else if (job.requestedBy) notifyMemberOf(orgSlug, job.requestedBy, 'job.completed', payload)
+        if (hasAdmin) notifyAdminsOf(orgSlug, 'job.completed', payload, undefined, to)
+        else if (job.requestedBy) notifyMemberOf(orgSlug, job.requestedBy, 'job.completed', payload, undefined, to)
     }
 
     // ── Outbound webhooks ─────────────────────────────────────────────────────────────────────────
@@ -1352,12 +1412,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     { status: 'completed', at: iso },
                 ],
             })
-            const orgName = findOrg(schedule.orgSlug)?.name ?? schedule.orgSlug
+            const team = organizations.find((o) => o.tenantSlug === schedule.tenantSlug && o.slug === schedule.orgSlug)
+            const orgName = team?.name ?? schedule.orgSlug
             const bodies = digestBodies?.({ tenantSlug: schedule.tenantSlug, orgSlug: schedule.orgSlug }) ?? []
             const recent = bodies.slice(0, DIGEST_RECENT_LIMIT).map(digestSnippet)
             newEmails.push({
                 id: `${worldNowMs}-${jobId.slice(0, 8)}`,
-                to: digestRecipientEmail(schedule.orgSlug, allPeople),
+                to: digestRecipientEmail(schedule.tenantSlug, schedule.orgSlug, allPeople),
                 subject: tEmail('digestSubject', { org: orgName }),
                 at: iso,
                 html: buildDigestEmailHtml(
@@ -1383,6 +1444,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // real time. worldNow is computed directly from the new offset (setState is async).
     function advanceClock(deltaMs: number) {
         const newOffset = clockOffsetMs + deltaMs
+        clockOffsetRef.current = newOffset
         setClockOffsetMs(newOffset)
         const spawned = runDueSchedules(mountedAtMs + newOffset)
         // Then due job retries, as the server's clock route and tick do: advancing past a failed attempt's delay
@@ -1400,6 +1462,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     }
 
     function resetClock() {
+        clockOffsetRef.current = 0
         setClockOffsetMs(0)
         // An Advance moved each fired schedule's next run ahead with the world: pulled back to its next slot from here,
         // never later (safeinsights/sssb#1339; the server's clock route does the same).
@@ -1972,7 +2035,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * loads one catalog at a time. Same keys, same placeholders — only the language can differ.
      */
     function inviteInto(inviter: SeedPerson, orgSlug: string, email: string, role: string): boolean {
-        const target = findOrg(orgSlug)
+        // The inviter's tenant's team of that slug: another tenant may hold the slug too.
+        const target =
+            organizations.find((o) => o.tenantSlug === inviter.tenantSlug && o.slug === orgSlug) ?? findOrg(orgSlug)
         // Never fall back to the ambient team: an invite always names the one it is for.
         if (!target) return false
         // The team's name as a rename left it, as the server's invitation reads the team's row.
@@ -2005,7 +2070,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 to: email,
                 subject: tEmail('inviteSubject', { org: teamName }),
                 html,
-                at: new Date().toISOString(),
+                at: new Date(Date.now() + clockOffsetRef.current).toISOString(),
             },
             ...prev,
         ])
@@ -2023,7 +2088,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         )
         // Notify the inviting team's OTHER admins and staff (the invitee has no account yet, so they can't hold
         // an in-app row — see the decision log).
-        notifyAdminsOf(target.slug, 'org.invited', { email, role, orgName: teamName }, inviter.id)
+        const invited = { email, role, orgName: teamName }
+        notifyAdminsOf(target.slug, 'org.invited', invited, inviter.id, { tenantSlug: target.tenantSlug })
         pushNotice(tSimulator('noticeNewMail', { email }))
         return true
     }
@@ -2337,7 +2403,6 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const peopleRows: Person[] = [
         ...allPeople.map((p) => {
             const key = `person:${p.id}`
-            const seenAt = mailSeenAt[key]
             return {
                 key,
                 name: p.name,
@@ -2347,7 +2412,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 tenantSlug: p.tenantSlug,
                 status: 'active' as const,
                 hasAccount: true as const,
-                unreadMail: emails.filter((email) => email.to === p.email && (!seenAt || email.at > seenAt)).length,
+                unreadMail: emails.filter((email) => email.to === p.email && !seenMail[key]?.has(email.id)).length,
                 authenticator: secondFactors.state(p.id).factors.includes('authenticator'),
                 lastSeen: directory
                     .filter((row) => row.personId === p.id)
@@ -2357,7 +2422,6 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         }),
         ...invites.map((invite) => {
             const key = `invited:${invite.id}`
-            const seenAt = mailSeenAt[key]
             return {
                 key,
                 name: null,
@@ -2367,8 +2431,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 tenantSlug: findOrg(invite.orgSlug)?.tenantSlug ?? '',
                 status: 'invited' as const,
                 hasAccount: false as const,
-                unreadMail: emails.filter((email) => email.to === invite.email && (!seenAt || email.at > seenAt))
-                    .length,
+                unreadMail: emails.filter((email) => email.to === invite.email && !seenMail[key]?.has(email.id)).length,
             }
         }),
     ]
@@ -2376,8 +2439,10 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // Mirrors the server host's derivation (../components/simulator/simulator-host.tsx): resolve the viewpoint's email
     // from the same people list the People tab renders, rather than re-deriving it a second way.
     const personEmail = peopleRows.find((p) => p.key === viewpoint)?.email ?? null
-    const scopedEmails =
+    const seenByViewpoint = viewpoint ? seenMail[viewpoint] : undefined
+    const scopedEmails = (
         mailScope === 'all' || !personEmail ? emails : emails.filter((email) => email.to === personEmail)
+    ).map((email) => ({ ...email, unread: !seenByViewpoint?.has(email.id) }))
 
     function selectPerson(key: string) {
         if (key.startsWith('invited:')) {
@@ -2407,10 +2472,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     function markMailSeen() {
         if (!viewpoint) return
-        // World time, never behind real time: a digest the clock's Advance made is dated ahead, and an email stamped
-        // with real now must still count as seen after the clock is reset.
-        const seenAt = new Date(Date.now() + Math.max(0, clockOffsetMs)).toISOString()
+        const seenAt = new Date(Date.now() + clockOffsetMs).toISOString()
         setMailSeenAt((prev) => ({ ...prev, [viewpoint]: seenAt }))
+        setSeenMail((prev) => ({ ...prev, [viewpoint]: new Set(emails.map((email) => email.id)) }))
     }
 
     function openMailLink(href: string) {
@@ -2488,9 +2552,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setDirectory([])
         commitTokens([])
         tokenSeq.current = 0
+        clockOffsetRef.current = 0
         setClockOffsetMs(0)
         setMailScope('person')
         setMailSeenAt({})
+        setSeenMail({})
         continuityMap.current.clear()
         // A reset abandons any preset replay still in flight, and settles whoever was waiting on it with
         // false: that world was never finished, so a tour must not start in it as if it had been.
@@ -2604,7 +2670,17 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             },
             findPerson: (personId) => allPeople.find((p) => p.id === personId),
             recordAudit: (entry, scope) => appendAudit(entry, scope.tenantSlug, scope.orgSlug),
-            notifyMemberOf,
+            // A step acts on the team it names, which may not be on screen: the tenant of the team `findOrg` answers,
+            // the one its half changes and audits.
+            notifyMemberOf: (orgSlug, recipientPersonId, kind, payload, excludePersonId, options) =>
+                notifyMemberOf(
+                    orgSlug,
+                    recipientPersonId,
+                    kind,
+                    payload,
+                    excludePersonId,
+                    inTenant(findOrg(orgSlug)?.tenantSlug ?? tenant.slug, options),
+                ),
             framework: frameworkPresetOperationHalves,
         }
         let result: { ref?: string | undefined } | false
@@ -2692,7 +2768,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         // The twin of the server's step-up (`requireRecentSecondFactor`): whether a sensitive action now asks for a
         // second factor, read as it is called, and whether this person has nothing to prove one with.
         stepUpNeeded: (maxAgeMinutes: number): { enrol: boolean } | null => {
-            if (person === null || !demoRequiresSecondFactor(requiredSecondFactor, person, staffOrgSlug)) return null
+            if (person === null || !demoRequiresSecondFactor(requiredSecondFactor, person, operatorOrgSlug()))
+                return null
             const passedAt = secondFactors.passedAt(person.id)
             const provable = secondFactors.state(person.id).factors.includes('authenticator')
             if (provable && passedAt !== null && Date.now() - passedAt < (maxAgeMinutes + 1) * 60_000) return null
@@ -2747,7 +2824,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             setNotifications((prev) =>
                 prev.map((n) =>
                     n.recipientPersonId === person?.id && n.readAt === null && (ids === undefined || ids.includes(n.id))
-                        ? { ...n, readAt: new Date().toISOString() }
+                        ? // The world's clock, as `createdAt` takes.
+                          { ...n, readAt: new Date(Date.now() + clockOffsetMs).toISOString() }
                         : n,
                 ),
             ),
@@ -2770,9 +2848,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             // accepts it), then the kinds, a non-empty set of registered ones.
             const refused = webhookUrlRefusal(url)
             if (refused) throw new DemoWebhookEndpointRefused(refused)
-            if (eventKinds.length === 0 || !eventKinds.every(isWebhookEventKind)) {
-                throw new DemoWebhookEndpointRefused('invalid-event-kinds')
-            }
+            refuseBadKinds(eventKinds)
             const id = crypto.randomUUID()
             const secret = makeWebhookSecret()
             setEndpoints((prev) => [
@@ -2785,6 +2861,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         toggleEndpoint: (id, enabled) => {
             setEndpoints((prev) => prev.map((e) => (e.id === id ? { ...e, enabled } : e)))
             logAudit(enabled ? 'webhook-endpoint.enabled' : 'webhook-endpoint.disabled', 'WebhookEndpoint', id)
+        },
+        changeEndpointKinds: (id, eventKinds) => {
+            refuseBadKinds(eventKinds)
+            const change = webhookKindsChange(endpoints.find((e) => e.id === id)?.eventKinds ?? eventKinds, eventKinds)
+            if (!change) return
+            setEndpoints((prev) => prev.map((e) => (e.id === id ? { ...e, eventKinds } : e)))
+            logAudit('webhook-endpoint.kinds-changed', 'WebhookEndpoint', id, { ...change })
         },
         deleteEndpoint: (id) => {
             setEndpoints((prev) => prev.filter((e) => e.id !== id))

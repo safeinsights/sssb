@@ -47,7 +47,7 @@ test('static shell walkthrough from file://', async ({ page }) => {
     // panel is already open from the mail flow above); SegmentedControl hides the radio, so click
     // the 'es' label inside it
     await page.getByTestId('nav-dashboard').click()
-    await page.getByTestId('simulator-locale').getByText('es', { exact: true }).click()
+    await page.getByTestId('simulator-locale-es').click()
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(appMessage('es', 'dashboard.title'))
 })
 
@@ -373,6 +373,28 @@ test('static shell exports tickets as an instant job (no download) and mirrors t
     await expect(page.getByTestId('simulator-jobs-held')).toBeVisible()
     await page.getByTestId('simulator-jobs-run').click()
     await expect(heldJob.getByTestId('job-timeline-entry-completed')).toBeVisible()
+})
+
+test("static shell: the export card lists the jobs a person asked for, never a schedule's runs", async ({ page }) => {
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId('person-person-admin').click()
+    await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye')
+    await page.getByTestId('export-run').click()
+    const card = page.getByTestId('export-job')
+    await expect(card).toHaveCount(1)
+
+    // A week on the world's clock: the team's schedules run, and the Jobs tab, which shows every job, gains them.
+    await page.getByTestId('simulator-pill').click()
+    await page.getByTestId('simulator-tab-jobs').click()
+    const all = page.locator('[data-testid^="simulator-job-"]:not([data-testid*="toggle"])')
+    await expect(all.first()).toBeVisible()
+    const before = await all.count()
+    await page.getByTestId('simulator-clock-advance-week').click()
+    await expect(page.getByTestId('simulator-clock-offset')).toContainText('+168h')
+    await expect.poll(() => all.count()).toBeGreaterThan(before)
+    // The twin of `GET /api/jobs`: the card holds the person's own export still, and nothing a schedule started.
+    await expect(card).toHaveCount(1)
 })
 
 test('static shell: a file uploads into the in-memory attachments list (no download degrade)', async ({ page }) => {

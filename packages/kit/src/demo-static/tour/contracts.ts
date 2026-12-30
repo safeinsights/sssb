@@ -43,7 +43,8 @@ export type TourAction =
     /**
      * Drive the Simulator panel to a tab through its OWN controls: expand it if collapsed, then click
      * the tab. Idempotent, so a tour never has to know how the viewer left the panel. With no argument
-     * it collapses the panel instead (ending on the product).
+     * it collapses the panel instead (ending on the product). At a phone's width the panel takes nearly the whole width, so a
+     * step that shows the app starts with `['panel']`: its light and its presses are out of sight under an open panel.
      */
     | ['panel', string?]
     /** Assert an element is on screen, waiting for it. A miss fails the tour (and CI). */

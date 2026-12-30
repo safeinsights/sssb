@@ -107,3 +107,6 @@ safeinsights/sssb#1234 left two questions open:
 - The one-call read (safeinsights/sssb#1233) describes for itself and will not use this driver's cache
   (`docs/decisions/2026-12-27-describing-tenant-read-spike.md`). After it, this describe serves writes, statements inside
   a transaction, and the lookups.
+
+**Since then (2026-12-29):** the writes that ride in an app's own changes are cast too
+(`docs/decisions/2026-12-29-kit-writes-ask-no-types.md`, which lists the ones left).

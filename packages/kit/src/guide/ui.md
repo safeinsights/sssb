@@ -123,14 +123,18 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   `tabIndex={-1}`: the screen renders no `h1`, and the security screen moves focus to yours where it would to its own.
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the
-  one `pnpm dev` reads); with none set, every time renders as before. SSSB's notices name their days in the zone of
+  one `pnpm dev` reads); with none set, SSSB's screens show the reader's browser's, with no name (the days of a person's data, their tokens and their accepted agreements are UTC's). SSSB's notices name their days in the zone of
   whoever reads them: the bell in its reader's, an email or SMS in its recipient's team's, else the deployment's (a
   person's own zone lives on their account, which a deployment reads only in their session; the simulated world reads
   it). Schedule summaries keep UTC, and an app's own notification copy formats its own values. The locale layout renders `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`) inside
   `NextIntlClientProvider`, around everything that shows a time, and the static demo gives `DisplayTimeZoneProvider`
   (`@sssb/kit/components/time-zone`) a zone of its own, never by importing `config/params.ts`, which would put every
-  parameter in its bundle. A component of your own formats an instant with `formatInstant` (`@sssb/kit/core/time-zone`)
-  and `useDisplayTimeZone()`, or with next-intl's `useFormatter()` (for a person who chose their browser's zone, an
+  parameter in its bundle. A client component of your own shows an instant with `useFormatInstant()`
+  (`@sssb/kit/components/time-zone`): `const show = useFormatInstant()`, then `show(row.at, 'dateTime')` (or `'day'`,
+  `'time'`). With no zone set it says UTC, with its name, until the page is live, and then the reader's own zone. Never call
+  `formatInstant` (`@sssb/kit/core/time-zone`) with a zone that may be `undefined` in one: a page rendered on the server then
+  has the server's time in it and the browser's after, which React reports as a mismatch. next-intl's `useFormatter()` is safe
+  too (with no zone set it stays in the server's; for a person who chose their browser's zone, an
   outer provider's `formats`, `now` and `onError` do not reach it). A person sets theirs where `ProfileScreen` is given
   `initial.timeZone`, saved by sending the screen's values to `auth.updateProfile` as they are (`''`, "none of my own",
   clears it); an org admin sets the team's through a route of yours that authorizes `update` on the `Org` and calls

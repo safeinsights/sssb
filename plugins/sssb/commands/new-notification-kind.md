@@ -27,8 +27,8 @@ register:
 2. **Produce** it at the mutation choke point that causes it: call the framework's notify helper
    (`@sssb/kit/server-lib/notify`) after your route's write commits, handing it the server's notify dependencies,
    `await makeNotifyDeps()` (`@sssb/kit/server-lib/notify-deps`). Pick the recipient shape deliberately:
-   `notifyAdmins` for a team's managers, its admins and its staff (for the admins alone, hand it `members` filtered by
-   `role === 'admin'`), `notifyMember` for one named person (a person the request named, an assignee,
+   `notifyAdmins` for a team's managers, its admins and its staff (for the admins alone, pass
+   `role: 'admin'`), `notifyMember` for one named person (a person the request named, an assignee,
    checked first as the guide's `authorization` topic says: a member of the team with standing; exclude the actor, so acting on
    yourself is silent). The reference app produces
    `ticket.assigned` with `notifyMember` in `applyTicketChanges`

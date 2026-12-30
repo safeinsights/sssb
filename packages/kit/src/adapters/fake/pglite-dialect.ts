@@ -14,6 +14,7 @@ import {
     type QueryResult,
     type TransactionSettings,
 } from 'kysely'
+import { warnOpenTransaction } from '../open-transaction'
 import { pgliteTemplate } from './pglite-template'
 
 /**
@@ -311,8 +312,21 @@ class PGliteDriver implements Driver {
         }
     }
 
-    async releaseConnection(): Promise<void> {
-        this.#release()
+    /**
+     * Rolls back a transaction still open when its connection comes back (../open-transaction.ts says how one is), before
+     * the next caller, who would otherwise run inside it. It never throws: Kysely releases in a `finally`, where an error
+     * would replace the work's own.
+     */
+    async releaseConnection(connection: DatabaseConnection): Promise<void> {
+        try {
+            if (!(connection as PGliteConnection).inTransaction) return
+            await this.rollbackTransaction(connection)
+            warnOpenTransaction('the transaction was rolled back')
+        } catch (error) {
+            warnOpenTransaction(`its rollback was sent, and failed (${String(error)})`)
+        } finally {
+            this.#release()
+        }
     }
 
     async beginTransaction(connection: DatabaseConnection, settings: TransactionSettings): Promise<void> {
@@ -320,13 +334,16 @@ class PGliteDriver implements Driver {
         if (settings.accessMode) parts.push(settings.accessMode)
         if (settings.isolationLevel) parts.push(`isolation level ${settings.isolationLevel}`)
         await connection.executeQuery(CompiledQuery.raw(parts.join(' ')))
+        ;(connection as PGliteConnection).inTransaction = true
     }
 
     async commitTransaction(connection: DatabaseConnection): Promise<void> {
         await connection.executeQuery(CompiledQuery.raw('commit'))
+        ;(connection as PGliteConnection).inTransaction = false
     }
 
     async rollbackTransaction(connection: DatabaseConnection): Promise<void> {
+        ;(connection as PGliteConnection).inTransaction = false
         await connection.executeQuery(CompiledQuery.raw('rollback'))
     }
 
@@ -337,6 +354,14 @@ class PGliteDriver implements Driver {
 
 class PGliteConnection implements DatabaseConnection {
     private readonly client: PGlite
+    /**
+     * Whether the driver began a transaction on this connection and has sent neither a commit that was answered nor a
+     * rollback. Kept here and not asked of pglite, whose `isInTransaction()` cannot say whose transaction it is: the
+     * simulated world has two dialects over one pglite (./db.ts), each with a turn of its own on it. That holds while the
+     * two never run at once, which ./db.ts sees to: everyone's waits for the seeder's to be done, a reset's included. A
+     * rollback here would end whatever transaction the one session has open.
+     */
+    inTransaction = false
 
     constructor(client: PGlite) {
         this.client = client

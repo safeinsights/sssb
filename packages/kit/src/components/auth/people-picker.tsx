@@ -26,6 +26,8 @@ export interface PickerPerson {
     tenantName: string
     /** Their team's name, given where their tenant has more than one, so that two people of it can be told apart. */
     teamName?: string | undefined
+    /** How many more teams they belong to than the one named, so that an admin of two does not read as of one. */
+    moreTeams?: number | undefined
 }
 
 /** What `onPick` may answer: the person has a second factor, and the sign-in needs a code from one of these. */
@@ -149,6 +151,11 @@ export function PeoplePicker({
                                       tenant: person.tenantName,
                                   })
                                 : t('personMeta', { role: person.role, tenant: person.tenantName })}
+                            {(person.moreTeams ?? 0) > 0 ? (
+                                <Text component="span" display="block" inherit>
+                                    {t('personMoreTeams', { count: person.moreTeams ?? 0 })}
+                                </Text>
+                            ) : null}
                         </Text>
                     }
                     onClick={() => {

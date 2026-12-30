@@ -34,11 +34,15 @@ async function sessionTenant(user: AuthUser): Promise<string> {
 /** Postgres's own id shape (`gen_random_uuid()`), which a notification's id has. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** The most ids one mark-read body names (safeinsights/sssb#1355): the bell names at most the 20 it shows. */
+const MARK_READ_MAX_IDS = 10_000
+
 /** The ids a mark-read body names: undefined for none (mark all), a list of row ids, or `invalid` for anything else. */
 function idsOf(body: unknown): string[] | undefined | 'invalid' {
     const listed = typeof body === 'object' && body !== null ? (body as { ids?: unknown }).ids : undefined
     if (listed === undefined) return undefined
-    if (!Array.isArray(listed) || !listed.every((id): id is string => typeof id === 'string' && UUID.test(id))) {
+    if (!Array.isArray(listed) || listed.length > MARK_READ_MAX_IDS) return 'invalid'
+    if (!listed.every((id): id is string => typeof id === 'string' && UUID.test(id))) {
         return 'invalid'
     }
     return listed
@@ -64,7 +68,8 @@ export async function notificationsGET(request: Request): Promise<Response> {
 /**
  * Marks the signed-in person's notifications read (mount as `POST` at `src/app/api/notifications/read/route.ts`). A body
  * `{ ids: string[] }` names the rows; `{}`, or a body that does not parse, marks all of theirs, as the bell does when it
- * opens. `ids` that is not a list of row ids is a 400, never a silent "mark all". Answers how many rows it marked.
+ * opens. `ids` that is not a list of row ids, or names more than 10,000, is a 400, never a silent "mark all".
+ * Answers how many rows it marked.
  */
 export async function markNotificationsReadPOST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

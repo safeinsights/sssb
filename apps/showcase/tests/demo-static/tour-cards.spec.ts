@@ -3,13 +3,13 @@ import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
-import { onStep, waitForStep } from '@sssb/kit/testing/e2e'
+import { onStep } from '@sssb/kit/testing/e2e'
 
 /**
  * The tour's cards as frames (safeinsights/sssb#677), read back from a real browser. Every card is a frame round one
  * panel, with a label in its top edge: the tour's plain frame ("Guided tour") on the opening page, the switch scene and the
  * guard's prompt, and the striped outside frame, its badge the label, on the email and the actor's card, whose job sits
- * under it in a second, plain frame. At 1440x900, 1280x640 and 390x844, in both languages: each frame's four edges are in
+ * under it in a second, plain frame. At 1440x900, 1280x640, 390x844 and 360x640, in both languages: each frame's four edges are in
  * view and above the bar, nothing of the card lies outside its frames, the email's body scrolls inside its panel, and an
  * axe pass is clean. The frame tokens take an app's value, and the plain frame is told from a dialog drawn in the app's
  * own surface colours. The unit tests pin the structure and the tokens each part reads (tour-stage.test.tsx,
@@ -25,6 +25,7 @@ const sizes = [
     [1440, 900],
     [1280, 640],
     [390, 844],
+    [360, 640],
 ] as const
 const locales = ['en', 'es'] as const
 
@@ -51,7 +52,7 @@ function stepShowing(what: 'showEmail' | 'showActor' | 'switchTo'): number {
 async function start(page: Page, locale: string) {
     await page.goto(indexUrl)
     await page.getByTestId('simulator-pill').click()
-    if (locale !== 'en') await page.getByTestId('simulator-locale').getByText(locale, { exact: true }).click()
+    if (locale !== 'en') await page.getByTestId(`simulator-locale-${locale}`).click()
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId('tour-fast').click()
     await page.getByTestId('tour-problems').setChecked(true)
@@ -61,29 +62,19 @@ async function start(page: Page, locale: string) {
 
 /**
  * From the opening page, press Next until the tour is on `step`, each step before it clean, as a viewer's run would leave
- * it. Below 720 px each step settles but is not checked for misses: step 2's light misses there as covered
- * (safeinsights/sssb#747), and this spec is about the cards.
+ * it.
  */
 async function walkTo(page: Page, step: number) {
     if (await page.getByTestId('tour-intro').isVisible()) {
         await page.getByTestId('tour-next').click()
         await expect(page.getByTestId('tour-intro')).toHaveCount(0)
     }
-    if ((page.viewportSize()?.width ?? 1280) >= 720) {
-        const at = Number(await page.getByTestId('tour-progress').getAttribute('data-step'))
-        for (let next = at; next < step; next += 1) {
-            await onStep(page, next)
-            await page.getByTestId('tour-next').click()
-        }
-        await onStep(page, step)
-        return
-    }
     const at = Number(await page.getByTestId('tour-progress').getAttribute('data-step'))
     for (let next = at; next < step; next += 1) {
-        await waitForStep(page, next)
+        await onStep(page, next)
         await page.getByTestId('tour-next').click()
     }
-    await waitForStep(page, step)
+    await onStep(page, step)
 }
 
 /**

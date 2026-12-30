@@ -13,6 +13,7 @@ import {
     personalTokenLockTimedOut,
 } from './personal-token-lock'
 import type { DB } from './schema'
+import { instantValue, textValue, uuidValue } from './typed-value'
 
 /**
  * The personal API tokens' reads and writes (`personal_tokens`, migration 0039, safeinsights/sssb#108), each inside
@@ -397,8 +398,8 @@ export async function findAndTouchLivePersonalToken(
         const found = await trx
             .selectFrom('personal_tokens')
             .select(['id', 'tenant_id', 'org_id', 'user_id', 'created_at', 'second_factor'])
-            .where('tenant_id', '=', tenantId)
-            .where('token_hash', '=', hash)
+            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+            .where((eb) => eb('token_hash', '=', textValue(eb, hash)))
             .where('revoked_at', 'is', null)
             .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
             .executeTakeFirst()
@@ -406,15 +407,19 @@ export async function findAndTouchLivePersonalToken(
         await trx
             .updateTable('personal_tokens')
             .set({ last_used_at: family.currentTime() })
-            .where('tenant_id', '=', tenantId)
-            .where('id', '=', found.id)
+            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+            .where((eb) => eb('id', '=', uuidValue(eb, found.id)))
             .where('revoked_at', 'is', null)
             .where((eb) =>
                 eb.or([
                     eb('last_used_at', 'is', null),
                     // The clock `last_used_at` is stamped on (the world clock, in a simulated world), for a write that only
                     // saves writes: a skew moves when the next one lands.
-                    eb('last_used_at', '<', new Date(currentInstant().getTime() - LAST_USED_GRANULARITY_MS)),
+                    eb(
+                        'last_used_at',
+                        '<',
+                        instantValue(eb, new Date(currentInstant().getTime() - LAST_USED_GRANULARITY_MS)),
+                    ),
                 ]),
             )
             .execute()
@@ -469,12 +474,15 @@ export async function findDeadPersonalToken(
                 // nothing that matters at a week.
                 const cutoff = new Date(currentInstant().getTime() - DEAD_TOKEN_RECORDED_DAYS * DAY_MS).toISOString()
                 return eb
-                    .or([eb('revoked_at', '<=', cutoff), eb('expires_at', '<=', cutoff)])
+                    .or([
+                        eb('revoked_at', '<=', instantValue(eb, cutoff)),
+                        eb('expires_at', '<=', instantValue(eb, cutoff)),
+                    ])
                     .$castTo<boolean | null>()
                     .as('ended_long_ago')
             })
-            .where('tenant_id', '=', tenantId)
-            .where('token_hash', '=', hash)
+            .where((eb) => eb('tenant_id', '=', uuidValue(eb, tenantId)))
+            .where((eb) => eb('token_hash', '=', textValue(eb, hash)))
             .where((eb) =>
                 eb.or([
                     eb('revoked_at', 'is not', null),
@@ -499,39 +507,71 @@ export async function findDeadPersonalToken(
  * Every token of `userId` in the tenant, every team's, each with its team's name: every live one (at most
  * {@link PERSONAL_TOKENS_MAX_LIVE} a team), then the newest {@link PERSONAL_TOKENS_LISTED} revoked or expired ones, so a
  * live token never drops out of its owner's list. Newest first within each.
+ *
+ * One statement, read-only: a token is live or ended by the one instant that statement reads, so one that expires as
+ * the list is read is in it once.
  */
 export async function listPersonalTokens(db: DbPort, tenantId: string, userId: string): Promise<PersonalTokenRow[]> {
-    return db.withTenant(tenantId, async (trx) => {
-        const base = trx
-            .selectFrom('personal_tokens as t')
-            .innerJoin('organizations as o', (join) =>
-                join.onRef('o.tenant_id', '=', 't.tenant_id').onRef('o.id', '=', 't.org_id'),
-            )
-            .select([
-                't.id',
-                't.org_id',
-                't.label',
-                't.created_at',
-                't.expires_at',
-                't.last_used_at',
-                't.revoked_at',
-                't.revoked_reason',
-                'o.name as team_name',
-            ])
-            .where('t.tenant_id', '=', tenantId)
-            .where('t.user_id', '=', userId)
-            .orderBy('t.created_at', 'desc')
-            .orderBy('t.id', 'desc')
-        const live = await base
-            .where('t.revoked_at', 'is', null)
-            .where((eb) => eb.or([eb('t.expires_at', 'is', null), eb('t.expires_at', '>', family.currentTime())]))
-            .execute()
-        const ended = await base
-            .where((eb) => eb.or([eb('t.revoked_at', 'is not', null), eb('t.expires_at', '<=', family.currentTime())]))
-            .limit(PERSONAL_TOKENS_LISTED)
-            .execute()
-        return [...live, ...ended].map(rowOf)
-    })
+    const rows = await db.withTenant(
+        tenantId,
+        (trx) =>
+            trx
+                .with('owned', (from) =>
+                    from
+                        .selectFrom('personal_tokens as t')
+                        .innerJoin('organizations as o', (join) =>
+                            join.onRef('o.tenant_id', '=', 't.tenant_id').onRef('o.id', '=', 't.org_id'),
+                        )
+                        .select([
+                            't.id',
+                            't.org_id',
+                            't.label',
+                            't.created_at',
+                            't.expires_at',
+                            't.last_used_at',
+                            't.revoked_at',
+                            't.revoked_reason',
+                            'o.name as team_name',
+                        ])
+                        // Never NULL: both of its halves ask about a null first.
+                        .select((eb) =>
+                            eb
+                                .and([
+                                    eb('t.revoked_at', 'is', null),
+                                    eb.or([
+                                        eb('t.expires_at', 'is', null),
+                                        eb('t.expires_at', '>', family.currentTime()),
+                                    ]),
+                                ])
+                                .as('live'),
+                        )
+                        .where('t.tenant_id', '=', tenantId)
+                        .where('t.user_id', '=', userId),
+                )
+                .with('placed', (from) =>
+                    from
+                        .selectFrom('owned')
+                        .selectAll()
+                        // Its place among the live ones, or among the ended ones.
+                        .select((eb) =>
+                            eb.fn
+                                .agg<string>('row_number')
+                                .over((over) =>
+                                    over.partitionBy('live').orderBy('created_at', 'desc').orderBy('id', 'desc'),
+                                )
+                                .as('place'),
+                        ),
+                )
+                .selectFrom('placed')
+                .selectAll()
+                .where((eb) => eb.or([eb.ref('live'), eb('place', '<=', String(PERSONAL_TOKENS_LISTED))]))
+                .orderBy('live', 'desc')
+                .orderBy('created_at', 'desc')
+                .orderBy('id', 'desc')
+                .execute(),
+        { readOnly: true },
+    )
+    return rows.map(rowOf)
 }
 
 /** Who revokes, for the audit row: a person (with their credential), or SSSB itself. */
@@ -597,9 +637,17 @@ export async function revokeLivePersonalToken(
     })
 }
 
+/** The most tokens one batch of `revokeEveryLivePersonalTokenIn` lists, about 325 KB of the RDS Data API's 1 MiB answer. */
+const TOKENS_PER_BATCH = 2_000
+
 /**
  * Revokes every live token of the tenant, each with its audit row, in the transaction `trx` (the restore guard's,
- * ../server-lib/personal-token-restore-guard.ts), and returns how many.
+ * ../server-lib/personal-token-restore-guard.ts), and returns how many. In batches (safeinsights/sssb#1355), all in the
+ * one transaction, so every token is revoked or none is.
+ *
+ * It ends when a batch finds NO live token. So a token whose mint commits while the batches run is revoked too, where
+ * one statement would not have seen it: the safe side, and its person mints again. Each batch revokes at least one, and
+ * a person mints a bounded number a day, so the batches end.
  */
 export async function revokeEveryLivePersonalTokenIn(
     db: DbPort,
@@ -608,30 +656,47 @@ export async function revokeEveryLivePersonalTokenIn(
     reason: PersonalTokenRevokedReason,
     by: RevokedBy,
 ): Promise<number> {
-    const revoked = await trx
-        .updateTable('personal_tokens')
-        .set({ revoked_at: family.currentTime(), revoked_reason: reason })
-        .where('tenant_id', '=', tenantId)
-        .where('revoked_at', 'is', null)
-        .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
-        .returning(['id', 'org_id', 'user_id'])
-        .execute()
-    // Together, not a statement each: a tenant may hold thousands of live tokens, and a row each would be as many round
-    // trips (an HTTP call each on the RDS Data API) inside the transaction.
-    await recordAuditEventsIn(
-        db,
-        trx,
-        revoked.map((row) => ({
-            orgId: row.org_id,
-            actorUserId: by.actorUserId,
-            credential: by.credential ?? null,
-            action: 'personal-token.revoked',
-            subjectType: 'PersonalToken',
-            subjectId: row.id,
-            detail: { owner: row.user_id, reason },
-        })),
-    )
-    return revoked.length
+    for (let revoked = 0; ;) {
+        // Locked as they are listed, in id order: each is still live, and stays so until it is revoked below.
+        const live = await trx
+            .selectFrom('personal_tokens')
+            .select(['id', 'org_id', 'user_id'])
+            .where('tenant_id', '=', tenantId)
+            .where('revoked_at', 'is', null)
+            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
+            .orderBy('id')
+            .limit(TOKENS_PER_BATCH)
+            .$call(family.lockRow)
+            .execute()
+        if (live.length === 0) return revoked
+        await trx
+            .updateTable('personal_tokens')
+            .set({ revoked_at: family.currentTime(), revoked_reason: reason })
+            .where('tenant_id', '=', tenantId)
+            .where(
+                family.idAmong(
+                    'id',
+                    live.map((row) => row.id),
+                ),
+            )
+            .execute()
+        // Together, not a statement each: a tenant may hold thousands of live tokens, and a row each would be as many
+        // round trips (an HTTP call each on the RDS Data API) inside the transaction.
+        await recordAuditEventsIn(
+            db,
+            trx,
+            live.map((row) => ({
+                orgId: row.org_id,
+                actorUserId: by.actorUserId,
+                credential: by.credential ?? null,
+                action: 'personal-token.revoked',
+                subjectType: 'PersonalToken',
+                subjectId: row.id,
+                detail: { owner: row.user_id, reason },
+            })),
+        )
+        revoked += live.length
+    }
 }
 
 /**

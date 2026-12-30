@@ -14,7 +14,8 @@ import { WEBHOOK_EVENT_KINDS } from '@sssb/kit/core/webhook-events'
 /**
  * The team screen, wired to the team routes; inviting, changing a role and removing may ask for a second factor. Its
  * managers also register the team's outbound webhook endpoints and see their deliveries, through the routes under
- * `src/app/api/webhook-endpoints/` and `src/app/api/webhook-deliveries/`; registering one may ask for a second factor.
+ * `src/app/api/webhook-endpoints/` and `src/app/api/webhook-deliveries/`; registering one, or adding
+ * an event to one, may ask for a second factor.
  */
 export function TeamGlue({
     canManage,

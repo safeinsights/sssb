@@ -4,7 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { appMessage } from '../catalog'
 import { tours } from '../../src/app-config/tours'
-import { expectReportClean, onStep, waitForStep } from '@sssb/kit/testing/e2e'
+import { expectReportClean, onStep } from '@sssb/kit/testing/e2e'
 
 /**
  * The tour bar alone moves a tour (safeinsights/sssb#664), read back from a real browser at 1440 and 390 px, in both
@@ -58,7 +58,7 @@ function labels(locale: string): string[] {
 async function start(page: Page, locale: string, speed: 'normal' | 'fast') {
     await page.goto(indexUrl)
     await page.getByTestId('simulator-pill').click()
-    if (locale !== 'en') await page.getByTestId('simulator-locale').getByText(locale, { exact: true }).click()
+    if (locale !== 'en') await page.getByTestId(`simulator-locale-${locale}`).click()
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId(speed === 'fast' ? 'tour-fast' : 'tour-speed-normal').click()
     // A miss is named on the bar, so a failing check says what was missed (the shield keeps the panel out of reach later).
@@ -182,10 +182,7 @@ for (const [width, height] of sizes)
             expect(across.waiting, 'the scene took Next').toBeNull()
             expect(across.after, "the scene's card is as tall after Next as before").toBe(across.before)
 
-            // Below 720 px step 2's light misses as covered (safeinsights/sssb#747): this spec is about the bar, so there
-            // it waits for the step to settle without reading its misses.
-            if (width < 720) await waitForStep(page, 2)
-            else await onStep(page, 2)
+            await onStep(page, 2)
             await expect(page.getByTestId('tour-next')).toHaveText(said[2]!)
             expect(await page.getByTestId('tour-back').boundingBox(), 'Back has not moved').toEqual(back)
         })

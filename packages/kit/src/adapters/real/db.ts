@@ -6,9 +6,9 @@ import { processState } from '../../core/process-state'
 import type { DB } from '../../db/schema'
 import { measureDatabaseCall } from '../../observability/request-timing-probe'
 import type { DbPort } from '../../ports/db'
-import { refuseTlsInUrl, type DatabaseSsl } from './database-transport'
+import { warnOpenTransaction } from '../open-transaction'
+import { refuseQueryTimeoutInUrl, refuseTlsInUrl, type DatabaseSsl } from './database-transport'
 import { dbPortFor } from './db-port'
-import { warnOpenTransaction } from './open-transaction'
 import { countPoolUse, limitedPool, POOL_WAIT_MS, type PoolUse } from './pool-wait'
 
 /**
@@ -65,6 +65,7 @@ interface OpenPool {
 
 function openPool(databaseUrl: string, ssl: DatabaseSsl): OpenPool {
     refuseTlsInUrl(databaseUrl)
+    refuseQueryTimeoutInUrl(databaseUrl)
     warnWithoutTransactionStatus()
     const pool = new Pool({ connectionString: databaseUrl, ssl: pgSslOptions(ssl), max: POOL_MAX, types: pgTypes })
     // Every client gets its own listener as it connects, for its whole life, idle or checked out.
@@ -124,7 +125,7 @@ export function createServerDb(databaseUrl: string, ssl: DatabaseSsl, poolWaitMs
 }
 
 /**
- * Whether a connection on its way back to the pool still has a transaction open (./open-transaction.ts says how it comes
+ * Whether a connection on its way back to the pool still has a transaction open (../open-transaction.ts says how it comes
  * to), by the status Postgres sends with every answer. Such a one is closed, which rolls the transaction back, and never
  * handed to the next query, which would run in it, as its role and in its tenant.
  */

@@ -27,6 +27,7 @@
         "personHint": "Pick a seeded person to sign in as:",
         "personMeta": "{role} · {tenant}",
         "personMetaTeam": "{role} · {team} · {tenant}",
+        "personMoreTeams": "{count, plural, one {+# more team} other {+# more teams}}",
         "pickerTooManyAttempts": "Too many wrong codes. Wait a few minutes, then pick the person again.",
         "emailLabel": "Email",
         "passwordLabel": "Password",
@@ -539,6 +540,11 @@
         "eventKindsLabel": "Events",
         "createButton": "Add endpoint",
         "createFailed": "The endpoint was not added. Try again.",
+        "kindsChange": "Change events",
+        "kindsLabel": "Events this endpoint takes",
+        "kindsSave": "Save events",
+        "kindsFailed": "The events were not changed. Try again.",
+        "kindsNotTaken": "Not sent here: {kinds}",
         "enabled": "enabled",
         "disabled": "disabled",
         "simulatorEndpointsTitle": "Endpoints",
@@ -937,6 +943,7 @@
             },
             "webhook-endpoint": {
                 "created": "added a webhook endpoint",
+                "kinds-changed": "changed the events of a webhook endpoint",
                 "enabled": "turned on a webhook endpoint",
                 "disabled": "turned off a webhook endpoint",
                 "deleted": "deleted a webhook endpoint"

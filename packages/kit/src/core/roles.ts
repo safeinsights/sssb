@@ -16,8 +16,8 @@ export function hasStanding(role: Role): boolean {
     return role !== 'none'
 }
 
-// The designated staff/operator org slug is an app/deployment choice, so it lives on the
-// seam as `staffOrgSlug` (src/app-config/abilities.ts) — NOT here. DISAMBIGUATION: the operator ORG is
+// The designated staff/operator org slug (or null, for an app with no operators) is an app/deployment choice, so it
+// lives on the seam as `staffOrgSlug` (src/app-config/abilities.ts, read through ./operator-org.ts) — NOT here. DISAMBIGUATION: the operator ORG is
 // NOT the rank-ladder role `'staff'` below; the role is an org-manager RANK, the org is the operator
 // org whose active membership activates cross-org manage-all. See the seam for the doctrine + slug.
 
@@ -27,6 +27,9 @@ export function hasStanding(role: Role): boolean {
  * the last external use (org/invite's requireRole) is now authorize('Membership').
  */
 const ORG_MANAGER_ROLES: readonly Role[] = ['admin', 'staff']
+
+/** A role that manages a team (`canManageOrg`), as a notice to one of the two names it. */
+export type ManagerRole = Extract<Role, 'admin' | 'staff'>
 
 /**
  * Roles EVERY org manager may grant, staff included. Excludes admin, which only an admin grants (`grantableRoles`):

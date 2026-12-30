@@ -55,7 +55,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 4. **Drive targets**: reuse the `data-testid` already on the element; those are role-named and stable. Add
    `data-tour="…"` ONLY where nothing stable exists, naming the ROLE, not the styling (a testid that carries a row
    id differs between the server and the static twin). The Simulator's own controls are driven with
-   `['panel', tab]`, which expands the panel if collapsed and is idempotent. A Mantine combobox keeps its closed
+   `['panel', tab]`, which expands the panel if collapsed and is idempotent. At a phone's width the panel takes nearly
+   the whole width, so start a step that shows the app with `['panel']`, which collapses it. A Mantine combobox keeps its closed
    dropdowns mounted (hidden), so scope an option to the open one:
    `'[data-combobox-option][value="x"]:not([style*="display: none"] *)'`.
     - **What is shown.** `click`, `move` and `type` take a selector's first match that is SHOWN (a box with width and

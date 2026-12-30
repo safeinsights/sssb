@@ -341,8 +341,18 @@ These are the parts that take judgement:
   when that is not the installed kit's guide, so after an upgrade `pnpm exec sssb guide` refreshes it and the change
   reaches your diff. The app-author commands arrive as SSSB's Claude Code plugin, which `.claude/settings.json`
   enables from SSSB's marketplace pinned to the workflow's commit: `/sssb:new-slice`, `/sssb:new-entity` and the
-  rest. A commit `ref` needs Claude Code 2.1.324 or later, and enabling it does not install it: each person runs
-  `claude plugin install sssb@sssb --scope project` once per clone, after trusting the folder.
+  rest. A commit `ref` needs Claude Code 2.1.324 or later, and enabling it does not install it: each person runs, once
+  per clone and after trusting the folder:
+
+    ```sh
+    claude plugin marketplace add 'safeinsights/sssb#<commit>' --scope project
+    claude plugin install sssb@sssb --scope project
+    ```
+
+    `<commit>` is the `ref` in `.claude/settings.json`. Without the first command, Claude Code installs the commit it
+    already holds the `sssb` marketplace at, which another workspace on this machine may have set, or, where it holds none,
+    can refuse the install (safeinsights/sssb#1292). Until the plugin is installed, `pnpm exec sssb doctor` prints both
+    with the commit filled in.
 
 ### The starter's content is still wired into your UI
 
@@ -369,7 +379,7 @@ What does name them is yours to change in the same commit:
 - `apps/<app>/tests/people.ts`, the one file the specs take the seed's people and tenants from: edit its ids
   (`apps/<app>/src/seed/people.test.ts` fails, naming the role, until they fit).
 - `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name a real seed org, with a person in it who has
-  standing there (the conformance suite's `operator-team` check).
+  standing there (the conformance suite's `operator-team` check), or be `null`, for an app with no operators.
 
 What the seed must keep is its SHAPE, not its content: the exports the framework reads through
 `@sssb/app-config/seed` (`tenants`, `organizations`, `people`, `agreements`, `jobSchedules`, `findTenant`,
@@ -493,7 +503,9 @@ Windows only Vitest's own process), and `SSSB_DOCTOR_VITEST_TIMEOUT`, in seconds
 listing that never finishes is a problem doctor names rather than a hang: it says doctor could not tell, never that
 tests would not run, and after one listing runs out of time, doctor does not wait on the rest. It also fails a second copy of
 any peer `@sssb/kit` declares (React, Next,
-Kysely...), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
+Kysely...), a copy of one below the range the installed kit declares for it (the message says what moves it, a `pnpm add`
+or a catalog entry; pnpm itself only warns), pglite above its range too, while any other peer above its range is only reported (but where the root declares it and
+the app does not, pnpm can give the kit a copy of its own that is in range, and that second copy fails), an importer of the framework anywhere in the workspace that does not run on its own seam or declares it as
 a `link:` (which the next `pnpm add <pkg>` for the app unlinks) or by a name that no workspace package, or several,
 have, and an
 `@sssb/*` package out of step with the framework's version, and it reports framework cutover rows your
@@ -931,8 +943,8 @@ verbs are labelled in its catalog; label yours in your catalog's `auditActions` 
 plain text: one with a brace (an ICU argument) or a tag, and a verb with no label, read as the verb itself, so nothing
 a row holds is formatted as a message. SSSB's verbs carry their own "which" in the detail: `schedule.fired` the
 `jobKind` and the spawned `jobId`, `schedule.disabled` the `jobKind`, `webhook.delivered` and `webhook.dead` the
-`eventKind` and `endpointId` (and `attempts`, but for a death at an endpoint turned off), `membership.invited` the
-`role`; your own `job.submitted` and `agreement.accepted` rows say which when you record `{ jobKind }` and
+`eventKind` and `endpointId` (and `attempts`, but for a death at an endpoint turned off), `webhook-endpoint.kinds-changed`
+the kinds `added` and `removed`, `membership.invited` the `role`; your own `job.submitted` and `agreement.accepted` rows say which when you record `{ jobKind }` and
 `{ version }`, as SSSB's demonstration app does. Rows written before a verb carried its detail read without it.
 
 The names come from `loadAuditActors({ db, auth }, user)` (`@sssb/kit/server-lib/audit-actors`): the members of the
@@ -1030,7 +1042,8 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
   one, never a deployed one) and `DATABASE_SSL_ROOT_CERT` (the absolute path of a PEM file whose certificates are then
   the only roots trusted; unset, Node's own). Another host sets the root file to its own bundle unless its certificate
   chains to a root Node trusts. `DATABASE_URL` may not set `sslmode` or any other `ssl*` parameter: the adapter refuses
-  it at boot, since `pg` would let it override the mode. The Data API transport has neither variable: the AWS SDK
+  it at boot, since `pg` would let it override the mode. It may not set `query_timeout` either, which stops `pg` waiting
+  and not Postgres working: set `statement_timeout` (milliseconds) in its place. The Data API transport has neither variable: the AWS SDK
   speaks HTTPS. The `db-tls` row of your cutover checklist is the proof a deployment owes.
 
 ### SSSB on Postgres, your data elsewhere
@@ -1747,7 +1760,7 @@ the home org whatever it names).
 - **`{ some: { orgs?, roles?, people? } }`**: a person is covered, in every team of theirs, once any scope matches any
   of their teams: `orgs` (team slugs; a mistyped one covers nobody, and under a multi tenancy one covers the team of
   that name in every tenant), `roles` (their role in a team, never the restricted flag alone) or `people: true`
-  (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org always covers. Under a
+  (the app's `secondFactorRequiredFor`, on its abilities seam). Standing in the operator org, where the app has one, always covers. Under a
   fixed org source only `people` means anything.
 
 Before go-live, `pnpm exec sssb check-real-env --network`, run from the app with the server's environment, asks the
@@ -1836,8 +1849,9 @@ stays UTC: this is display only. The zone is the first of these that is set:
    `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), audited as `org.time-zone-set`;
 3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
 
-With none set, every time renders exactly as it did before the zone existed: no short name, the personal-data screens'
-days in UTC, and everything else in the runtime's own zone. SSSB's notices (a held erasure's, a ready copy's) carry the
+With none set, the days of a person's data, their API tokens and their accepted agreements are in UTC, and every other time is in the reader's browser's zone, with no
+short name. On a page the server renders with a time already in it, that time is in UTC, with its name, until the page is
+live (`useFormatInstant` in `@sssb/kit/components/time-zone`, for your own components too). SSSB's notices (a held erasure's, a ready copy's) carry the
 instant and name its day in the reader's zone: the bell in the zone its page resolved, an email or SMS in the
 recipient's team's zone, else the deployment's, since a person's own zone is read only in their session (the simulated
 world reads it too). Schedule summaries keep UTC, and an app kind's copy (`appNotificationCopy`) is handed its payload
@@ -2103,8 +2117,8 @@ in them. The steps say why each is there:
     the kit's adapter that replaces it carries its own copy. Remove it from the `package.json` that lists it, unless
     other code still imports it.
 
-6. **Check, then push**: `pnpm exec sssb doctor`, which fails on versions out of step, a second copy of a peer and
-   a stale guide copy, and only REPORTS a pin that is not the release commit or a framework cutover row your
+6. **Check, then push**: `pnpm exec sssb doctor`, which fails on versions out of step, a second copy of a peer, a
+   peer below the release's range and a stale guide copy, and only REPORTS a pin that is not the release commit or a framework cutover row your
    checklist does not mention: read its `report` lines, not just its last one. Then `pnpm verify`. CI then runs
    SSSB's checks at the new pin.
 

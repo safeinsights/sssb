@@ -50,7 +50,8 @@ export type AppMachineCredentialKind = never
  *
  * TENANT SEMANTICS (intended): the slug is matched per-tenant, so in production — where org slugs are
  * only tenant-unique — ANY tenant that names an org `desk-ops` designates its own operator org, with
- * manage-all strictly inside that tenant (ADR-0004). Cross-referenced by packages/seed's desk-ops org.
+ * manage-all strictly inside that tenant (ADR-0004). Cross-referenced by packages/seed's desk-ops org. An app with no
+ * operators says `null` here.
  */
 export const staffOrgSlug = 'desk-ops'
 

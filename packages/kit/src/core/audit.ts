@@ -32,6 +32,9 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     'schedule.fired',
     'schedule.disabled',
     'webhook-endpoint.created',
+    // A team's manager changed which event kinds an endpoint takes (safeinsights/sssb#1370): detail `added` and `removed`,
+    // each a list of kinds.
+    'webhook-endpoint.kinds-changed',
     'webhook-endpoint.enabled',
     'webhook-endpoint.disabled',
     'webhook-endpoint.deleted',
@@ -345,9 +348,18 @@ export function auditActionLabel(translator: AuditTranslator, row: Pick<AuditRow
     return messageAt(t, key) === null ? row.action : t(key)
 }
 
+/** The event kinds an endpoint's change added and removed, `+item.updated, -item.deleted`, or null for a row that names none. */
+function kindsChanged(detail: unknown): string | null {
+    const { added, removed } = (detail ?? {}) as Record<string, unknown>
+    const signed = (sign: string, kinds: unknown) =>
+        Array.isArray(kinds) ? kinds.filter((kind) => typeof kind === 'string').map((kind) => `${sign}${kind}`) : []
+    return clip([...signed('+', added), ...signed('-', removed)].join(', ')) || null
+}
+
 /** Which thing a framework verb acted on, from its detail (`schedule.fired`'s job kind), or null. */
 export function auditWhich(row: Pick<AuditRowView, 'action' | 'detail'>): string | null {
     if (!isFrameworkAuditAction(row.action)) return null
+    if (row.action === 'webhook-endpoint.kinds-changed') return kindsChanged(row.detail)
     const key = WHICH_KEY[row.action]
     if (key === undefined) return null
     return topLevel(row.detail)[key] ?? null

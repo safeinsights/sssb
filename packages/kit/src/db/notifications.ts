@@ -8,7 +8,9 @@ import {
 } from '../core/notifications'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
+import { IDS_PER_STATEMENT } from './insert-lots'
 import { toIso } from './jobs'
+import { textValue, uuidValue } from './typed-value'
 
 /**
  * The notifications DB layer. Every function goes through db.withTenant — RLS is the tenant
@@ -40,13 +42,13 @@ export async function insertNotification(
     return db.withTenant(input.tenantId, (trx) =>
         trx
             .insertInto('notifications')
-            .values({
-                tenant_id: input.tenantId,
-                org_id: input.orgId,
-                recipient_user_id: input.recipientUserId,
-                kind: input.kind,
+            .values((eb) => ({
+                tenant_id: uuidValue(eb, input.tenantId),
+                org_id: uuidValue(eb, input.orgId),
+                recipient_user_id: textValue(eb, input.recipientUserId),
+                kind: textValue(eb, input.kind),
                 payload: family.json(input.payload),
-            })
+            }))
             .returning('id')
             .executeTakeFirstOrThrow(),
     )
@@ -104,7 +106,7 @@ export async function getNotificationsForRecipient(
  * a user can only ever mark THEIR OWN rows — the rls-independent recipient guard behind the route's
  * authorize(). `ids` narrows to specific rows; omitted = mark ALL of the recipient's unread. Already-read
  * rows are left untouched (read_at IS NULL guard) so createdAt/read ordering stays stable. Returns the
- * number of rows changed.
+ * number of rows changed, all in one transaction.
  */
 export async function markNotificationsRead(
     db: DbPort,
@@ -115,14 +117,22 @@ export async function markNotificationsRead(
 ): Promise<number> {
     if (ids && ids.length === 0) return 0
     return db.withTenant(tenantId, async (trx) => {
-        const result = await trx
-            .updateTable('notifications')
-            .set({ read_at: now })
-            .where('recipient_user_id', '=', recipientUserId)
-            .where('read_at', 'is', null)
-            .$if(ids !== undefined, (qb) => qb.where('id', 'in', ids!))
-            .execute()
-        return Number(result[0]?.numUpdatedRows ?? 0)
+        const mark = async (named?: readonly string[]): Promise<number> => {
+            const result = await trx
+                .updateTable('notifications')
+                .set({ read_at: now })
+                .where('recipient_user_id', '=', recipientUserId)
+                .where('read_at', 'is', null)
+                .$if(named !== undefined, (qb) => qb.where(family.idAmong('id', named!)))
+                .executeTakeFirst()
+            return Number(result.numUpdatedRows)
+        }
+        if (!ids) return mark()
+        let marked = 0
+        for (let from = 0; from < ids.length; from += IDS_PER_STATEMENT) {
+            marked += await mark(ids.slice(from, from + IDS_PER_STATEMENT))
+        }
+        return marked
     })
 }
 

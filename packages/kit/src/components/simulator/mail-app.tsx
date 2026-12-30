@@ -14,6 +14,8 @@ export interface MailItem {
     subject: string
     at: string
     html: string
+    /** Whether the viewer has not seen it, for a host that tracks mail one by one. Absent: judged by `at`. */
+    unread?: boolean
 }
 
 const linkRowStyle = {
@@ -172,7 +174,7 @@ export function MailApp({
             ) : (
                 <Stack gap={0} data-testid="mail-list">
                     {emails.map((email) => {
-                        const unread = scope === 'person' && (!mailSeenAt || email.at > mailSeenAt)
+                        const unread = scope === 'person' && (email.unread ?? (!mailSeenAt || email.at > mailSeenAt))
                         const selected = email.id === openId
                         return (
                             <Box key={email.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.12)' }}>

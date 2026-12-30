@@ -134,6 +134,9 @@ describe("DemoShell's signed-out screen", () => {
             expect(there('app-signed-out'), hash).toBe(false)
         }
         expect(byId(`person-${CREW}`)).not.toBeNull()
+        // Ada manages two teams, and the picker says so beside the one it names (#1372).
+        expect(byId('person-fixture-lead')?.textContent).toContain('+1 more team')
+        expect(byId(`person-${CREW}`)?.textContent).not.toContain('more team')
     })
 
     it('shows the app’s screen on an app route and on a kit route, with the route it was asked at', async () => {

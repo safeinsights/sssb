@@ -14,7 +14,7 @@ Read this before touching sign-in, the security page, the second-factor setting,
 - A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
   `{ some: { orgs?, roles?, people? } }` (`people: true` asks the app's own `secondFactorRequiredFor`, exported from the
   abilities seam). Under `some` a person any of whose teams matches any scope is covered in every team of theirs, and
-  standing in the operator org always covers. A mistyped org slug matches nobody, so it covers nobody: check the slugs.
+  standing in the operator org, where the app has one, always covers. A mistyped org slug matches nobody, so it covers nobody: check the slugs.
   Under a multi tenancy a slug is not tenant-qualified, so it covers the team of that name in every tenant; and `roles`
   matches the person's role in a team, never the restricted flag (`user.restricted`) alone.
   The auth port enforces it on the server, from the session itself: a covered session that has not passed one is nobody
@@ -47,8 +47,8 @@ Read this before touching sign-in, the security page, the second-factor setting,
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
   with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own handlers step up only
   team management (the teams-and-audit topic), personal data (below), minting a personal token, approving a command-line
-  sign-in or a device login (the callers-and-tokens topic) and registering a webhook endpoint (the vendors-and-environment
-  topic). `src/app/api/respond.ts` already answers it, through the kit's
+  sign-in or a device login (the callers-and-tokens topic) and registering a webhook endpoint or
+  adding event kinds to one (the vendors-and-environment topic). `src/app/api/respond.ts` already answers it, through the kit's
   `mapPortError`, with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for
   a person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for): add no mapping
   of your own for it (an error of your own goes in `mapPortErrors`, before the kit's). Make the call from the browser through

@@ -1,9 +1,9 @@
-import { staffOrgSlug } from '@sssb/app-config/abilities'
 import type { AnalyticsPort } from '../../ports/analytics'
 import type { AuthPort } from '../../ports/auth'
 import type { DbPort } from '../../ports/db'
 import type { EmailPort } from '../../ports/email'
 import { CutoverPendingError } from '../../ports/errors'
+import { operatorOrgSlug } from '../../core/operator-org'
 import type { JobsPort } from '../../ports/jobs'
 import type { FailLostJob } from './jobs'
 import type { LlmPort } from '../../ports/llm'
@@ -24,6 +24,7 @@ import {
     databaseResumeBudgetMs,
     databaseSsl,
     databaseTransport,
+    refuseQueryTimeoutInUrl,
     refuseTlsInUrl,
 } from './database-transport'
 import { noAnalytics } from './no-analytics'
@@ -145,12 +146,18 @@ export function assertRealEnv(): void {
         } catch (error) {
             throw new CutoverPendingError(['db-tls'], (error as Error).message)
         }
+        try {
+            refuseQueryTimeoutInUrl(process.env['DATABASE_URL'] ?? '')
+        } catch (error) {
+            throw new CutoverPendingError(['cloud-accounts'], (error as Error).message)
+        }
     }
-    // The auth settings: an unknown choice, a malformed slug, key or role, a setting its choice does not use, or a fixed
-    // org source that would hand everyone the staff org's manage-all.
+    // The auth settings: an unknown choice, a malformed slug, key or role, a setting its choice does not use, a fixed
+    // org source that would hand everyone the staff org's manage-all, or a seam whose `staffOrgSlug` names no team and is
+    // not null.
     let problem: string | null
     try {
-        problem = fixedOrgProblem(authSettings().orgSource, staffOrgSlug)
+        problem = fixedOrgProblem(authSettings().orgSource, operatorOrgSlug())
     } catch (error) {
         problem = (error as Error).message
     }
@@ -286,7 +293,7 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
         realAuth,
         authSettings(),
         clerkIdentitySource,
-        staffOrgSlug,
+        operatorOrgSlug(),
         orgRowsOf(db),
         secondFactorRuleOver(db),
         peopleDirectoryOf(db),

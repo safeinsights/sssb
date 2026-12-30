@@ -35,6 +35,7 @@ import type {
     NotificationPayload,
     NotificationPrefRow,
 } from '../core/notifications'
+import type { ManagerRole } from '../core/roles'
 import type { WebhookEventKind, WebhookEventPayload } from '../core/webhook-events'
 import type { DemoServiceScope } from './actor-drivers'
 import type {
@@ -111,7 +112,8 @@ export interface DemoCompletedJob {
 /**
  * What `DemoWorldOptions.onJobCompleted` records and tells people with: the world's own, handed over because the callback is
  * written before `useDemoWorld` has answered. `logAudit` asks for its `by` here: a job's change is seldom the signed-in
- * person's, in the team on screen. `notifyAdminsOf` tells the job's own tenant's team of that slug, and no other's.
+ * person's, in the team on screen. `notifyAdminsOf` and `notifyMemberOf` tell the job's own tenant's team of that slug,
+ * not the one on screen (unless the call names a `tenantSlug`).
  * `enqueueWebhook` queues the event for the endpoints of the job's own team, whichever team is on screen, and does
  * nothing for a job with no team.
  */
@@ -325,6 +327,18 @@ export interface NotifyOptions {
      * Mail tab shows the link but cannot follow it, as the demo has no page at that address: it says so when pressed.
      */
     actionUrl?: string | undefined
+    /**
+     * The tenant whose team is told: a slug names one team within a tenant, and another tenant may hold it too. Absent:
+     * the tenant on screen, or, when it has no team of that slug, the one tenant that does (with two others holding it,
+     * nobody is told). The calls `onJobCompleted` is handed name the job's tenant for you.
+     */
+    tenantSlug?: string | undefined
+}
+
+/** What `DemoWorld.notifyAdminsOf` takes: `role` as the server's `notifyAdmins` does. */
+export interface NotifyAdminsOptions extends NotifyOptions {
+    /** Only these of the team's managers: its admins alone, or its staff alone. Absent, both. */
+    role?: ManagerRole | undefined
 }
 
 /**
@@ -418,13 +432,13 @@ export interface DemoWorld {
     // Emissions an app's own mutations trigger, exactly as the real routes do after they commit. `enqueueWebhook` is for
     // the team on screen; a job's effect has its own (`DemoJobEffects`).
     enqueueWebhook: (kind: WebhookEventKind, payload: WebhookEventPayload) => void
-    /** The twin of `notifyAdmins`: every admin and staff member of a team. */
+    /** The twin of `notifyAdmins`: every admin and staff member of a team, or those with `options.role`. */
     notifyAdminsOf: (
         orgSlug: string,
         kind: NotificationKind,
         payload: NotificationPayload,
         excludePersonId?: string,
-        options?: NotifyOptions,
+        options?: NotifyAdminsOptions,
     ) => void
     /** The single-recipient twin: a kind addressed to a person, not to a team's managers. */
     notifyMemberOf: (
@@ -482,6 +496,8 @@ export interface DemoWorld {
     /** Throws `DemoWebhookEndpointRefused` (./world.ts) where the server's route answers 400. */
     createEndpoint: (input: { url: string; eventKinds: string[] }) => void
     toggleEndpoint: (id: string, enabled: boolean) => void
+    /** The kinds an endpoint takes from now on; throws `DemoWebhookEndpointRefused` where the server's route answers 400. */
+    changeEndpointKinds: (id: string, eventKinds: string[]) => void
     deleteEndpoint: (id: string) => void
 
     // Agreements (the profile screen's acceptances list + the Snapshots bump control).

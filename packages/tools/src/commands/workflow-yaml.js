@@ -18,21 +18,42 @@ const CALL = /^([\w.-]+\/[\w.-]+)\/(\.github\/workflows\/[^@\s]+)@([\s\S]+)$/
  */
 
 /**
- * The workflow, or null for a text that is not YAML this can read.
+ * The text's YAML document and its plain data, or why it is not YAML this can read: the first line of the parser's
+ * first error, which names the line and column where the parser does (safeinsights/sssb#1362).
+ * @param {string} text
+ */
+function readDocument(text) {
+    const lineCounter = new LineCounter()
+    const doc = parseDocument(text, { lineCounter })
+    const firstLine = (/** @type {unknown} */ error) =>
+        (error instanceof Error ? error.message : String(error)).split('\n')[0]?.replace(/:$/, '') ?? ''
+    const [first] = doc.errors
+    if (first) return { error: firstLine(first) }
+    try {
+        return { doc, lineCounter, value: /** @type {unknown} */ (doc.toJS()) }
+    } catch (error) {
+        return { error: firstLine(error) }
+    }
+}
+
+/**
+ * Why `readWorkflowYaml` answers null for `text`, as `: <reason>` to end a sentence with, or `''`. It may quote the
+ * file, so print it through `printable`.
+ * @param {string} text
+ */
+export function yamlProblem(text) {
+    const { error } = readDocument(text)
+    return error ? `: ${error}` : ''
+}
+
+/**
+ * The workflow, or null for a text that is not YAML this can read (`yamlProblem` says why).
  * @param {string} text
  * @returns {Workflow | null}
  */
 export function readWorkflowYaml(text) {
-    const lineCounter = new LineCounter()
-    const doc = parseDocument(text, { lineCounter })
-    if (doc.errors.length > 0) return null
-    /** @type {unknown} */
-    let value
-    try {
-        value = doc.toJS()
-    } catch {
-        return null
-    }
+    const { doc, lineCounter, value } = readDocument(text)
+    if (!doc || !lineCounter) return null
     const resolved = (/** @type {unknown} */ node) => (isAlias(node) ? node.resolve(doc) : node)
     const get = (/** @type {unknown} */ map, /** @type {string} */ key) =>
         isMap(map) ? resolved(map.get(key, true)) : undefined
