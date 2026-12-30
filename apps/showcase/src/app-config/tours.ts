@@ -56,8 +56,10 @@ const INVITEE_NAME = 'Jordan Ellis'
 /**
  * Press a nav link, where the nav is a sidebar or folded into the burger's drawer (below Mantine's `md`): the burger is
  * pressed only where it is shown and the drawer is closed (pressing it again would close it), and the click takes the
- * link's first shown match (the drawer's, not the hidden sidebar's). The Simulator's panel covers a narrow page, so a
- * script collapses it first (`['panel']`).
+ * link's first shown match (the drawer's, not the hidden sidebar's).
+ *
+ * At a phone's width the Simulator's panel takes nearly the whole width, so a step that shows the app starts with
+ * `['panel']`, which collapses it: a light or a press would be out of sight under it (safeinsights/sssb#747).
  */
 const navClick = (testId: string): TourAction[] => [
     ['click', '[data-testid="app-menu-burger"][aria-expanded="false"]', { optional: true }],
@@ -104,7 +106,7 @@ export const tours: TourDefinition[] = [
                 // The card's heading, never the card: a click in a show-only step's light reaches the control under it,
                 // and the card holds each ticket's Delete and the create form, which would change the world mid-tour.
                 spotlight: '[data-testid="tickets-heading"]',
-                script: [['expectText', '[data-testid="tickets-list"]', 'NW-1028']],
+                script: [['panel'], ['expectText', '[data-testid="tickets-list"]', 'NW-1028']],
             },
             {
                 textKey: 'tours.ticketStep3',
@@ -123,13 +125,15 @@ export const tours: TourDefinition[] = [
                 script: [
                     // The status by its value, not its translated label: `expectText` reads simulated content, never copy.
                     ['expect', '[data-testid="inbound-list"] [data-status="handled"]'],
-                    ['click', '[data-testid="nav-dashboard"]'],
+                    // The panel stays open: the narration starts with the intake log, which a desktop shows beside the
+                    // desk. A phone shows the log here, and the desk from the next step.
+                    ...navClick('nav-dashboard'),
                     ['expectText', '[data-testid="tickets-list"]', INBOUND_SUBJECT],
                 ],
             },
             {
                 textKey: 'tours.ticketStep5',
-                script: [['move', `[data-testid="ticket-assignee-${NEW_TICKET_REF}"]`]],
+                script: [['panel'], ['move', `[data-testid="ticket-assignee-${NEW_TICKET_REF}"]`]],
                 // Opening the picker and choosing both happen on Next: a Mantine combobox closes when
                 // anything outside it is clicked, and the Next button is outside it.
                 advance: [
@@ -153,7 +157,8 @@ export const tours: TourDefinition[] = [
                 textKey: 'tours.ticketStep8',
                 spotlight: '[data-tour="analyze-bundle"]',
                 script: [
-                    ['click', '[data-testid="nav-dashboard"]'],
+                    ['panel'],
+                    ...navClick('nav-dashboard'),
                     // On the server host the link loads a new document, and the tour carries on there: wait for its
                     // attachments (a request of their own) before moving to them, and for the analyze button Next presses.
                     ['expect', '[data-testid="attachments-card"]'],
@@ -179,7 +184,8 @@ export const tours: TourDefinition[] = [
             {
                 textKey: 'tours.ticketStep10',
                 script: [
-                    ['click', '[data-testid="nav-dashboard"]'],
+                    ['panel'],
+                    ...navClick('nav-dashboard'),
                     // Idempotent by construction: the switcher ignores a click on the active team, so a
                     // host that reloads on a team switch can re-run this script safely.
                     ['click', '[data-testid="org-switcher"]'],
@@ -194,7 +200,8 @@ export const tours: TourDefinition[] = [
                 // hear this decision. Registering it after the team switch is the story AND the truth.
                 textKey: 'tours.ticketStep11',
                 script: [
-                    ['click', '[data-testid="nav-org"]'],
+                    ['panel'],
+                    ...navClick('nav-org'),
                     // As in step 8: on the server host the team page is a new document, which takes its time.
                     ['expect', '[data-testid="webhook-endpoints-card"]'],
                     ['scrollTo', '[data-testid="webhook-endpoints-card"]'],
@@ -211,7 +218,7 @@ export const tours: TourDefinition[] = [
             {
                 textKey: 'tours.ticketStep12',
                 spotlight: '[data-tour="escalation-accept"]',
-                script: [['click', '[data-testid="nav-dashboard"]']],
+                script: [['panel'], ...navClick('nav-dashboard')],
                 advance: [['click', '[data-tour="escalation-accept"]']],
             },
             {
@@ -234,7 +241,7 @@ export const tours: TourDefinition[] = [
             },
             {
                 textKey: 'tours.ticketStep15',
-                script: [['click', '[data-testid="nav-dashboard"]'], ['panel'], ['scrollTop']],
+                script: [['panel'], ...navClick('nav-dashboard'), ['scrollTop']],
             },
         ],
     },
@@ -253,7 +260,7 @@ export const tours: TourDefinition[] = [
                 textKey: 'tours.inviteStep1',
                 // The heading, not the card, as the ticket tour's second step lights it.
                 spotlight: '[data-testid="tickets-heading"]',
-                script: [['expectText', '[data-testid="tickets-list"]', 'Refund stuck in pending']],
+                script: [['panel'], ['expectText', '[data-testid="tickets-list"]', 'Refund stuck in pending']],
             },
             {
                 textKey: 'tours.inviteStep2',
@@ -283,13 +290,13 @@ export const tours: TourDefinition[] = [
             },
             {
                 textKey: 'tours.inviteStep5',
-                script: [['type', '[data-testid="accept-name"]', INVITEE_NAME]],
+                script: [['panel'], ['type', '[data-testid="accept-name"]', INVITEE_NAME]],
                 advance: [['click', '[data-testid="accept-submit"]']],
             },
             {
                 textKey: 'tours.inviteStep6',
                 spotlight: '[data-testid="signed-in-as"]',
-                script: [['expectText', '[data-testid="signed-in-as"]', INVITEE_NAME]],
+                script: [['panel'], ['expectText', '[data-testid="signed-in-as"]', INVITEE_NAME]],
             },
             {
                 textKey: 'tours.inviteStep7',

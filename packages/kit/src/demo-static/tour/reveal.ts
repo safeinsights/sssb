@@ -194,11 +194,13 @@ const FOOTER_PROBES_PX = [1, 16]
  * the target's column, just above the bar (a footer at `--sssb-tour-clearance`, `bottom` not `auto` for a sticky one,
  * running under at least half the width that shows of the target; not one the target sits in, nor one under the
  * target's layer, nor a side panel, nor a corner widget, nor the kit's own Simulator chrome), and to the root's
- * `scroll-padding-bottom` when an app sets one. The bar's strip is not counted here: `freeBand` adds it.
+ * `scroll-padding-bottom` when an app sets one. The bar's strip is not counted here: `freeBand` adds it. For the kit's
+ * own Simulator chrome painted over what is pinned there, only the bar counts (`chromeOverFoot`).
  */
 export function bottomInset(target: Element): number {
     const height = viewportHeight()
     const bar = barTop(false)
+    if (chromeOverFoot(target)) return bar
     const padding = rootScrollPadding('bottom')
     return Math.min(bar, padding > 0 ? height - padding : bar, footerTop(target))
 }
@@ -228,6 +230,21 @@ function footerTop(target: Element): number {
         ).map((box) => box.top)
     })
     return Math.min(Infinity, ...tops)
+}
+
+/**
+ * Whether `target` is the kit's own Simulator chrome, painted over the app's footer where they meet (or with no footer
+ * there). Its pill is fixed above the tour bar, where a tall footer lies under it: no scroll moves the pill clear, the
+ * viewer sees it, and a tour that closed the panel reopens it by that pill (safeinsights/sssb#747). Asked at its first
+ * row over the footer and at its last above the bar, so a second pinned box over its foot still counts.
+ */
+function chromeOverFoot(target: Element): boolean {
+    if (!target.closest(SIMULATOR_CHROME)) return false
+    const rect = target.getBoundingClientRect()
+    const top = footerTop(target)
+    if (top >= rect.bottom) return true
+    const foot = Math.min(rect.bottom, barTop(false)) - 2
+    return paintedOverAt(target, rect, Math.max(top, rect.top)) && paintedOverAt(target, rect, foot)
 }
 
 /**
