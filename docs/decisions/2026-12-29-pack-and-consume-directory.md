@@ -12,4 +12,8 @@ gates.
   pid and only then looks for another's, so two that start at the same instant cannot both go on; both may stop. One
   lock file, taken over from a dead run by removing it, would let two such starts both go on. A file left by a killed
   run is removed by the next; where its pid now belongs to another program, the message names the file to delete.
-- **Not covered**: two runs of one checkout given two `--dir`s still pack from the same source tree at once.
+- **Not covered**: two runs of one checkout given two `--dir`s still pack from the same source tree at once; and the
+  file names the script's own process, so where that alone is killed, a gate it started can outlive it and write under
+  the next run.
+- **Disk**: each checkout now leaves a directory of its own, several GB after a multi-app run, and nothing removes it
+  when the checkout goes.

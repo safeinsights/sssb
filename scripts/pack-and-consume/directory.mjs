@@ -63,9 +63,11 @@ export function holdDirectory(dir, checkout, pid = process.pid) {
             // It gave the directory back between the listing and here: still refused, and the next try has it.
         }
         release()
+        // Another --dir is no way round a run of this same checkout: both would still pack from one source tree.
+        const way = holder === checkout ? 'wait for that run' : 'wait for that run, or give this one its own with --dir'
         throw new Error(
             `${dir} is in use by another pack and consume run (pid ${other}, from ${holder}): it wipes its directory, so ` +
-                `wait for that run, or give this one its own with --dir. If pid ${other} is no such run, delete ${file}`,
+                `${way}. If pid ${other} is no such run, delete ${file}`,
         )
     }
     return release

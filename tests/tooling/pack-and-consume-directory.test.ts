@@ -57,6 +57,16 @@ describe('holding it', () => {
         expect(holders(dir)).toEqual([`.sssb-pack-and-consume.run-${first.pid}`])
     })
 
+    it('offers --dir only against another checkout, since one checkout packs from one tree', () => {
+        const dir = makeTestTmpDir('pack-hold-')
+        const first = otherRun()
+        holdDirectory(dir, '/repos/first', first.pid)
+        expect(() => holdDirectory(dir, '/repos/second')).toThrow(
+            /wait for that run, or give this one its own with --dir/,
+        )
+        expect(() => holdDirectory(dir, '/repos/first')).toThrow(/so wait for that run\. If pid/)
+    })
+
     it('takes over from a run that was killed, and gives the directory back', async () => {
         const dir = makeTestTmpDir('pack-hold-')
         const first = otherRun()
