@@ -250,7 +250,8 @@ function chromeOverFoot(target: Element): boolean {
 /**
  * Where the light's hole ends at the foot (safeinsights/sssb#745), so a tall target's hole does not take an app's footer
  * in: the top of the footer `footerTop` finds, or Infinity when there is none, or when the target is painted over it
- * where they meet (`paintedOverAt`). The reveal does not ask this: it keeps even such a target clear of the footer.
+ * where they meet (`paintedOverAt`). The reveal does not ask this: it keeps even such a target clear of the footer,
+ * the kit's own Simulator chrome aside (`chromeOverFoot`).
  */
 export function holeFoot(target: Element): number {
     const rect = target.getBoundingClientRect()
