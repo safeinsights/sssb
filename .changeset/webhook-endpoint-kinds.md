@@ -21,9 +21,13 @@ teams already had heard of it, and registering the URL again made a new signing 
 - It reaches events queued from then on. A delivery already queued for a kind you take away is still sent; turning the
   endpoint off stops those.
 
-**To adopt.** Nothing, if your team page spreads `useWebhookEndpoints`'s `endpointsCard` onto the card and mounts SSSB's
+**To adopt.** If you added an event kind in an earlier release, tell the teams whose endpoints are older than it: those
+endpoints still do not take it, until someone who manages the team adds it.
+
+In code, nothing, if your team page spreads `useWebhookEndpoints`'s `endpointsCard` onto the card and mounts SSSB's
 handlers, as the generated app does. A glue of your own passes `onChangeEventKinds`, which must reject when the change was
-refused; without it the card is as it was:
+refused; without it the card is as it was. Here `run` is `useSecondFactorStepUp`'s, which asks for the second factor that adding a
+kind may need, `kitFetch` is `useKitFetch()`'s, and `rest` is what you pass the card today:
 
 ```tsx
 <WebhookEndpointsCard
@@ -49,5 +53,4 @@ sends, so that a kind somebody else has added stays.
 
 A static demo that renders the card on a page of its own passes
 `onChangeEventKinds={async (id, kinds) => world.changeEndpointKinds(id, kinds)}`. A route of your own calls
-`updateEndpoint` (`@sssb/kit/db/webhooks`). If you added an event kind in an earlier release, the
-endpoints registered before it still do not take it: tell the teams that have one.
+`updateEndpoint` (`@sssb/kit/db/webhooks`).
