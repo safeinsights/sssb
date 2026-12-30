@@ -24,6 +24,9 @@
 //              job, a required check. A failure here is the generator's to fix, never this script's.
 //   (neither)  both, the multi-app shape first.
 //
+// It works in --dir, by default a temporary directory of this checkout's own, and wipes it; a second run on a directory
+// a live run holds stops at once.
+//
 // Inside this repo every tool reaches the framework through workspace links and per-app aliases, which
 // hide exactly what an adopter hits: a file the package does not ship, an @types package only this
 // repo's root declares, a seam that only an alias resolves. Here nothing resolves the seam but pnpm's
@@ -86,7 +89,6 @@ import {
 } from 'node:fs'
 import { builtinModules, createRequire } from 'node:module'
 import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
@@ -127,6 +129,7 @@ import {
     registryPackument,
 } from './pack-and-consume/checks.mjs'
 import { contractPgPort } from './pack-and-consume/contract-ports.mjs'
+import { defaultDirectory, holdDirectory } from './pack-and-consume/directory.mjs'
 import { WORKAROUNDS, unusedWorkarounds } from './pack-and-consume/workarounds.mjs'
 import { standIns } from '../packages/tools/src/commands/check-server.js'
 import { candidateNotes } from './release.mjs'
@@ -164,7 +167,7 @@ if (UPDATE_LOCKFILE && !RUN_MULTI_APP)
 /** Marks a directory as this script's, so a re-run wipes only what an earlier run made. */
 const MARKER = '.sssb-pack-and-consume'
 const dirArg = valueOf('--dir')
-const BASE_ARG = path.resolve(dirArg ?? path.join(tmpdir(), 'sssb-pack-and-consume'))
+const BASE_ARG = path.resolve(dirArg ?? defaultDirectory(REPO))
 if (BASE_ARG === REPO || BASE_ARG.startsWith(REPO + path.sep) || REPO.startsWith(BASE_ARG + path.sep)) {
     fail(`--dir must be outside this repository (${REPO}): inside it, pnpm would find SSSB's workspace`)
 }
@@ -177,6 +180,12 @@ writeFileSync(path.join(BASE_ARG, MARKER), '')
 // whose module graph resolves under two spellings loads two copies of `next/headers` (the adoption
 // probe's lesson).
 const BASE = realpathSync(BASE_ARG)
+// Before anything in it is wiped.
+try {
+    process.on('exit', holdDirectory(BASE, REPO))
+} catch (error) {
+    fail(error instanceof Error ? error.message : String(error))
+}
 /** The multi-app shape's workspace. */
 const WS = path.join(BASE, 'workspace')
 /** The generated shape's workspace: the generator's output, untouched. */

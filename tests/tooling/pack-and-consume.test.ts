@@ -1272,8 +1272,9 @@ describe('the port of pack and consume’s contract databases', () => {
         }
     })
 
-    it('differs between two worktrees', () => {
+    it('differs between two worktrees, and between two clones', () => {
         expect(contractPgPort(worktree('one'), {})).not.toBe(contractPgPort(worktree('two'), {}))
+        expect(contractPgPort(MAIN, {})).not.toBe(contractPgPort(path.join('/elsewhere', 'sssb'), {}))
     })
 
     it('is the caller’s CONTRACT_PG_PORT when there is one', () => {
