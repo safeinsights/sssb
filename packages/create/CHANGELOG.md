@@ -1,5 +1,21 @@
 # @sssb/create
 
+## 0.44.0
+
+### Minor Changes
+
+- An app can say that it has no operators
+- A notice can go to a team's admins alone
+- A team can change which events a webhook endpoint takes
+
+### Patch Changes
+
+- Small gaps an agent trial found
+- A first plugin install takes the commit your settings pin
+- A tour step that shows the app should close the Simulator's panel, or a phone's viewer sees nothing of it
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.44.0/docs/releases/v0.44.0.md
+
 ## 0.43.0
 
 ### Minor Changes

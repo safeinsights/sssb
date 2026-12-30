@@ -1,5 +1,21 @@
 # @sssb/tools
 
+## 0.44.0
+
+### Minor Changes
+
+- `sssb doctor` fails a peer below the range `@sssb/kit` declares
+
+### Patch Changes
+
+- Small gaps an agent trial found
+- A first plugin install takes the commit your settings pin
+- A lookalike URL is no longer taken for SSSB's repository
+- `sssb serve-standalone` answers on a real-mode build
+- `sssb pin` and `sssb doctor` say why a workflow file is not readable YAML
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.44.0/docs/releases/v0.44.0.md
+
 ## 0.43.0
 
 ### Patch Changes

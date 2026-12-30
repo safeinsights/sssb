@@ -1,5 +1,33 @@
 # @sssb/kit
 
+## 0.44.0
+
+### Minor Changes
+
+- The contract tests fail a migration that catches row-level security's refusal
+- An empty `staffOrgSlug` is refused, and an app with one does not build
+- An app can take its row locks before an erasure changes its tables
+- A held job that makes no file is reported completed, not failed
+- Fewer RDS Data API calls for SSSB's own writes and lists
+- An app can say that it has no operators
+- A notice can go to a team's admins alone
+- A `DATABASE_URL` with `query_timeout` is refused, and a deployment with one stops serving
+- A team can change which events a webhook endpoint takes
+
+### Patch Changes
+
+- Small gaps an agent trial found
+- A person with a great deal of data gets their copy of it on the RDS Data API
+- An erasure replay of thousands, and other long lists, work on the RDS Data API
+- The static demo's notices keep to their tenant and the world's clock
+- A job payload that is an array is stored as it is
+- A time on a server-rendered page is one text on both sides, with no display zone set
+- The simulated sign-in picker shows a team's current name, and how many more teams a person has
+- A finished `trx` used again no longer leaves the simulated database in its transaction
+- A tour step that shows the app should close the Simulator's panel, or a phone's viewer sees nothing of it
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.44.0/docs/releases/v0.44.0.md
+
 ## 0.43.0
 
 ### Minor Changes
