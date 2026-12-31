@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { generateKeyPairSync } from 'node:crypto'
+import { createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto'
 import { NextRequest, NextResponse, type NextFetchEvent, type NextProxy } from 'next/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -94,6 +94,17 @@ function rsaPem(modulusLength: number) {
     return { publicKey: publicKey.trim(), privateKey: privateKey.trim() }
 }
 const { publicKey: pem, privateKey } = rsaPem(2048)
+const { publicKey: newPem } = rsaPem(3072)
+/** A public key of that size with no private half, which takes no time to make: only its form is read here. */
+function publicKeyOf(bits: number): string {
+    const modulus = randomBytes(bits / 8)
+    modulus[0]! |= 0x80
+    modulus[modulus.length - 1]! |= 1
+    const jwk = { kty: 'RSA', n: modulus.toString('base64url'), e: 'AQAB' }
+    return String(createPublicKey({ key: jwk, format: 'jwk' }).export({ type: 'spki', format: 'pem' })).trim()
+}
+/** What a PEM holds between its BEGIN and END lines, on one line. */
+const bodyOf = (key: string) => key.replace(/-----[A-Z ]+-----|\s/g, '')
 
 function serviceCall(path = '/api/service/jobs') {
     return new NextRequest(`https://app.example.org${path}`, {
@@ -210,12 +221,88 @@ describe('withClerk', () => {
     })
 
     test.each([
-        ['not a key', 'not-a-key'],
-        ['a private key', privateKey],
-        ['a 4096-bit key', rsaPem(4096).publicKey],
-    ])('refuses a CLERK_JWT_KEY that is %s, rather than signing everyone out', (_kind, value) => {
+        ['a comma', ','],
+        ['a comma and spaces', ' , '],
+        ['a comma on a line of its own', '\n,\n'],
+        ['a comma and an escaped newline', ',\\n'],
+    ])('passes two keys with %s between them on as an array, in their order', (_between, between) => {
+        vi.stubEnv('CLERK_JWT_KEY', `${pem}${between}${newPem}`)
+        withClerk(() => undefined)
+        vi.stubEnv('CLERK_JWT_KEY', `${newPem}${between}${pem}`.replace(/\n/g, '\\n'))
+        withClerk(() => undefined)
+        expect(h.options).toEqual([{ jwtKey: [pem, newPem] }, { jwtKey: [newPem, pem] }])
+    })
+
+    test.each([
+        ['3072 bits', newPem],
+        ['4096 bits', publicKeyOf(4096)],
+        ['Windows line breaks', pem.replace(/\n/g, '\r\n')],
+        ['its line breaks turned into spaces', pem.replace(/\n/g, ' ')],
+    ])('takes one key with %s, as the string it is', (_kind, value) => {
         vi.stubEnv('CLERK_JWT_KEY', value)
-        expect(() => withClerk(() => undefined)).toThrow(/CLERK_JWT_KEY is not a 2048-bit RSA public key/)
+        withClerk(() => undefined)
+        expect(h.options).toEqual([{ jwtKey: value }])
+    })
+
+    test('treats a blank CLERK_JWT_KEY as unset', () => {
+        vi.stubEnv('CLERK_JWT_KEY', ' \n ')
+        withClerk(() => undefined)
+        expect(h.options).toEqual([{}])
+    })
+
+    const ecPem = generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ type: 'spki', format: 'pem' })
+    const cut = pem.split('\n').toSpliced(2, 1).join('\n')
+    const refusals: [kind: string, value: string, problem: string][] = [
+        ['not a key', 'not-a-key', 'does not start with -----BEGIN PUBLIC KEY-----'],
+        ['a private key', privateKey, 'does not start with -----BEGIN PUBLIC KEY-----'],
+        ['the base64 body alone', bodyOf(pem), 'does not start with -----BEGIN PUBLIC KEY-----'],
+        ['a key in quotes', `"${pem}"`, 'does not start with -----BEGIN PUBLIC KEY-----'],
+        ['two keys with no comma', `${pem}\n${newPem}`, 'holds two keys with no comma between them'],
+        ['a key and a comment', `${pem}\n# old`, 'is not one whole PEM public key, or has something after it'],
+        ['a key with no END line', pem.split('\n').slice(0, -1).join('\n'), 'is not one whole PEM public key'],
+        ['a key short of a character', pem.replace('IDAQAB', 'IDAQA'), 'is not valid base64'],
+        ['a key short of a line', cut, 'does not hold a public key that can be read'],
+        ['not RSA', String(ecPem).trim(), 'is not an RSA key'],
+        ['a 1024-bit key', publicKeyOf(1024), 'is a key of 1024 bits, and SSSB takes 2048 to 4096'],
+        ['an 8192-bit key', publicKeyOf(8192), 'is a key of 8192 bits, and SSSB takes 2048 to 4096'],
+    ]
+    /** What `withClerk` refuses `value` with, having checked that no run of the value's own characters is in it. */
+    function refusal(value: string): string {
+        vi.stubEnv('CLERK_JWT_KEY', value)
+        let message = ''
+        try {
+            withClerk(() => undefined)
+        } catch (error) {
+            message = (error as Error).message
+        }
+        const material = value.replace(/-----[A-Z ]+-----/g, '').match(/[A-Za-z0-9+/=]{12,}/g) ?? []
+        for (const run of material) expect(message).not.toContain(run.slice(0, 12))
+        return message
+    }
+
+    test.each(refusals)('refuses a CLERK_JWT_KEY that is %s, rather than signing everyone out', (_kind, value, why) => {
+        expect(refusal(value)).toContain(`CLERK_JWT_KEY: the value ${why}`)
+        expect(h.options).toEqual([])
+    })
+
+    test.each(refusals)('refuses both when one of two is %s, naming which', (_kind, value, why) => {
+        expect(refusal(`${newPem},${value}`)).toContain(`CLERK_JWT_KEY: entry 2 of 2 ${why}`)
+        expect(refusal(`${value},${newPem}`)).toContain(`CLERK_JWT_KEY: entry 1 of 2 ${why}`)
+        expect(h.options).toEqual([])
+    })
+
+    test.each([
+        ['a comma at the end', `${pem},`, 'entry 2 of 2 is empty'],
+        ['a comma at the end, on a line of its own', `${pem}\n,\n`, 'entry 2 of 2 is empty'],
+        ['a comma at the start', `,${pem}`, 'entry 1 of 2 is empty'],
+        ['a comma too many', `${pem},,${newPem}`, 'entry 2 of 3 is empty'],
+        ['nothing but a comma', ',', 'entry 1 of 2 is empty; entry 2 of 2 is empty'],
+        ['the same key twice', `${pem},${pem.replace(/\n/g, '\\n')}`, 'entry 2 of 2 is the same key as entry 1'],
+        ['two mistakes', `${pem},x,${pem}`, 'entry 2 of 3 does not start with'],
+        ['two mistakes', `${pem},x,${pem}`, '; entry 3 of 3 is the same key as entry 1'],
+    ])('refuses a list with %s', (_kind, value, why) => {
+        expect(refusal(value)).toContain(why)
+        expect(h.options).toEqual([])
     })
 
     test('passes CLERK_AUTHORIZED_PARTIES on as authorizedParties, beside jwtKey, and nothing when it is unset', () => {

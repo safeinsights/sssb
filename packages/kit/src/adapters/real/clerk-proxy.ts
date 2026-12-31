@@ -1,7 +1,7 @@
-import { createPublicKey } from 'node:crypto'
 import { clerkMiddleware } from '@clerk/nextjs/server'
 import { NextRequest, type NextFetchEvent, type NextProxy } from 'next/server'
 import { AUTHORIZED_PARTIES_UNSET, authorizedPartiesRequired, clerkAuthorizedParties } from './clerk-authorized-parties'
+import { clerkJwtKey } from './clerk-jwt-key'
 
 /**
  * Real mode's half of `withAuthProxy` (../proxy.ts): the app's proxy run inside Clerk's `clerkMiddleware`, which the
@@ -24,7 +24,8 @@ import { AUTHORIZED_PARTIES_UNSET, authorizedPartiesRequired, clerkAuthorizedPar
  *   the route still get it (`keepAuthorization`).
  * - A session token whose key id Clerk has not cached, which makes Clerk fetch its signing keys. `CLERK_JWT_KEY` stops
  *   that: Clerk does not read it from the environment, so it is passed on here as `jwtKey`, and Clerk then verifies
- *   every session token locally.
+ *   every session token locally. It holds the instance's public key, or two while the instance switches its signing
+ *   key, and is refused at once if any of it is not a key Clerk can use (./clerk-jwt-key.ts).
  *
  * A third is still open: a handshake nonce in the query string, or on a live instance in its cookie, which Clerk
  * exchanges at its API whatever it holds (safeinsights/sssb#1281).
@@ -130,34 +131,4 @@ function keepAuthorization<T extends Response | null | undefined | void>(respons
         response.headers.set('x-middleware-request-authorization', authorization)
     }
     return response
-}
-
-/**
- * The PEM public key, as a secret store or a one-line environment value often holds it (`\n` escapes, surrounding
- * space) made into the PEM Clerk parses; and refused at once if it is not the kind Clerk can read (a 2048-bit RSA
- * public key in SPKI PEM, whose fixed prefix Clerk strips as text), since Clerk would otherwise fail every session check
- * with it and sign everyone out.
- */
-function clerkJwtKey(value: string | undefined): string | undefined {
-    const pem = value?.replace(/\\n/g, '\n').trim()
-    if (!pem) return undefined
-    if (!isClerkReadableKey(pem)) {
-        throw new Error(
-            'CLERK_JWT_KEY is not a 2048-bit RSA public key in PEM: set it to the JWT public key from Clerk, or unset it',
-        )
-    }
-    return pem
-}
-
-function isClerkReadableKey(pem: string): boolean {
-    try {
-        const key = createPublicKey(pem)
-        return (
-            pem.startsWith('-----BEGIN PUBLIC KEY-----') &&
-            key.asymmetricKeyType === 'rsa' &&
-            key.asymmetricKeyDetails?.modulusLength === 2048
-        )
-    } catch {
-        return false
-    }
 }

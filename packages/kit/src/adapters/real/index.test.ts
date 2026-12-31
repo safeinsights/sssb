@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -386,6 +387,19 @@ describe('the auth settings (AUTH_TENANCY, AUTH_ORG_SOURCE)', () => {
         expect(() => assertRealEnv()).toThrow(/auth-dev.*CLERK_AUTHORIZED_PARTIES: .* is not a bare origin/s)
         stubEnv({ CLERK_AUTHORIZED_PARTIES: 'https://app.example.org' })
         expect(() => assertRealEnv()).not.toThrow()
+    })
+
+    it('a CLERK_JWT_KEY the server would refuse fails the preflight, naming the auth-dev row', async () => {
+        const { assertRealEnv } = await import('./index')
+        const [current, next] = [2048, 3072].map((modulusLength) =>
+            generateKeyPairSync('rsa', { modulusLength }).publicKey.export({ type: 'spki', format: 'pem' }),
+        )
+        stubEnv({ ...PG, CLERK_JWT_KEY: `${current},` })
+        expect(() => assertRealEnv()).toThrow(/auth-dev.*CLERK_JWT_KEY: entry 2 of 2 is empty/s)
+        for (const value of [`${current},${next}`, String(next), String(current), '', undefined]) {
+            stubEnv({ CLERK_JWT_KEY: value })
+            expect(() => assertRealEnv()).not.toThrow()
+        }
     })
 
     it('CLERK_AUTHORIZED_PARTIES is required under NODE_ENV=production, naming auth-dev, and optional elsewhere', async () => {
