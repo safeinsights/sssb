@@ -14,11 +14,21 @@ Clerk lets an instance switch its signing key to RSA-3072. SSSB's check took one
   value: the same trap. So is one key listed twice, the current one pasted where the new one goes.
 - **The base64 body alone is refused,** though Clerk takes it. The `BEGIN` and `END` lines are what let the error say that
   something else, or half a key, was pasted.
-- **0.44.0 looked at the first key alone.** `createPublicKey` stops at the first `END` line. So two keys with a line break
-  before the comma passed, and Clerk used both. A comma on a line of its own after the key passed and worked, and so did a
-  comment there. Two keys with no comma passed and signed everyone out. The last three are refused now, in a patch: the
-  first two of them worked, but there is little reason to have written them, and letting them by would let by a missing
-  second key.
+- **What 0.44.0 let through is refused in a patch, with Action `optional`.** The variable was only ever documented as one
+  public key, and 0.44.0's check meant to refuse anything else. It looked at the first key alone, since `createPublicKey`
+  stops at its `END` line, so whatever started on a new line after that passed. Refusing it is a stricter check of
+  malformed input, not a supported value taken away. Run on 0.44.0's check and @clerk/backend 3.41, after a good 2048-bit
+  key and a line break:
+
+    | What follows                                         | On 0.44.0               | Now       |
+    | ---------------------------------------------------- | ----------------------- | --------- |
+    | a comma and a good second key                        | both keys worked        | both work |
+    | a comma and the second key's base64 body alone       | both keys worked        | refused   |
+    | a lone comma, or a comment                           | the key worked          | refused   |
+    | a comma and an unusable entry, or the same key again | the key worked          | refused   |
+    | a second 2048-bit key with no comma                  | the first key worked    | refused   |
+    | a 3072-bit key with no comma                         | everyone was signed out | refused   |
+
 - **`assertRealEnv` checks it too,** so `sssb check-real-env` and the build say it before a deploy. Neither says anything
   of an old key left pinned: only Clerk knows when it is revoked, so the reference says to take it out.
 - **One key is handed to Clerk as the string it was, several as an array,** the two forms its `jwtKey` documents.

@@ -15,7 +15,7 @@ import { createPublicKey } from 'node:crypto'
  * The whole value is therefore refused as the server loads, and by `sssb check-real-env`, when any entry is:
  * - empty (a trailing comma: often a second key that was meant to be there, from a variable that was not set);
  * - not one whole PEM public key: a private key, the base64 body alone (which Clerk would take, and which leaves this
- *   check less to tell a mistake by), or two keys with no comma between them, of which Clerk reads the first at most;
+ *   check less to tell a mistake by), or two keys with no comma between them, of which Clerk reads one at most;
  * - not RSA, or not of 2048 to 4096 bits. Clerk signs with 2048 or 3072 today, and its middleware reads any size, so
  *   the range leaves room for the next one;
  * - a key listed already (the current key pasted twice, in place of the new one).
@@ -58,7 +58,7 @@ function keyProblem(entry: string, body: string | undefined): string | null {
         return 'is not one whole PEM public key, or has something after it'
     }
     const der = Buffer.from(body, 'base64')
-    // Buffer skips what is not base64 (padding in the middle, a length no encoding has), where Clerk's decoder fails.
+    // A body that does not encode back to itself was cut or changed on its way here.
     if (der.toString('base64') !== body) return 'is not valid base64 between its BEGIN and END lines'
     try {
         const { asymmetricKeyType: type, asymmetricKeyDetails: details } = createPublicKey({

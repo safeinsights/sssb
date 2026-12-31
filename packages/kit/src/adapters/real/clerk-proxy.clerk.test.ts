@@ -4,7 +4,7 @@ import { NextRequest, NextResponse, type NextFetchEvent } from 'next/server'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
 /**
- * `withClerk` (./clerk-proxy.ts) around Clerk's REAL middleware (@clerk/nextjs 7.10, and the `authenticateRequest` of
+ * `withClerk` (./clerk-proxy.ts) around Clerk's REAL middleware (@clerk/nextjs 7.15, and the `authenticateRequest` of
  * the @clerk/backend it installs), offline: session tokens are signed here with a key generated for the test and
  * verified by Clerk against `CLERK_JWT_KEY`, so no request leaves the process (`fetch` fails the test if one tries).
  * What the route is told is what Clerk writes for it (`x-clerk-auth-status` and `x-clerk-auth-reason`), as Next would
@@ -58,12 +58,12 @@ function sessionToken(azp: string | undefined, key: Parameters<ReturnType<typeof
  * instance whose `handshake` claim holds the cookies to set, the session token among them. Clerk verifies that session
  * token too, though it comes from the query rather than the request's own session cookie.
  */
-function handshakeRequest(token: { token: string; iat: number }) {
+function handshakeRequest(token: { token: string; iat: number }, key = privateKey) {
     const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'ins_test' }))
     const payload = base64url(
         JSON.stringify({ handshake: [`__session=${token.token}; Path=/`, `__client_uat=${token.iat}; Path=/`] }),
     )
-    const signature = createSign('RSA-SHA256').update(`${header}.${payload}`).sign(privateKey)
+    const signature = createSign('RSA-SHA256').update(`${header}.${payload}`).sign(key)
     return new NextRequest(`${APP}/en?__clerk_handshake=${header}.${payload}.${base64url(signature)}`, {
         headers: { 'sec-fetch-dest': 'document', accept: 'text/html' },
     })
@@ -144,6 +144,21 @@ describe("withClerk around Clerk's own middleware", () => {
             expect(told).toEqual({ status: 'signed-in', reason: null })
         }
         expect(await routeIsTold(signedInRequest(sessionToken(APP, otherKey)))).toEqual(REFUSED)
+    })
+
+    test('with both keys, takes a session from a handshake signed by the next key, as a browser gets after the switch', async () => {
+        const request = () => handshakeRequest(sessionToken(APP, next.privateKey), next.privateKey)
+        vi.stubEnv('CLERK_JWT_KEY', `${publicKey},${next.publicKey}`)
+        expect(await routeIsTold(request())).toEqual({ status: 'signed-in', reason: null })
+        // With the old key alone, Clerk logs the handshake it cannot verify and goes on without a session.
+        vi.stubEnv('CLERK_JWT_KEY', publicKey)
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            expect(await routeIsTold(request())).toMatchObject({ status: 'signed-out' })
+            expect(logged).toHaveBeenCalled()
+        } finally {
+            logged.mockRestore()
+        }
     })
 
     test('with both keys, still signs out a token for an origin that is not listed', async () => {

@@ -251,7 +251,10 @@ describe('withClerk', () => {
     })
 
     const ecPem = generateKeyPairSync('ec', { namedCurve: 'P-256' }).publicKey.export({ type: 'spki', format: 'pem' })
-    const cut = pem.split('\n').toSpliced(2, 1).join('\n')
+    const cut = pem
+        .split('\n')
+        .filter((_line, index) => index !== 2)
+        .join('\n')
     const refusals: [kind: string, value: string, problem: string][] = [
         ['not a key', 'not-a-key', 'does not start with -----BEGIN PUBLIC KEY-----'],
         ['a private key', privateKey, 'does not start with -----BEGIN PUBLIC KEY-----'],
@@ -297,7 +300,12 @@ describe('withClerk', () => {
         ['a comma at the start', `,${pem}`, 'entry 1 of 2 is empty'],
         ['a comma too many', `${pem},,${newPem}`, 'entry 2 of 3 is empty'],
         ['nothing but a comma', ',', 'entry 1 of 2 is empty; entry 2 of 2 is empty'],
-        ['the same key twice', `${pem},${pem.replace(/\n/g, '\\n')}`, 'entry 2 of 2 is the same key as entry 1'],
+        ['the same key twice', `${pem},${pem}`, 'entry 2 of 2 is the same key as entry 1'],
+        [
+            'the same key, its lines broken another way',
+            `${pem},${pem.replace(/\n/g, ' ')}`,
+            'is the same key as entry 1',
+        ],
         ['two mistakes', `${pem},x,${pem}`, 'entry 2 of 3 does not start with'],
         ['two mistakes', `${pem},x,${pem}`, '; entry 3 of 3 is the same key as entry 1'],
     ])('refuses a list with %s', (_kind, value, why) => {
