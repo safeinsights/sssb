@@ -1751,9 +1751,10 @@ server's. Verify it under cutover row `auth-dev`.
 Clerk's middleware fetches the instance's keys with the secret key, and fetches again for a token whose key it has not
 cached. With it, every session token is verified on the server, and only by the keys you listed. It takes the instance's
 public key, or several with commas between them, each an RSA key of 2048 to 4096 bits (Clerk's are 2048 or 3072) in PEM,
-its `BEGIN` and `END` lines included, with real line breaks or `\n` for them. An entry the server cannot use fails every
-page and `/api` request it answers, the real-mode `next build` and `sssb check-real-env`, which name the entry by its
-place and never print it: one that is empty (a comma at the end), is not one whole key, or is there twice.
+its `BEGIN` and `END` lines included, with real line breaks or `\n` for them. An entry that is empty (a comma at the end),
+is not one whole key or is there twice fails every page and `/api` request the server answers, and `sssb check-real-env`,
+which names the entry by its place and never prints it. It fails the real-mode `next build` too, where the variable is
+set there.
 
 Set it where the server's other variables are. Line breaks and commas both survive `app.server.addEnvironment(…)` and a
 quoted value in an env file; the AWS CLI's `Variables={…}` shorthand reads a comma as the end of a value, so give the

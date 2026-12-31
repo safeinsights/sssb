@@ -20,15 +20,15 @@ Clerk lets an instance switch its signing key to RSA-3072. SSSB's check took one
   malformed input, not a supported value taken away. Run on 0.44.0's check and @clerk/backend 3.41, after a good 2048-bit
   key and a line break:
 
-    | What follows                                         | On 0.44.0               | Now       |
-    | ---------------------------------------------------- | ----------------------- | --------- |
-    | a comma and a good second key                        | both keys worked        | both work |
-    | a comma and the second key's base64 body alone       | both keys worked        | refused   |
-    | a lone comma, or a comment                           | the key worked          | refused   |
-    | a comma and an unusable entry, or the same key again | the key worked          | refused   |
-    | a second 2048-bit key with no comma                  | the first key worked    | refused   |
-    | a 3072-bit key with no comma                         | everyone was signed out | refused   |
+    | What follows                                                 | On 0.44.0               | Now       |
+    | ------------------------------------------------------------ | ----------------------- | --------- |
+    | a comma and a good second key                                | both keys worked        | both work |
+    | a comma and the second key's base64 body alone               | both keys worked        | refused   |
+    | a lone comma, or a comment                                   | the key worked          | refused   |
+    | a comma and an entry Clerk can't read, or the same key again | the key worked          | refused   |
+    | a second 2048-bit key with no comma                          | the first key worked    | refused   |
+    | a 3072-bit key with no comma                                 | everyone was signed out | refused   |
 
-- **`assertRealEnv` checks it too,** so `sssb check-real-env` and the build say it before a deploy. Neither says anything
+- **`assertRealEnv` checks it too,** so `sssb check-real-env`, and a build that has the variable, say it before a deploy. Neither says anything
   of an old key left pinned: only Clerk knows when it is revoked, so the reference says to take it out.
 - **One key is handed to Clerk as the string it was, several as an array,** the two forms its `jwtKey` documents.

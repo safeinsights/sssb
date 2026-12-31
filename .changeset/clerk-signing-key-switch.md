@@ -23,7 +23,7 @@ page and API request with a 500. With most of those values people could sign in 
 
 **To adopt.** If you set `CLERK_JWT_KEY`, run `sssb check-real-env` from 0.44.1 with your server's environment before you
 deploy. It now checks this variable, names what is wrong with it and never prints the key; the real-mode `next build`
-checks it too.
+checks it too, where the variable is set there.
 
 Then, only if you want Clerk's 3072-bit key, on its development instance first and its production one after:
 
