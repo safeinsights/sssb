@@ -1747,6 +1747,34 @@ every request the server answers, and `sssb check-real-env`, naming the entry; u
 it, such as `CLERK_AUTHORISED_PARTIES`), without failing: it reads the environment it runs in, so run it with the
 server's. Verify it under cutover row `auth-dev`.
 
+**Pin the keys that verify your session tokens: `CLERK_JWT_KEY`** (safeinsights/sssb#1416). It is optional: without it
+Clerk's middleware fetches the instance's keys with the secret key, and fetches again for a token whose key it has not
+cached. With it, every session token is verified on the server, and only by the keys you listed. It takes the instance's
+public key, or several with commas between them, each an RSA key of 2048 to 4096 bits (Clerk's are 2048 or 3072) in PEM,
+its `BEGIN` and `END` lines included, with real line breaks or `\n` for them. An entry that is empty (a comma at the end),
+is not one whole key or is there twice fails every page and `/api` request the server answers, and `sssb check-real-env`,
+which names the entry by its place and never prints it. It fails the real-mode `next build` too, where the variable is
+set there.
+
+Set it where the server's other variables are. Line breaks and commas both survive `app.server.addEnvironment(…)` and a
+quoted value in an env file; the AWS CLI's `Variables={…}` shorthand reads a comma as the end of a value, so give the
+CLI its variables as JSON. Lambda holds 4 KB of variables in all, and two keys take about 1.1 KB of it.
+
+**To switch the instance to Clerk's 3072-bit key,** pin both keys first: a server that pins only the old one signs
+everyone out once Clerk signs with the new one. If the server runs a release before 0.44.1, upgrade it first, or unset
+`CLERK_JWT_KEY` and deploy before the switch. Take Clerk's development instance through all of it before the production
+one, each with its own keys ([Clerk's page](https://clerk.com/docs/guides/sessions/signing-keys)):
+
+1. Copy the new public key from Clerk's dashboard (API keys, Signing keys), which shows it before the switch. Set
+   `CLERK_JWT_KEY` to `<current key>,<new key>` for every server that uses the instance, and run `sssb check-real-env`
+   with that environment.
+2. Deploy, and check that signing in and a signed-in page still work. That proves the current key alone, since nothing is
+   signed with the new one yet: compare the new one with the dashboard's once more.
+3. Switch the key in the dashboard, sign out and in again, and open a signed-in page. If that fails, roll back in the
+   dashboard, which it offers until the old key is revoked, and keep the old key pinned until then.
+4. Clerk revokes the old key 30 days after the switch. Take it out of `CLERK_JWT_KEY` then, and deploy: a server goes on
+   accepting a key it pins, since nothing tells it of the revoke.
+
 The same settings run in `pnpm dev` when your dev environment sets `AUTH_TENANCY`, `AUTH_ORG_SOURCE` and their slugs:
 the simulated world then places its seeded people the same way. With a single tenancy, seed them in that tenant; with a
 fixed org source, seed each with a membership (the simulated sign-in needs one; the org source then places them in

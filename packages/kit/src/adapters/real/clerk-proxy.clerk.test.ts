@@ -4,7 +4,7 @@ import { NextRequest, NextResponse, type NextFetchEvent } from 'next/server'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
 /**
- * `withClerk` (./clerk-proxy.ts) around Clerk's REAL middleware (@clerk/nextjs 7.10, and the `authenticateRequest` of
+ * `withClerk` (./clerk-proxy.ts) around Clerk's REAL middleware (@clerk/nextjs 7.15, and the `authenticateRequest` of
  * the @clerk/backend it installs), offline: session tokens are signed here with a key generated for the test and
  * verified by Clerk against `CLERK_JWT_KEY`, so no request leaves the process (`fetch` fails the test if one tries).
  * What the route is told is what Clerk writes for it (`x-clerk-auth-status` and `x-clerk-auth-reason`), as Next would
@@ -18,6 +18,12 @@ const { publicKey, privateKey } = generateKeyPairSync('rsa', {
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
 })
 const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey
+/** The key an instance signs with once it is switched to RSA-3072 (safeinsights/sssb#1416). */
+const next = generateKeyPairSync('rsa', {
+    modulusLength: 3072,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+})
 
 const APP = 'https://app.example.org'
 const OTHER = 'https://other-product.example.org'
@@ -52,12 +58,12 @@ function sessionToken(azp: string | undefined, key: Parameters<ReturnType<typeof
  * instance whose `handshake` claim holds the cookies to set, the session token among them. Clerk verifies that session
  * token too, though it comes from the query rather than the request's own session cookie.
  */
-function handshakeRequest(token: { token: string; iat: number }) {
+function handshakeRequest(token: { token: string; iat: number }, key = privateKey) {
     const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'ins_test' }))
     const payload = base64url(
         JSON.stringify({ handshake: [`__session=${token.token}; Path=/`, `__client_uat=${token.iat}; Path=/`] }),
     )
-    const signature = createSign('RSA-SHA256').update(`${header}.${payload}`).sign(privateKey)
+    const signature = createSign('RSA-SHA256').update(`${header}.${payload}`).sign(key)
     return new NextRequest(`${APP}/en?__clerk_handshake=${header}.${payload}.${base64url(signature)}`, {
         headers: { 'sec-fetch-dest': 'document', accept: 'text/html' },
     })
@@ -94,6 +100,7 @@ beforeAll(() => {
 })
 
 afterEach(() => {
+    vi.stubEnv('CLERK_JWT_KEY', publicKey)
     vi.stubEnv('CLERK_AUTHORIZED_PARTIES', undefined)
     expect(fetchSpy).not.toHaveBeenCalled()
 })
@@ -104,10 +111,61 @@ afterAll(() => {
 })
 
 describe("withClerk around Clerk's own middleware", () => {
+    const REFUSED = { status: 'signed-out', reason: 'token-invalid-signature' }
+
     test('signs in a session token Clerk can verify, and signs out one it cannot (the check is real)', async () => {
         expect(await routeIsTold(signedInRequest(sessionToken(APP)))).toEqual({ status: 'signed-in', reason: null })
         const forged = await routeIsTold(signedInRequest(sessionToken(APP, otherKey)))
         expect(forged).toMatchObject({ status: 'signed-out', reason: 'token-invalid-signature' })
+    })
+
+    test("with the current key alone, signs out a token signed by the instance's next key", async () => {
+        const token = sessionToken(APP, next.privateKey)
+        expect(await routeIsTold(signedInRequest(token))).toEqual(REFUSED)
+    })
+
+    test('with a 3072-bit key alone, signs in a token it signed, and signs out one the old key signed', async () => {
+        vi.stubEnv('CLERK_JWT_KEY', next.publicKey)
+        const token = sessionToken(APP, next.privateKey)
+        expect(await routeIsTold(signedInRequest(token))).toEqual({ status: 'signed-in', reason: null })
+        expect(await routeIsTold(signedInRequest(sessionToken(APP)))).toEqual(REFUSED)
+    })
+
+    // As generated, a PEM ends in a line break, so the comma stands at the start of a line; trimmed, it follows the END.
+    test.each([
+        ['the old key first', `${publicKey},${next.publicKey}`],
+        ['the new key first', `${next.publicKey},${publicKey}`],
+        ['a comma right after the END line', `${publicKey.trim()},${next.publicKey.trim()}`],
+        ['newlines escaped', `${publicKey.trim()},${next.publicKey.trim()}`.replace(/\n/g, '\\n')],
+    ])('with both keys (%s), signs in a token signed by either, and signs out any other', async (_form, both) => {
+        vi.stubEnv('CLERK_JWT_KEY', both)
+        for (const key of [privateKey, next.privateKey]) {
+            const told = await routeIsTold(signedInRequest(sessionToken(APP, key)))
+            expect(told).toEqual({ status: 'signed-in', reason: null })
+        }
+        expect(await routeIsTold(signedInRequest(sessionToken(APP, otherKey)))).toEqual(REFUSED)
+    })
+
+    test('with both keys, takes a session from a handshake signed by the next key, as a browser gets after the switch', async () => {
+        const request = () => handshakeRequest(sessionToken(APP, next.privateKey), next.privateKey)
+        vi.stubEnv('CLERK_JWT_KEY', `${publicKey},${next.publicKey}`)
+        expect(await routeIsTold(request())).toEqual({ status: 'signed-in', reason: null })
+        // With the old key alone, Clerk logs the handshake it cannot verify and goes on without a session.
+        vi.stubEnv('CLERK_JWT_KEY', publicKey)
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            expect(await routeIsTold(request())).toMatchObject({ status: 'signed-out' })
+            expect(logged).toHaveBeenCalled()
+        } finally {
+            logged.mockRestore()
+        }
+    })
+
+    test('with both keys, still signs out a token for an origin that is not listed', async () => {
+        vi.stubEnv('CLERK_JWT_KEY', `${publicKey},${next.publicKey}`)
+        vi.stubEnv('CLERK_AUTHORIZED_PARTIES', APP)
+        const told = await routeIsTold(signedInRequest(sessionToken(OTHER, next.privateKey)))
+        expect(told).toEqual({ status: 'signed-out', reason: 'token-invalid-authorized-parties' })
     })
 
     test('with CLERK_AUTHORIZED_PARTIES unset, accepts a token for any origin, or naming none, as before', async () => {

@@ -18,6 +18,7 @@ import { secondFactorRuleOver } from '../second-factor-rule'
 import { clerkIdentitySource, realAuth } from './auth'
 import { assertEdgeSettings } from '../edge-headers'
 import { authorizedPartiesRequired, clerkAuthorizedParties } from './clerk-authorized-parties'
+import { clerkJwtKey } from './clerk-jwt-key'
 import { clerkKeylessProblem, currentClerkKeylessProblem } from './clerk-keyless'
 import {
     DATABASE_ENV,
@@ -167,6 +168,12 @@ export function assertRealEnv(): void {
     // reports it before a deploy.
     try {
         clerkAuthorizedParties(process.env['CLERK_AUTHORIZED_PARTIES'])
+    } catch (error) {
+        throw new CutoverPendingError(['auth-dev'], (error as Error).message)
+    }
+    // The keys pinned to verify those tokens, optional: refused here too, for the same reason (./clerk-jwt-key.ts).
+    try {
+        clerkJwtKey(process.env['CLERK_JWT_KEY'])
     } catch (error) {
         throw new CutoverPendingError(['auth-dev'], (error as Error).message)
     }
