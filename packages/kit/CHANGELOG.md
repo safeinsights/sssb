@@ -1,5 +1,13 @@
 # @sssb/kit
 
+## 0.44.1
+
+### Patch Changes
+
+- `CLERK_JWT_KEY` takes Clerk's 3072-bit keys, and two keys at once
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.44.1/docs/releases/v0.44.1.md
+
 ## 0.44.0
 
 ### Minor Changes
